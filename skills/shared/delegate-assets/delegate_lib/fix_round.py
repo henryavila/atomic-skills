@@ -9,6 +9,9 @@ from delegate_lib.config import (
 from delegate_lib.core import (
     git, tree_snapshot,
 )
+from delegate_lib.failures import (
+    attempt_failure,
+)
 from delegate_lib.findings import (
     parse_review,
 )
@@ -210,13 +213,14 @@ def _fix_route(fix, request, run_step, fix_card):
         rec = run_step(StepRequest(profile, "fix", str(fix_card),
                                    attachments=[request.card] if request.card else []))
         tried.append(rec)
-        if rec["failure"] in ("provider_limit", "slot_timeout", "input_too_large"):
+        if rec["failure"] in ("provider_limit", "slot_timeout", "input_too_large",
+                              "cli_incompatible"):
             continue
         fix.update(profile=profile, failure=rec["failure"])
         break
     else:
         fix.update(state="no_fixer", error="fix route exhausted: " + ", ".join(
-            f"{r['profile']} ({r['failure']})" for r in tried))
+            f"{r['profile']} ({attempt_failure(r)})" for r in tried))
         return None
     return rec
 

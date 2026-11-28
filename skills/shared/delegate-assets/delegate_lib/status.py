@@ -23,6 +23,7 @@ from delegate_lib.core import (
 from delegate_lib.failures import (
     claude_login, claude_login_help, claude_login_problem,
 )
+from delegate_lib.opencode_version import incompatible_message, opencode_version
 from delegate_lib.remote_protocol import (
     RemoteError, remote_checks, remote_ready,
 )
@@ -247,13 +248,24 @@ def cmd_profiles(a):
             checks = remote_checks(host)
         except RemoteError as exc:
             host_error = exc.detail
+    incompatible_printed = False
     for name, (executor, model, family) in MODELS.items():
         if name in FLASH_PROFILES and model != FLASH_MODEL:
             # `run` refuses the same override; show Flash and mark the entries
             # refused instead of advertising a model that will never launch.
             model, status = FLASH_MODEL, "refused"
         else:
-            status = "found" if find_optional(executor) else "missing"
+            path = find_optional(executor)
+            if not path:
+                status = "missing"
+            elif executor == "opencode" and not opencode_version(path)[1]:
+                version = opencode_version(path)[0]
+                status = f"incompatible (opencode {version}; needs @opencode/cli 2.x)"
+                if not incompatible_printed:
+                    print(f"delegate: {incompatible_message(version)}", file=sys.stderr)
+                    incompatible_printed = True
+            else:
+                status = "found"
         remote_state = ""
         if executor == "claude" and status == "found":
             state, detail = claude_login()

@@ -171,6 +171,13 @@ def review_severity_fields(review_output):
     return fields
 
 
+def attempt_failure(rec):
+    """The failure of an attempt as a summary names it, with its CLI version."""
+    if rec.get("cli_version"):
+        return f"{rec['failure']} (opencode {rec['cli_version']})"
+    return rec["failure"]
+
+
 def classify_failure(input):
     if input.timed_out:
         return "timeout"

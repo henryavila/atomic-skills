@@ -16,7 +16,7 @@ from delegate_lib.core import (
     git, local_machine, now, set_attribution, tree_snapshot,
 )
 from delegate_lib.failures import (
-    check_claude_login,
+    attempt_failure, check_claude_login,
 )
 from delegate_lib.fix_round import (
     StepRequest, run_gate, runner_commit,
@@ -228,7 +228,7 @@ def executor_exhausted_error(attempts, route):
     if all(rec["failure"] == "provider_limit" for rec in attempts):
         return "every executor route hit provider_limit: " + ", ".join(route)
     return "executor routes exhausted: " + ", ".join(
-        f"{rec['profile']} ({rec['failure']})" for rec in attempts)
+        f"{rec['profile']} ({attempt_failure(rec)})" for rec in attempts)
 
 
 def run_pipeline_executor(st):
@@ -237,7 +237,8 @@ def run_pipeline_executor(st):
     for profile in st.route:
         check_paused()
         st.executor_rec = pipeline_attempt(st, StepRequest(profile, st.role, st.a.card))
-        if st.executor_rec["failure"] in ("provider_limit", "slot_timeout", "input_too_large"):
+        if st.executor_rec["failure"] in ("provider_limit", "slot_timeout", "input_too_large",
+                                          "cli_incompatible"):
             continue
         st.executor_profile = profile
         if st.executor_rec["failure"] == "error":
@@ -324,7 +325,7 @@ def review_exhausted_error(tried, skipped):
         error = "every reviewer route hit provider_limit: " + ", ".join(rec["profile"] for rec in tried)
     else:
         error = "reviewer routes exhausted: " + ", ".join(
-            f"{rec['profile']} ({rec['failure']})" for rec in tried)
+            f"{rec['profile']} ({attempt_failure(rec)})" for rec in tried)
     if skipped:
         error += "; skipped executor family: " + ", ".join(skipped)
     return error
