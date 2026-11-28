@@ -1145,6 +1145,7 @@ while True:
 """)
 script.write_text(f"""#!${PYTHON3}
 import subprocess, sys, pathlib, time, signal
+if sys.argv[1:] == ["--version"]: print("opencode v2.3.2"); sys.exit(0)
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
 p = subprocess.Popen([sys.executable, {str(child_script)!r}, {str(child_file) + '.heartbeat'!r}])
 pathlib.Path({str(child_file)!r}).write_text(str(p.pid))
@@ -1207,6 +1208,88 @@ finally:
       assert.equal(res.status, 0, res.stderr || String(res.error));
     });
   }
+  it('run refuses a V1 opencode before any launch and records cli_incompatible with the version', () => {
+    const res = runDelegate(
+      [
+        'run', '--id', 'V1-RUN', '--task', 'v1 opencode', '--role', 'implement',
+        '--profile', 'flash', '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
+      ],
+      { ...baseEnv, FAKE_OPENCODE_VERSION: '1.19.6' },
+    );
+    assert.equal(res.status, 2, res.stderr);
+    assert.match(res.stderr, /opencode 1\.19\.6 is not supported: .*npm install -g @opencode\/cli/);
+    assert.equal(existsSync(argvFile), false, 'the fake opencode was launched');
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(rec.failure, 'cli_incompatible');
+    assert.equal(rec.cli_version, '1.19.6');
+    assert.match(rec.hint, /npm install -g @opencode\/cli/);
+    const running = join(atomicHome, 'delegate', 'running');
+    assert.equal(existsSync(running) ? readdirSync(running).filter((f) => f.endsWith('.json')).length : 0, 0);
+  });
+
+  it('pipeline falls through a V1 opencode to codex and names it in the summary', () => {
+    const res = runDelegate(
+      [
+        'pipeline', '--id', 'R1', '--task', 'v1 route', '--role', 'implement',
+        '--cwd', repoDir, '--card', cardPath, '--route', 'flash,codex', '--gate', 'true',
+        '--review-card', reviewCardPath, '--review-route', 'codex-review,agy-review',
+        '--out', outDir, '--confirmed',
+      ],
+      { ...steps([{ FAKE_COMMIT_FILE: 'feature' }, {}]), FAKE_OPENCODE_VERSION: '1.19.6' },
+    );
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.kind, 'pipeline');
+    assert.equal(rec.executor_profile, 'codex');
+    assert.equal(rec.attempts[0].profile, 'codex');
+    assert.match(summary(), /tried last \(provider limit or missing CLI\): flash/);
+  });
+
+  it('an incompatible opencode in an exhausted executor route is named with its version', () => {
+    // Codex is usable, so it runs first; it hits the quota limit, flash is tried
+    // next, and its V1 CLI refuses before launching. No executor ran: the
+    // summary has to say which failure and which version.
+    const res = runDelegate(
+      [
+        'pipeline', '--id', 'R1', '--task', 'v1 exhausted', '--role', 'implement',
+        '--cwd', repoDir, '--card', cardPath, '--route', 'flash,codex', '--gate', 'true',
+        '--review-card', reviewCardPath, '--review-route', 'codex-review,agy-review',
+        '--out', outDir, '--confirmed',
+      ],
+      {
+        ...steps([{ FAKE_EXIT: '1', FAKE_STDERR: '429 rate limit' }]),
+        FAKE_OPENCODE_VERSION: '1.19.6',
+      },
+    );
+    assert.equal(res.status, 1, res.stdout + res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.outcome, 'no_executor');
+    const flash = rec.attempts.find((attempt) => attempt.profile === 'flash');
+    assert.equal(flash.failure, 'cli_incompatible');
+    assert.equal(flash.cli_version, '1.19.6');
+    assert.match(summary(), /flash \(cli_incompatible \(opencode 1\.19\.6\)\)/);
+    // The fake only ran for codex; the flash probe answered before its argv log.
+    assert.equal(readFileSync(join(seqDir, 'count'), 'utf8'), '1');
+    assert.equal(existsSync(join(seqDir, 'argv_1.json')), false);
+  });
+
+  it('pipeline does not treat a V1 opencode reviewer as a capacity wait', () => {
+    const res = runDelegate(
+      [
+        'pipeline', '--id', 'R1', '--task', 'v1 reviewer', '--role', 'implement',
+        '--cwd', repoDir, '--card', cardPath, '--route', 'codex', '--gate', 'true',
+        '--review-card', reviewCardPath, '--review-route', 'flash-review',
+        '--out', outDir, '--confirmed',
+      ],
+      { ...steps([{ FAKE_COMMIT_FILE: 'feature' }]), FAKE_OPENCODE_VERSION: '1.19.6' },
+    );
+    assert.equal(res.status, 1, res.stdout + res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.outcome, 'no_reviewer');
+    assert.equal(rec.pending, undefined);
+    assert.match(summary(), /reviewer routes exhausted: flash-review \(cli_incompatible \(opencode 1\.19\.6\)\)/);
+  });
+
   for (const [id, pattern] of [
     ['D4 R15', /Create a filled review card[\s\S]*--review-card <review.md>/],
     ['D4 R16', /outside the approved route/],

@@ -156,6 +156,7 @@ spec.loader.exec_module(d)
   function detachedExecutorFake(pidFile, releaseFile, heartbeatFile) {
     writeFileSync(fakePaths.opencode, `#!${PYTHON3}
 import pathlib, subprocess, sys, time
+if sys.argv[1:] == ["--version"]: print("opencode v2.3.2"); sys.exit(0)
 child_code = """import pathlib, signal, sys, time
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
 h = pathlib.Path(sys.argv[1])
@@ -696,6 +697,7 @@ finally:
     const pidFile = join(root, 'timeout.pid');
     writeFileSync(fakePaths.opencode, `#!${PYTHON3}
 import pathlib, subprocess, sys, time
+if sys.argv[1:] == ["--version"]: print("opencode v2.3.2"); sys.exit(0)
 child = subprocess.Popen([sys.executable, "-c",
                           "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(600)"],
                          start_new_session=True,

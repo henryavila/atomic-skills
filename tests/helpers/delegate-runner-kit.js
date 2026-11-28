@@ -30,6 +30,11 @@ const PYTHON3 = hasPython3 ? pythonProbe.stdout.trim() : 'python3';
 const FAKE_SCRIPT = `#!${PYTHON3}
 import json, os, pathlib, subprocess, sys, time
 
+if sys.argv[1:] == ["--version"]:
+    # The runner asks the OpenCode CLI for its version before launching it.
+    print(os.environ.get("FAKE_OPENCODE_VERSION", "opencode v2.3.2"))
+    sys.exit(int(os.environ.get("FAKE_VERSION_EXIT", "0")))
+
 if sys.argv[-2:] == ["auth", "status"]:
     # The runner asks the Claude CLI for its login state before a review.
     print(os.environ.get("FAKE_AUTH_STATUS",

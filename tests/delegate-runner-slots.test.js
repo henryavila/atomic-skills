@@ -918,6 +918,7 @@ finally:
     const runnerPidFile = join(root, 'orphan.runner.pid');
     writeFileSync(fakePaths.opencode, `#!${PYTHON3}
 import os, pathlib, signal, subprocess, sys, time
+if sys.argv[1:] == ["--version"]: print("opencode v2.3.2"); sys.exit(0)
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
 child_code = """import pathlib, signal, sys, time
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
