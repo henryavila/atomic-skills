@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -113,6 +114,7 @@ describe('delegate.py severity in runs and pipelines', () => {
     const dir = join(root, 'assets-without-rubric');
     mkdirSync(dir, { recursive: true });
     copyFileSync(DELEGATE_PY, join(dir, 'delegate.py'));
+    cpSync(join(REPO_ROOT, 'skills/shared/delegate-assets/delegate_lib'), join(dir, 'delegate_lib'), { recursive: true });
     return join(dir, 'delegate.py');
   }
   function runCopy(script, args, env) {
@@ -248,6 +250,7 @@ describe('delegate.py severity in runs and pipelines', () => {
       writeFileSync(cut, `${banner}\n`);
       const res = spawnSync(PYTHON3, ['-B', '-c', `import importlib.util, json, pathlib, sys
 spec = importlib.util.spec_from_file_location('delegate', ${JSON.stringify(DELEGATE_PY)})
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 print(json.dumps([d.claude_limit(pathlib.Path(p)) for p in sys.argv[1:]]))`, finished, cut], { encoding: 'utf8' });

@@ -1,0 +1,230 @@
+{
+  "deliveryPassed": false,
+  "commitBlocked": "Git index.lock creation denied by filesystem sandbox (EPERM); no commits created",
+  "evidence": [
+    {
+      "command": "node --test tests/delegate-runner-*.test.js",
+      "label": "Initial suite, before test-loader and patch corrections",
+      "verifierKind": "test",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": false,
+      "exitCode": 1,
+      "testsCollected": 501,
+      "outputSummary": "tests 501; pass 485; fail 16"
+    },
+    {
+      "command": "node --test tests/delegate-runner-severity.test.js",
+      "label": "severity.log",
+      "verifierKind": "test",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": true,
+      "exitCode": 0,
+      "testsCollected": 36,
+      "outputSummary": "tests 36; pass 36; fail 0"
+    },
+    {
+      "command": "node --test tests/delegate-runner-claude.test.js",
+      "label": "Rerun started before importing sys in harness",
+      "verifierKind": "test",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": false,
+      "exitCode": 1,
+      "testsCollected": 17,
+      "outputSummary": "tests 17; pass 15; fail 2"
+    },
+    {
+      "command": "node --test tests/delegate-runner-claude.test.js",
+      "label": "Corrected Claude harness",
+      "verifierKind": "test",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": true,
+      "exitCode": 0,
+      "testsCollected": 17,
+      "outputSummary": "tests 17; pass 17; fail 0"
+    },
+    {
+      "command": "node --test tests/delegate-runner-slots.test.js",
+      "label": "Corrected identity patch across moved consumers",
+      "verifierKind": "test",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": true,
+      "exitCode": 0,
+      "testsCollected": 37,
+      "outputSummary": "tests 37; pass 37; fail 0"
+    },
+    {
+      "command": "node --test tests/delegate-runner-process.test.js",
+      "label": "process-alone.log",
+      "verifierKind": "test",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": false,
+      "exitCode": 1,
+      "testsCollected": 18,
+      "outputSummary": "tests 18; pass 12; fail 6"
+    },
+    {
+      "command": "node --test tests/delegate-runner-remote-run.test.js",
+      "label": "remote-run-alone.log",
+      "verifierKind": "test",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": false,
+      "exitCode": 1,
+      "testsCollected": 26,
+      "outputSummary": "tests 26; pass 22; fail 4"
+    },
+    {
+      "command": "node --test tests/delegate-runner-remote-sync.test.js",
+      "label": "remote-sync-alone.log",
+      "verifierKind": "test",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": false,
+      "exitCode": 1,
+      "testsCollected": 30,
+      "outputSummary": "tests 30; pass 28; fail 2"
+    },
+    {
+      "command": "node --test tests/install-uninstall-roundtrip.test.js tests/runtime-closure.test.js",
+      "label": "install.log",
+      "verifierKind": "test",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": false,
+      "exitCode": 1,
+      "testsCollected": 79,
+      "outputSummary": "tests 79; pass 76; fail 3"
+    },
+    {
+      "command": "npm_config_cache=<temporary cache> node --test --test-name-pattern=\"npm tarball\" tests/runtime-closure.test.js",
+      "label": "runtime-pack-cache.log",
+      "verifierKind": "test",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": true,
+      "exitCode": 0,
+      "testsCollected": 2,
+      "outputSummary": "tests 2; pass 2; fail 0"
+    },
+    {
+      "command": "node --test --test-name-pattern=\"on timeout kills the remote run\" <temporary base-commit remote-run test>",
+      "label": "baseline-remote-timeout.log",
+      "verifierKind": "test",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": false,
+      "exitCode": 1,
+      "testsCollected": 1,
+      "outputSummary": "tests 1; pass 0; fail 1"
+    },
+    {
+      "command": "python3 ~/.atomic-skills/delegate/gates/split-ast-check.py 66a9dae2",
+      "verifierKind": "shell",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": true,
+      "exitCode": 0,
+      "outputSummary": "checked 402 names; problems 0"
+    },
+    {
+      "command": "npm run validate-skills",
+      "verifierKind": "shell",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": true,
+      "exitCode": 0,
+      "outputSummary": "All 18 skills valid (schema_version 0.2)"
+    },
+    {
+      "command": "bash scripts/qa.sh fast",
+      "verifierKind": "shell",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": true,
+      "exitCode": 0,
+      "outputSummary": "exit 0, no stdout/stderr; repeated on final source/test changes"
+    },
+    {
+      "command": "git diff --check",
+      "verifierKind": "shell",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": true,
+      "exitCode": 0,
+      "outputSummary": "exit 0, no whitespace errors"
+    },
+    {
+      "command": "outside-repository profiles and peak baseline comparison",
+      "verifierKind": "shell",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": true,
+      "exitCode": 0,
+      "outputSummary": "stdout and stderr diff exit 0 for both commands against 66a9dae2"
+    },
+    {
+      "command": "stdlib AST/import reachability check",
+      "verifierKind": "shell",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": true,
+      "exitCode": 0,
+      "outputSummary": "acyclic package; all 402 original top-level names reachable through delegate.py; severity rubric path preserved"
+    },
+    {
+      "command": "source suffix comparison",
+      "verifierKind": "shell",
+      "verifiedAt": "2026-11-28T10:10:36.287637+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "workingTree": "uncommitted DSPLIT-1 changes",
+      "passed": true,
+      "exitCode": 0,
+      "outputSummary": "RemoteActiveLock through EOF byte-for-byte unchanged"
+    },
+    {
+      "command": "node --test <temporary base-commit process test with sibling rubric>",
+      "verifierKind": "test",
+      "verifiedAt": "2026-11-28T10:11:58.737142+00:00",
+      "verifiedCommit": "66a9dae2f4c3ca5deb23e355175d20bd3fd20384",
+      "passed": false,
+      "exitCode": 1,
+      "testsCollected": 18,
+      "outputSummary": "Base 66a9dae2: tests 18; pass 12; fail 6. Same six failures as split process suite."
+    }
+  ],
+  "lineCounts": {
+    "skills/shared/delegate-assets/delegate.py": 4772,
+    "skills/shared/delegate-assets/delegate_lib/__init__.py": 0,
+    "skills/shared/delegate-assets/delegate_lib/access.py": 354,
+    "skills/shared/delegate-assets/delegate_lib/availability.py": 314,
+    "skills/shared/delegate-assets/delegate_lib/config.py": 242,
+    "skills/shared/delegate-assets/delegate_lib/core.py": 228,
+    "skills/shared/delegate-assets/delegate_lib/failures.py": 131,
+    "skills/shared/delegate-assets/delegate_lib/process.py": 594,
+    "skills/shared/delegate-assets/delegate_lib/severity_data.py": 70,
+    "skills/shared/delegate-assets/delegate_lib/slots.py": 280
+  }
+}

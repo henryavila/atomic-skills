@@ -1,0 +1,354 @@
+import dataclasses, json, os, re, subprocess, sys
+from pathlib import Path
+
+from delegate_lib.config import (
+    FORBIDDEN_ARGV_FLAGS,
+)
+from delegate_lib.core import (
+    is_within,
+    unique_paths,
+)
+
+
+@dataclasses.dataclass
+class AccessRequest:
+    """The inputs of one access policy: who runs, where, and what it may reach."""
+
+    executor: str
+    role: str
+    cwd: str
+    out_path: object = None
+    strict: bool = False
+    common_dir: object = None
+    home_dirs: object = None
+
+
+@dataclasses.dataclass
+class AccessContext:
+    """The resolved paths and role flags every access branch reads."""
+
+    executor: str
+    role: str
+    cwd: str
+    strict: bool
+    review: bool
+    common: str
+    home_dirs: list
+    extra_read: list
+    git_common_limit: str
+
+
+def _claude_access(context):
+    # claude --help: "--tools <tools...> Specify the list of available tools
+    #   from the built-in set"; "--permission-mode <mode>" (choices include
+    #   "dontAsk"). With only the three read tools there is no shell, no
+    #   edit tool and no network to remove, so strict is the same policy.
+    return {"argv": ["--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk"], "env": {}, "access": {
+        "mode": "strict" if context.strict else "policy", "network": False, "git_write": False,
+        "extra_read": [], "limits": [
+            "claude has only the Read, Grep and Glob tools: no shell, no git command and "
+            "no network; the diff and the cards arrive in the prompt",
+            "claude has no sandbox: what it may read is decided by Claude Code's own "
+            "permission rules, and review_wrote still checks the tree"]}}
+
+
+def _strict_access(context):
+    # Strict removes grants from the default role policy; it never adds a
+    # CLI's factory bypass. Every branch below is therefore a subset of the
+    # same executor and role in the policy branch.
+    if context.executor == "codex":
+        return _strict_codex_access(context)
+    if context.executor == "opencode":
+        return _strict_opencode_access(context)
+    if context.executor == "agy":
+        return _strict_agy_access(context)
+    sys.exit(f"delegate: unknown executor {context.executor}")
+
+
+def _strict_codex_access(context):
+    # build_argv keeps the per-role sandbox (workspace-write for
+    # implement, read-only for review). Strict only removes the
+    # workspace-write network switch and the extra writable directory.
+    limits = ["strict: no network and no --add-dir; "
+              "the codex sandbox mode is unchanged"]
+    return {"argv": [], "env": {}, "access": {
+        "mode": "strict", "network": False, "git_write": False,
+        "extra_read": [], "limits": limits}}
+
+
+def _strict_opencode_access(context):
+    # Same role rules as the default, minus web access and every grant
+    # outside the worktree. No approval bypass: the explicit permission
+    # rules and the private server remain in place.
+    rules = [
+        {"action": "external_directory", "resource": "*", "effect": "deny"},
+        {"action": "read", "resource": "*", "effect": "allow"},
+        {"action": "shell", "resource": "*", "effect": "allow"},
+        {"action": "webfetch", "resource": "*", "effect": "deny"},
+        {"action": "websearch", "resource": "*", "effect": "deny"},
+        {"action": "edit", "resource": "*", "effect": "deny"},
+    ]
+    if not context.review:
+        rules.append({"action": "edit", "resource": "*", "effect": "allow"})
+        for path in ("..", "../*"):
+            rules.append({"action": "edit", "resource": path, "effect": "deny"})
+        for path in unique_paths([context.common, *context.home_dirs]):
+            if path and not is_within(path, context.cwd):
+                rules.append({"action": "edit", "resource": f"{path}/*",
+                              "effect": "deny"})
+    env = {"OPENCODE_CONFIG_CONTENT": json.dumps({"permissions": rules})}
+    limits = [
+        "OpenCode has no sandbox: shell runs with the host user's "
+        "filesystem and network authority",
+        "strict: webfetch and websearch are denied and only the "
+        "worktree is editable; shell can still reach the network "
+        "and write elsewhere",
+    ]
+    if context.review:
+        limits.append("reviewer can still write through the shell; "
+                      "only the edit tool is denied")
+    else:
+        limits.append("edit tool is limited to the worktree; shell can "
+                      "still write elsewhere")
+    return {"argv": [], "env": env, "access": {
+        "mode": "strict", "network": True, "git_write": True,
+        "extra_read": [], "limits": limits}}
+
+
+def _strict_agy_access(context):
+    # Review inputs (cards and outputs) are the only outside-worktree
+    # reads strict keeps; the git common directory and read_url go away.
+    strict_extra = unique_paths(context.home_dirs) if context.review else []
+    allow = [f"read_file({context.cwd})"]
+    allow += [f"read_file({path})" for path in strict_extra if path != context.cwd]
+    deny = []
+    limits = []
+    if context.review:
+        allow += [f"command({command})" for command in (
+            "git diff", "git log", "git show", "git status", "git rev-parse")]
+        deny = [f"write_file({path})" for path in unique_paths([context.cwd, *strict_extra])]
+        limits.append("agy keeps the worktree read-write on its sandbox mount; "
+                      "write_file is denied and review_wrote still checks the tree")
+    else:
+        allow += [f"write_file({context.cwd})", "command(git)"]
+    limits.append("strict: no read_url, no git common directory and no "
+                  "directory outside the worktree except attached review inputs")
+    settings = {
+        "toolPermission": "proceed-in-sandbox",
+        "allowNonWorkspaceAccess": bool(strict_extra),
+        "permissions": {"allow": allow, "deny": deny},
+    }
+    argv = ["--sandbox", "--settings", json.dumps(settings, separators=(",", ":"))]
+    return {"argv": argv, "env": {}, "access": {
+        "mode": "strict", "network": False, "git_write": False,
+        "extra_read": strict_extra, "limits": limits}}
+
+
+def _policy_access(context):
+    if context.executor == "codex":
+        result = _policy_codex_access(context)
+    elif context.executor == "opencode":
+        result = _policy_opencode_access(context)
+    elif context.executor == "agy":
+        result = _policy_agy_access(context)
+    else:
+        sys.exit(f"delegate: unknown executor {context.executor}")
+    if result["access"]["git_write"] and context.common:
+        result["access"]["limits"].append(context.git_common_limit)
+    return result
+
+
+def _policy_codex_access(context):
+    argv, limits = [], []
+    network = True
+    if context.review:
+        # Read-only is the reviewer guarantee. The network switch is
+        # workspace-write only, so network cannot be added without also
+        # allowing writes in the worktree.
+        network = False
+        limits.append("codex read-only sandbox cannot enable network; "
+                      "sandbox_workspace_write.network_access needs --sandbox workspace-write")
+    else:
+        # codex --help: "--add-dir <DIR> Additional directories that should be
+        #   writable alongside the primary workspace"
+        # codex config reference: "sandbox_workspace_write.network_access boolean
+        #   Allow outbound network access inside the workspace-write sandbox."
+        argv += ["-c", "sandbox_workspace_write.network_access=true"]
+        if context.common:
+            # Codex protects <workspace>/.git as read-only; adding the
+            # common directory is what lets the executor commit.
+            argv += ["--add-dir", context.common]
+    return {"argv": argv, "env": {}, "access": {
+        "mode": "policy", "network": network, "git_write": not context.review,
+        "extra_read": context.extra_read, "limits": limits}}
+
+
+def _policy_opencode_access(context):
+    # opencode run --help: "--auto Auto-approve permissions that are not
+    #   explicitly denied"; the policy does not use it. The installed CLI
+    #   (v2.3.2) reads OPENCODE_CONFIG_CONTENT as a JSON config document;
+    #   V2 uses "permissions" (plural), "shell" (not "bash") and
+    #   {action, resource, effect} rules, documented at
+    #   https://opencode.ai/docs/permissions. path rules are supported.
+    # It has no sandbox or network switch; shell keeps host authority.
+    rules = [
+        {"action": "external_directory", "resource": "*", "effect": "deny"},
+        {"action": "read", "resource": "*", "effect": "allow"},
+        {"action": "shell", "resource": "*", "effect": "allow"},
+        {"action": "webfetch", "resource": "*", "effect": "allow"},
+        # Web Search under "allow" asks for input that a headless run cannot
+        # give; OpenCode v2.3.2 then exits 1 ("Cancelled a request for input
+        # this run cannot answer: Web Search") even when the work is done.
+        # Under "deny" the tool is refused and the run ends with exit 0.
+        {"action": "websearch", "resource": "*", "effect": "deny"},
+        {"action": "edit", "resource": "*", "effect": "deny"},
+    ]
+    limits = ["websearch is denied: OpenCode's Web Search asks for input a "
+              "headless run cannot answer; webfetch and the shell keep network access"]
+    # External reads are checked before read/edit; allow only the git
+    # common directory, cards and outputs, never every directory.
+    for path in context.extra_read:
+        rules.append({"action": "external_directory", "resource": f"{path}/*",
+                      "effect": "allow"})
+    # FileAccess.resolve gives an internal path relative to the location
+    # (e.g. "src/a.py") and an external path as an absolute path. So "*"
+    # covers the worktree, the absolute common path covers a linked
+    # worktree's git directory, and the external_directory grants above
+    # bound the rest. Deny project-parent paths and the read-only outputs.
+    if not context.review:
+        rules.append({"action": "edit", "resource": "*", "effect": "allow"})
+        if context.common:
+            rules.append({"action": "edit", "resource": f"{context.common}/*",
+                          "effect": "allow"})
+        for path in ("..", "../*"):
+            rules.append({"action": "edit", "resource": path, "effect": "deny"})
+        for path in unique_paths(context.home_dirs):
+            if not is_within(path, context.cwd):
+                rules.append({"action": "edit", "resource": f"{path}/*",
+                              "effect": "deny"})
+    env = {"OPENCODE_CONFIG_CONTENT": json.dumps({"permissions": rules})}
+    limits.append("OpenCode has no sandbox: shell runs with the host user's "
+                  "filesystem and network authority")
+    if context.review:
+        # Reviewers need shell for read-only git and tests, but shell keeps
+        # host write authority even though the edit tool is denied.
+        limits.append("reviewer can still write through the shell; "
+                      "only the edit tool is denied")
+    else:
+        limits.append("edit tool is limited to the worktree and git common "
+                      "directory; shell can still write elsewhere")
+    return {"argv": [], "env": env, "access": {
+        "mode": "policy", "network": True, "git_write": True,
+        "extra_read": context.extra_read, "limits": limits}}
+
+
+def _policy_agy_access(context):
+    # agy --help: "--sandbox Run in a sandbox with terminal restrictions
+    #   enabled"; "--settings Settings for this session only, never saved:
+    #   a JSON object of settings.json keys, inline or as a file path";
+    #   "--add-dir Add a directory to the workspace (repeatable)".
+    # settings.json schema: permissions {allow, ask, deny}, toolPermission,
+    # allowNonWorkspaceAccess. Permission rules use command(<prefix>) for
+    # commands, e.g. "command(git status)".
+    allow = ["read_url(*)", "read_file(" + context.cwd + ")"]
+    allow += [f"read_file({path})" for path in context.extra_read if path != context.cwd]
+    deny = []
+    limits = []
+    argv = []
+    if context.review:
+        allow += [f"command({command})" for command in (
+            "git diff", "git log", "git show", "git status", "git rev-parse")]
+        deny = [f"write_file({path})" for path in unique_paths(
+            [context.cwd, context.common, *context.home_dirs])]
+        limits.append("agy keeps the worktree read-write on its sandbox mount; "
+                      "write_file is denied and review_wrote still checks the tree")
+    else:
+        allow += [f"write_file({context.cwd})", "command(git)"]
+        if context.common:
+            allow.append(f"write_file({context.common})")
+        if context.common and not is_within(context.common, context.cwd):
+            argv += ["--add-dir", context.common]
+    settings = {
+        "toolPermission": "proceed-in-sandbox",
+        "allowNonWorkspaceAccess": True,
+        "permissions": {"allow": allow, "deny": deny},
+    }
+    argv += ["--sandbox", "--settings", json.dumps(settings, separators=(",", ":"))]
+    return {"argv": argv, "env": {}, "access": {
+        "mode": "policy", "network": True, "git_write": not context.review,
+        "extra_read": context.extra_read, "limits": limits}}
+
+
+def flatten_git_global(cwd, task_id):
+    """Write the global git config, includes resolved, into the git directory.
+
+    Antigravity's terminal sandbox lets git read ~/.gitconfig but not a file it
+    includes (seen with agy 1.5.13 on macOS: "fatal: unable to access
+    '~/.gitconfig.local': Operation not permitted"). Every git command then
+    fails, the model asks to leave the sandbox, and print mode auto-denies that
+    request and prints nothing. The copy lives in the worktree's git directory:
+    git must already read that place, and it never shows in `git status`.
+
+    Returns the path, or None when the global config includes nothing or the
+    copy cannot be made (the run then starts as before).
+    """
+    def run(*args):
+        return subprocess.run(["git", "-C", cwd, *args], capture_output=True)
+
+    dest = None
+    try:
+        probe = run("config", "--global", "--get-regexp", r"^include(if)?\.")
+        if probe.returncode or not probe.stdout.strip():
+            return None
+        listing = run("config", "--global", "--includes", "--list", "-z")
+        git_dir = run("rev-parse", "--absolute-git-dir")
+        if listing.returncode or git_dir.returncode:
+            return None
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", task_id)
+        dest = Path(os.fsdecode(git_dir.stdout).strip()) / f"delegate-{name}-{os.getpid()}.gitconfig"
+        dest.unlink(missing_ok=True)
+        os.close(os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        for entry in listing.stdout.split(b"\0"):
+            if not entry:
+                continue
+            # "key\nvalue"; a key with no value at all is a boolean true.
+            key, has_value, value = entry.partition(b"\n")
+            if re.match(rb"include(if)?\.", key):
+                continue
+            subprocess.run(["git", "config", "--file", str(dest), "--add",
+                            key, value if has_value else b"true"],
+                           capture_output=True, check=True)
+        return dest
+    except (OSError, subprocess.SubprocessError):
+        if dest is not None:
+            try:
+                dest.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return None
+
+
+def guard_argv(argv, executor):
+    """Refuse an approval/sandbox bypass flag; never let one reach a child."""
+    for arg in argv:
+        # Only flag-shaped elements; a card or path may legitimately contain the
+        # text of one of these names.
+        if not str(arg).startswith("-"):
+            continue
+        for flag in FORBIDDEN_ARGV_FLAGS:
+            if flag in str(arg):
+                sys.exit(f"delegate: refusing {executor} argv containing {flag}")
+    return argv
+
+
+@dataclasses.dataclass
+class BuildRequest:
+    """One executor command line: the model, the role and the prompt card."""
+
+    executor: str
+    model: str
+    role: str
+    cwd: str
+    card: str
+    last_msg: object
+    policy: object = None

@@ -129,6 +129,7 @@ describe('delegate.py remote host', () => {
   function pythonHarness(code) {
     const script = `import importlib.util, sys
 spec = importlib.util.spec_from_file_location('delegate', sys.argv[1])
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 ${code}`;
@@ -453,6 +454,7 @@ print(hasattr(d, 'REMOTE_TOKEN'))
     const probe = spawnSync(PYTHON3, ['-c', `
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("delegate", ${JSON.stringify(DELEGATE_PY)})
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
 delegate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(delegate)
 try:

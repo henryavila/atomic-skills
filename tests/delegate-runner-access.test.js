@@ -104,6 +104,7 @@ describe('delegate.py runner', () => {
   function pythonHarness(code, env = {}) {
     const prelude = `import importlib.util, pathlib, os, sys, json, subprocess, time, signal, threading
 spec = importlib.util.spec_from_file_location('delegate', ${JSON.stringify(DELEGATE_PY)})
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 `;
@@ -379,7 +380,7 @@ def fake_git(cwd, *args):
     if args and args[0] == 'rev-parse' and '--git-common-dir' in args:
         return bad
     return real_git(cwd, *args)
-d.git = fake_git
+d.common_dir_path.__globals__["git"] = fake_git
 try:
     d.execute_run('bad', 'bad', 'implement', profile='flash',
                   cwd=${JSON.stringify(repoDir)}, card=${JSON.stringify(cardPath)},

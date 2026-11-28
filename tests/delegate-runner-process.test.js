@@ -105,6 +105,7 @@ describe('delegate.py runner', () => {
   function pythonHarness(code, env = {}) {
     const prelude = `import importlib.util, pathlib, os, sys, json, subprocess, time, signal, threading
 spec = importlib.util.spec_from_file_location('delegate', ${JSON.stringify(DELEGATE_PY)})
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 `;
@@ -307,9 +308,9 @@ print('cleaned', huge.exists(), bad_profile.exists())
 import os
 
 real_git = d.git
-d.git = lambda *args, **kwargs: 'a\\u0000b'
+d.repo_identity.__globals__["git"] = lambda *args, **kwargs: 'a\\u0000b'
 print(d.repo_identity(${JSON.stringify(repoDir)}))
-d.git = real_git
+d.repo_identity.__globals__["git"] = real_git
 
 os.environb[b'GIT_CONFIG_COUNT'] = b'1'
 os.environb[b'GIT_CONFIG_KEY_0'] = b'url.https://b\\xffd.example/owner/.insteadOf'
@@ -342,9 +343,9 @@ def check(label, exception, call):
         print(label, 'swallowed')
 
 real = d.git
-d.git = injected_attribute
+d.repo_identity.__globals__["git"] = injected_attribute
 check('repo_identity', AttributeError, lambda: d.repo_identity(d.os.getcwd()))
-d.git = real
+d.repo_identity.__globals__["git"] = real
 
 real = d.getpass.getuser
 d.getpass.getuser = injected

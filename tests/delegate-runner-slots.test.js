@@ -118,6 +118,7 @@ describe('delegate.py runner', () => {
   function pythonHarness(code, env = {}) {
     const prelude = `import importlib.util, pathlib, os, sys, json, subprocess, time, signal, threading
 spec = importlib.util.spec_from_file_location('delegate', ${JSON.stringify(DELEGATE_PY)})
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 `;
@@ -511,7 +512,7 @@ def spawn(*args, **kwargs):
  if kwargs.get('start_new_session'): return p
  return original_popen(*args, **kwargs)
 d.subprocess.Popen = spawn
-d.process_identity = lambda pid: 'fake-start'
+d.slot_owned.__globals__['process_identity'] = d.ProcessTracker.__init__.__globals__['process_identity'] = d.process_identity = lambda pid: 'fake-start'
 d.wait_for_exit = lambda *args: None
 original = SystemExit(143) if '${phase}' == 'proof' else KeyboardInterrupt()
 injected = False
@@ -527,7 +528,7 @@ def killpg(pid, sig):
   injected = True
   raise original
  sent.append((pid, sig))
-d.child_exited = child_exited
+d.stop_process.__globals__["child_exited"] = child_exited
 os.killpg = killpg
 os.getpgid = lambda pid: pid
 try:
@@ -653,7 +654,7 @@ def killpg(pid, sig):
   raise KeyboardInterrupt()
  sent.append(sig)
  return original_killpg(pid, sig)
-d.child_exited = child_exited
+d.stop_process.__globals__["child_exited"] = child_exited
 os.killpg = killpg
 started = time.monotonic()
 try:
@@ -666,7 +667,7 @@ try:
  assert not list(d.RUNNING.glob('*.json')), 'slot retained'
  assert time.monotonic()-started < 15, 'cleanup blocked on live executor'
 finally:
- d.child_exited = original_child_exited
+ d.stop_process.__globals__["child_exited"] = original_child_exited
  os.killpg = original_killpg
  for p in children:
   if p.poll() is None: p.kill()
@@ -817,7 +818,7 @@ def slow_publish(path, content, *args, **kwargs):
   lock = subprocess.run([sys.executable, '-c', probe, str(d.RUNNING / '.lock')], capture_output=True)
   assert lock.returncode != 0, 'execute_run did not hold slot lock'
   original_write(path, '')
-  cleaner = subprocess.Popen([sys.executable, '-c', "import importlib.util; s=importlib.util.spec_from_file_location('d', " + repr(d.__file__) + "); d=importlib.util.module_from_spec(s); s.loader.exec_module(d); print([s['id'] for _,s in d.get_active_slots()])"], stdout=subprocess.PIPE, text=True)
+  cleaner = subprocess.Popen([sys.executable, '-c', "import importlib.util,sys,pathlib; s=importlib.util.spec_from_file_location('d', " + repr(d.__file__) + "); sys.path.insert(0,str(pathlib.Path(s.origin).parent)); d=importlib.util.module_from_spec(s); s.loader.exec_module(d); print([s['id'] for _,s in d.get_active_slots()])"], stdout=subprocess.PIPE, text=True)
   cleaners.append(cleaner)
   time.sleep(.2)
   assert cleaner.poll() is None, 'cleaner entered during publication'

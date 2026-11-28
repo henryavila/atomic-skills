@@ -135,8 +135,9 @@ describe('delegate.py Claude fallback reviewer', () => {
     assert.match(text, /settings\.json .* not used/);
   }
   function pythonHarness(code) {
-    const prelude = `import importlib.util, json
+    const prelude = `import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location('delegate', ${JSON.stringify(DELEGATE_PY)})
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 `;

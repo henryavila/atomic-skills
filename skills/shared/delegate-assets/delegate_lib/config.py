@@ -1,0 +1,242 @@
+import os, re
+from pathlib import Path
+
+HOME = Path(os.environ.get("ATOMIC_SKILLS_HOME", Path.home() / ".atomic-skills"))
+LOG = HOME / "delegate" / "runs.jsonl"
+RUNNING = HOME / "delegate" / "running"
+# One file per active --host run, for `status` and the progress panel. These are
+# not slots: nothing here counts against a local limit or is ever signalled.
+RUNNING_REMOTE = HOME / "delegate" / "running-remote"
+# An active file that names no runner identity and no limit of its own ends
+# this long after it was written.
+REMOTE_ACTIVE_FALLBACK_S = 24 * 3600
+PAUSED = HOME / "delegate" / "PAUSED"
+# One file per pipeline whose review could not run yet: <project>/<id>.json.
+PENDING = HOME / "delegate" / "pending"
+# A review attempt that ended this way says nothing about the work: the reviewer
+# never read it. A route that ends only in these is pending, not failed.
+NO_CAPACITY = ("provider_limit", "slot_timeout")
+
+# DeepSeek's published peak windows in UTC, Monday-Friday only, end minute
+# excluded; OpenCode Go follows them. Base price is the low one and peak costs
+# double. DeepSeek also bills Chinese public holidays as off-peak; the runner
+# does not know them and treats such a day as a normal weekday.
+DEFAULT_PEAK_WINDOWS = "01:00-04:00,06:00-10:00"
+CODEX_MODEL = os.environ.get("DELEGATE_CODEX_MODEL") or "gpt-6.1-sol"
+# OpenCode runs two models: Flash, and Muse Spark as the executor during peak
+# hours and a reviewer of Flash work. The variable can only pin Flash to its own
+# value; with any other value check_model_allowed refuses the Flash profiles
+# before anything is launched. Nothing overrides the Muse model.
+FLASH_MODEL = "opencode-go/deepseek-v4.1-flash"
+MUSE_MODEL = "opencode-go/muse-spark-1.3-contributor"
+OPENCODE_MODELS = (FLASH_MODEL, MUSE_MODEL)
+# The family of an OpenCode model, whatever profile or override named it.
+OPENCODE_FAMILIES = {FLASH_MODEL: "deepseek", MUSE_MODEL: "meta"}
+# Models whose provider trains on request data, and who: Muse answers only
+# while the OpenCode console allows paid endpoints that train on it.
+TRAINS_ON_REQUESTS = {MUSE_MODEL: "Meta"}
+OPENCODE_MODEL = os.environ.get("DELEGATE_OPENCODE_MODEL") or FLASH_MODEL
+LIMIT_RE = re.compile(r"usage limit|rate limit|quota|too many requests|\b429\b", re.IGNORECASE)
+# Antigravity's stderr line when print mode denied a tool it could not ask about.
+AGY_DENIED_RE = re.compile(r"required the \W*([\w-]+)\W* permission that headless mode cannot prompt for"
+                           r".{0,40}?auto-denied")
+
+# The fallback reviewer. It is used only when the operator said yes to it
+# (--allow-claude-review) and never for work written by a Claude model.
+CLAUDE_MODEL = os.environ.get("DELEGATE_CLAUDE_MODEL") or "claude-sonnet-5-5"
+CLAUDE_REVIEW = "claude-review"
+# Claude Code prints its session limit on stdout and exits 0:
+#   "You've hit your session limit · resets 5:10pm (America/Sao_Paulo)"
+CLAUDE_LIMIT_RE = re.compile(
+    r"hit\s+your\s+(?:session|usage|weekly)\s+limit|session\s+limit\s*\S?\s*resets"
+    r"|insufficient\s+balance|credit\s+balance\s+is\s+too\s+low", re.IGNORECASE)
+RESET_ZONE_RE = re.compile(r"resets(?:\s+at)?\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)\s*\(([\w/+-]+)\)", re.IGNORECASE)
+
+MODELS = {
+    "flash": ("opencode", OPENCODE_MODEL, "deepseek"),
+    "flash-review": ("opencode", OPENCODE_MODEL, "deepseek"),
+    "muse": ("opencode", MUSE_MODEL, "meta"),
+    "muse-review": ("opencode", MUSE_MODEL, "meta"),
+    "codex": ("codex", CODEX_MODEL, "openai"),
+    "codex-review": ("codex", CODEX_MODEL, "openai"),
+    "agy": ("agy", "gemini-4-hydrogen-high", "gemini"),
+    "agy-review": ("agy", "gemini-4-hydrogen-xhigh", "gemini"),
+    # Antigravity's two other quota groups. Claude models there only review: the
+    # orchestrator is usually Claude and never hands implementation to its family.
+    "agy-argon": ("agy", "gemini-4-argon-high", "gemini"),
+    "agy-argon-review": ("agy", "gemini-4-argon-high", "gemini"),
+    "agy-sonnet-review": ("agy", "claude-sonnet-5-5-medium", "anthropic"),
+    "agy-opus-review": ("agy", "claude-opus-5-5-medium", "anthropic"),
+    CLAUDE_REVIEW: ("claude", CLAUDE_MODEL, "anthropic"),
+}
+# Antigravity's independent quota groups, as `agy -p /quota` lists them. Models of
+# a group share its limits; a model outside this list keeps a limit of its own.
+AGY_POOLS = ("gemini", "claude-gpt", "argon")
+AGY_POOL_PREFIXES = (
+    ("gemini-4-argon-", "argon"),
+    ("claude-", "claude-gpt"),
+    ("gpt-oss-", "claude-gpt"),
+    ("gemini-4-neon-", "gemini"),
+    ("gemini-4-hydrogen-", "gemini"),
+    ("gemini-3.8-flash-", "gemini"),
+    ("gemini-pro-orchestrator-neon", "gemini"),
+)
+# Bucket ids in the same output; the Argon prefix has to be tried before Gemini's.
+AGY_BUCKET_POOLS = (("gemini-argon-", "argon"), ("3p-", "claude-gpt"), ("gemini-", "gemini"))
+AGY_QUOTA_TIMEOUT_S = 15
+# Opus is for validating small items: above this prompt size it is not launched.
+AGY_OPUS_MAX_INPUT_BYTES = 40 * 1024
+OVER_MODEL_CAP = "review_over_model_cap"
+# Executor capabilities shared by every profile using that CLI.
+EXECUTOR_FLAGS = {
+    "opencode": {"requires_review_diff": False},
+    "codex": {"requires_review_diff": False},
+    "agy": {"requires_review_diff": True},
+    # No shell and no git: the diff has to arrive in the prompt.
+    "claude": {"requires_review_diff": True},
+}
+MAX_REVIEW_INPUT_BYTES = 600 * 1024
+# Remote runs use the separate `remote-runner` CLI (PATH or DELEGATE_REMOTE_RUNNER).
+# The per-task checkout lives under the remote user's home by default. Policy paths
+# are placeholders the shipped wrapper expands; the root is never opened directly.
+REMOTE_BASE_DEFAULT = "~/.atomic-skills/delegate/remote"
+REMOTE_POLICY_ROOT = "/__DELEGATE_REMOTE_BASE__"
+REMOTE_BASE_PLACEHOLDER = "__DELEGATE_REMOTE_BASE__"
+REMOTE_RESULT_PREFIX = ".delegate-remote-"
+# Linux rejects any single argv element above MAX_ARG_STRLEN (131072 bytes).
+# OpenCode takes the prompt as an argv element (`opencode run --help`:
+# "[<message...>]"; `--file` only attaches a file to that message), so it is
+# capped at this measured limit. Codex (`codex exec --help`: PROMPT "read from
+# stdin" when absent or "-") and Antigravity (print mode reads the prompt from
+# stdin when `-p` has no prompt argument) receive it on stdin instead.
+MAX_ARG_BYTES = 131072
+ARGV_PROMPT_EXECUTORS = {"opencode"}
+# Approval/sandbox bypass flags. The runner never places one in an argv, in any
+# mode; guard_argv enforces that invariant before a child is launched.
+FORBIDDEN_ARGV_FLAGS = (
+    "--auto",
+    "--dangerously-skip-permissions",
+    "--danger-full-access",
+    "--dangerously-bypass-approvals-and-sandbox",
+    "--yolo",
+    "--allow-dangerously-skip-permissions",
+)
+# TERM grace before an orphaned executor group is killed.
+ORPHAN_GRACE_S = 2.0
+# Poll intervals for the executor's descendant tree: fast while a child is
+# likely to detach, then a slow watch for the rest of a long run.
+ORPHAN_POLL_S = 0.5
+ORPHAN_POLL_WINDOW_S = 10.0
+ORPHAN_POLL_SLOW_S = 3.0
+# A `ps` call must never hold up the timeout or a signal handler.
+ORPHAN_PS_TIMEOUT_S = 3.0
+# Linux prctl(2) name for the child-subreaper bit.
+PR_SET_CHILD_SUBREAPER = 36
+PR_GET_CHILD_SUBREAPER = 37
+# Commands kept in the `orphans.sample` of a run record.
+ORPHAN_SAMPLE = 5
+ORPHAN_SAMPLE_CHARS = 80
+# Output names that belong to one run round; a repeated id or a later attempt
+# must never overwrite them.
+# Defaults for the two limits of a run, in seconds: the cap on the whole run and
+# the longest stretch without any sign of progress.
+DEFAULT_TIMEOUT_S = 240 * 60
+DEFAULT_IDLE_TIMEOUT_S = 20 * 60
+MIN_TIMEOUT_S = 60
+# How often the runner looks for progress (output size, HEAD, working tree).
+try:
+    PROGRESS_POLL_S = min(10.0, max(0.05, float(os.environ.get("DELEGATE_PROGRESS_POLL_S") or 10.0)))
+except ValueError:
+    PROGRESS_POLL_S = 10.0
+RESUME_TAIL_LINES = 60
+CHECKPOINT_SUFFIX = "work in progress (checkpoint by the delegate runner)"
+STOP_REASONS = {
+    "stalled": "no progress for {idle} s (the idle limit, --idle-timeout)",
+    "timeout": "the run reached its time cap of {cap} s (--timeout)",
+    "interrupted": "the runner received a stop signal",
+    "orphaned": "the process that started the runner went away",
+}
+RUN_OUTPUT_SUFFIXES = (".out.md", ".err", ".last.md", ".prompt.md")
+ALIASES = {
+    "deepseek-light": "flash",
+}
+# A reviewer route that names `flash` means `flash-review`, and `muse` means
+# `muse-review`: the only rule for a
+# reviewer is that it is not of the family that wrote the code.
+REVIEW_PROFILES = {"flash": "flash-review", "muse": "muse-review"}
+FLASH_PROFILES = ("flash", "flash-review")
+FAMILIES = ["deepseek", "meta", "openai", "gemini", "anthropic"]
+FAMILIES_TEXT = ", ".join(FAMILIES[:-1]) + " or " + FAMILIES[-1]
+# Removed on 2026-11-18, when OpenCode ran a single model (Flash). Old log lines may
+# still name these profiles, their models and their families; readers must keep
+# showing them, but no new run may be launched with one.
+REMOVED_PROFILES = ("hy4-review", "glm-flash", "kimi")
+REMOVED_PROFILE_MESSAGE = ("delegate: profile {name} was removed; valid profiles: "
+                           "flash, flash-review, codex, codex-review, agy, agy-review, agy-argon, "
+                           "agy-argon-review, agy-sonnet-review, agy-opus-review, claude-review, "
+                           "muse, muse-review")
+# Fixed routes, the same as the skill's "Routing by role" table. `route` and
+# `pipeline` only reorder them by availability; they never add a profile.
+EXECUTOR_ROUTES = {
+    "mechanical": ["flash", "codex", "agy-argon"],
+    "test": ["flash", "codex", "agy-argon"],
+    "implement": ["flash", "codex", "agy-argon"],
+    "fix": ["flash", "codex", "agy-argon"],
+}
+# Implement or fix with open design decisions, concurrency, security or migrations.
+OPEN_DESIGN_ROUTE = ["codex", "agy-argon", "agy"]
+# Goes in front of an EXECUTOR_ROUTES route while in_peak() is true: DeepSeek
+# costs double then.
+PEAK_EXECUTOR = "muse"
+# Reviewers by the family that wrote the code; never that family itself. Opus is
+# in no fixed route: it is named for a small item, with the operator's yes.
+REVIEW_ROUTES = {
+    "deepseek": ["muse-review", "codex-review", "agy-sonnet-review", "agy-argon-review", "agy-review"],
+    # Muse writes code during peak hours, when a Flash review costs double.
+    "meta": ["codex-review", "agy-sonnet-review", "agy-argon-review", "agy-review", "flash-review"],
+    "openai": ["flash-review", "agy-sonnet-review", "agy-argon-review", "agy-review"],
+    "gemini": ["codex-review", "flash-review", "agy-sonnet-review"],
+}
+# Provider limit messages, as printed by the CLIs (read from real run outputs):
+#   Codex:       "... or try again at 12:28 PM."   (wall-clock time, machine time zone)
+#   Codex:       "... or try again at Nov 25th, 2026 7:44 AM."   (same, with a date)
+#   Antigravity: "... Resets in 107h24m20s."
+RESET_AT_RE = re.compile(r"try again at (\d{1,2}):(\d{2})\s*([AP]M)", re.IGNORECASE)
+RESET_AT_DATE_RE = re.compile(
+    r"try again at ([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})\s*([AP]M)",
+    re.IGNORECASE)
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+RESET_IN_RE = re.compile(r"Resets in ((?:\d+[hms])+)", re.IGNORECASE)
+# Used when a limit message carries no reset time; DELEGATE_COOLDOWN_<EXECUTOR> changes it.
+DEFAULT_COOLDOWN_S = 60 * 60
+# A later run with one of these results reached the provider, so the limit is over.
+LIMIT_CLEARED_BY = ("none", "review_wrote", "incomplete_review", "timeout", "stalled")
+ROLES = ["implement", "fix", "review", "mechanical", "test"]
+GATE = ["pass", "fail", "not_run"]
+DELIVERED = ["yes", "partial", "no"]
+
+DEFAULT_MAX_SLOTS = {
+    "opencode": 10,
+    "codex": 1,
+    "agy": 2,
+    "claude": 1,
+}
+
+
+# What the command in this process works for: the repository of its --cwd and
+# the --milestone it was given. Set once by `run`, `pipeline` and
+# `review-pending`, before anything is launched or logged.
+ATTRIBUTION = {"repo": None, "milestone": None}
+
+MILESTONE_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+REPO_PART_RE = re.compile(r"[A-Za-z0-9._-]+")
+
+
+AGY_GIT_GLOBAL_LIMIT = ("agy: git reads a runner-made copy of the global git config "
+                        "(GIT_CONFIG_GLOBAL) because the terminal sandbox cannot read "
+                        "the files that config includes")
+
+
+CLAUDE_LOGIN_RE = re.compile(
+    r"failed\s+to\s+authenticate|oauth\s+session\s+expired|not\s+logged\s+in|invalid\s+api\s+key|/login",
+    re.IGNORECASE)

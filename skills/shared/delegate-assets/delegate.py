@@ -32,500 +32,195 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, TypedDict
 
-HOME = Path(os.environ.get("ATOMIC_SKILLS_HOME", Path.home() / ".atomic-skills"))
-LOG = HOME / "delegate" / "runs.jsonl"
-RUNNING = HOME / "delegate" / "running"
-# One file per active --host run, for `status` and the progress panel. These are
-# not slots: nothing here counts against a local limit or is ever signalled.
-RUNNING_REMOTE = HOME / "delegate" / "running-remote"
-# An active file that names no runner identity and no limit of its own ends
-# this long after it was written.
-REMOTE_ACTIVE_FALLBACK_S = 24 * 3600
-PAUSED = HOME / "delegate" / "PAUSED"
-# One file per pipeline whose review could not run yet: <project>/<id>.json.
-PENDING = HOME / "delegate" / "pending"
-# A review attempt that ended this way says nothing about the work: the reviewer
-# never read it. A route that ends only in these is pending, not failed.
-NO_CAPACITY = ("provider_limit", "slot_timeout")
 
-# DeepSeek's published peak windows in UTC, Monday-Friday only, end minute
-# excluded; OpenCode Go follows them. Base price is the low one and peak costs
-# double. DeepSeek also bills Chinese public holidays as off-peak; the runner
-# does not know them and treats such a day as a normal weekday.
-DEFAULT_PEAK_WINDOWS = "01:00-04:00,06:00-10:00"
-CODEX_MODEL = os.environ.get("DELEGATE_CODEX_MODEL") or "gpt-6.1-sol"
-# OpenCode runs two models: Flash, and Muse Spark as the executor during peak
-# hours and a reviewer of Flash work. The variable can only pin Flash to its own
-# value; with any other value check_model_allowed refuses the Flash profiles
-# before anything is launched. Nothing overrides the Muse model.
-FLASH_MODEL = "opencode-go/deepseek-v4.1-flash"
-MUSE_MODEL = "opencode-go/muse-spark-1.3-contributor"
-OPENCODE_MODELS = (FLASH_MODEL, MUSE_MODEL)
-# The family of an OpenCode model, whatever profile or override named it.
-OPENCODE_FAMILIES = {FLASH_MODEL: "deepseek", MUSE_MODEL: "meta"}
-# Models whose provider trains on request data, and who: Muse answers only
-# while the OpenCode console allows paid endpoints that train on it.
-TRAINS_ON_REQUESTS = {MUSE_MODEL: "Meta"}
-OPENCODE_MODEL = os.environ.get("DELEGATE_OPENCODE_MODEL") or FLASH_MODEL
-LIMIT_RE = re.compile(r"usage limit|rate limit|quota|too many requests|\b429\b", re.IGNORECASE)
-# Antigravity's stderr line when print mode denied a tool it could not ask about.
-AGY_DENIED_RE = re.compile(r"required the \W*([\w-]+)\W* permission that headless mode cannot prompt for"
-                           r".{0,40}?auto-denied")
-# The last line of an old-format review, where the reviewer chose each severity.
-TOTAL_RE = re.compile(r"^[ \t`*]*TOTAL major=(\d+) medium=(\d+) minor=(\d+)[ \t`*]*$")
-# The last line of a review in the format of severity-rubric.md.
-FINDINGS_RE = re.compile(r"^[ \t`*]*FINDINGS (\d+)[ \t`*]*$")
-# A finding line, with leading markdown decoration tolerated as TOTAL_RE does:
-# `F01 |`, `- F01 |`, `**F01** |`, `` `F01` | ``.
-FINDING_LINE_RE = re.compile(r"^\W*([FR]\d+)[\s`*_]*\|(.*)$")
-FINDING_ID_RE = re.compile(r"[FR]\d+")
-
-# severity-rubric.md, the file every review prompt ends with, as data. The
-# reviewer never writes a severity: it answers six questions per finding and
-# compute_severity applies this table. The document and this structure must
-# say the same thing; tests/delegate-runner-severity.test.js reads the document
-# and compares. To tune the rubric, change both.
-ANOTHER_FINDING = "another finding"  # dup: the id of another finding of the review
-A_QUOTE = "a quote"                  # card: a quote of the requirement not delivered
-
-
-class SeverityRow(TypedDict, total=False):
-    """One row of the table: the answers it matches, and what it gives."""
-    when: dict[str, tuple[str, ...]]
-    lowers: str
-    result: str
-
-
-class SeverityRubric(TypedDict):
-    """The rubric as data: the allowed words, the kinds that take reach, the table."""
-    answers: dict[str, tuple[str, ...]]
-    reach_kinds: tuple[str, ...]
-    table: tuple[SeverityRow, ...]
-
-
-SEVERITY_RUBRIC: SeverityRubric = {
-    # The allowed words of each answer, in the order the reviewer gives them.
-    "answers": {
-        "origin": ("diff", "base"),
-        "dup": ("none", ANOTHER_FINDING),
-        "card": ("none", A_QUOTE),
-        "kind": ("access", "data", "behaviour", "test-void", "test-gap",
-                 "doc-false", "doc-loose", "upkeep", "style"),
-        "reach": ("none", "edge", "normal", "-"),
-        "proof": ("shown", "none"),
-    },
-    # Only these kinds answer reach; every other kind answers "-".
-    "reach_kinds": ("access", "data", "behaviour"),
-    # The first row whose answers all match gives the result. The row with
-    # "lowers" applies the rows below it and replaces that result when it is
-    # the "lowers" value.
-    "table": (
-        {"when": {"origin": ("base",)}, "result": "pre-existing"},
-        {"when": {"dup": (ANOTHER_FINDING,)}, "result": "merged"},
-        {"when": {"proof": ("none",)}, "lowers": "major", "result": "medium"},
-        {"when": {"card": (A_QUOTE,)}, "result": "major"},
-        {"when": {"kind": ("access", "data"), "reach": ("normal", "edge")}, "result": "major"},
-        {"when": {"kind": ("access", "data"), "reach": ("none",)}, "result": "medium"},
-        {"when": {"kind": ("behaviour",), "reach": ("normal",)}, "result": "major"},
-        {"when": {"kind": ("behaviour",), "reach": ("edge",)}, "result": "medium"},
-        {"when": {"kind": ("behaviour",), "reach": ("none",)}, "result": "minor"},
-        {"when": {"kind": ("test-void",)}, "result": "major"},
-        {"when": {"kind": ("doc-false",)}, "result": "major"},
-        {"when": {"kind": ("test-gap", "upkeep")}, "result": "medium"},
-        {"when": {"kind": ("doc-loose", "style")}, "result": "minor"},
-    ),
-}
-COUNTED = ("major", "medium", "minor")
-ANSWER_RE = re.compile(r"^(" + "|".join(SEVERITY_RUBRIC["answers"]) + r")\s*=(.*)$", re.S)
-QUOTE_MARKS = {'"': '"', "'": "'", "“": "”", "‘": "’", "«": "»", "`": "`"}
-
-# The fallback reviewer. It is used only when the operator said yes to it
-# (--allow-claude-review) and never for work written by a Claude model.
-CLAUDE_MODEL = os.environ.get("DELEGATE_CLAUDE_MODEL") or "claude-sonnet-5-5"
-CLAUDE_REVIEW = "claude-review"
-# Claude Code prints its session limit on stdout and exits 0:
-#   "You've hit your session limit · resets 5:10pm (America/Sao_Paulo)"
-CLAUDE_LIMIT_RE = re.compile(
-    r"hit\s+your\s+(?:session|usage|weekly)\s+limit|session\s+limit\s*\S?\s*resets"
-    r"|insufficient\s+balance|credit\s+balance\s+is\s+too\s+low", re.IGNORECASE)
-RESET_ZONE_RE = re.compile(r"resets(?:\s+at)?\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)\s*\(([\w/+-]+)\)", re.IGNORECASE)
-
-MODELS = {
-    "flash": ("opencode", OPENCODE_MODEL, "deepseek"),
-    "flash-review": ("opencode", OPENCODE_MODEL, "deepseek"),
-    "muse": ("opencode", MUSE_MODEL, "meta"),
-    "muse-review": ("opencode", MUSE_MODEL, "meta"),
-    "codex": ("codex", CODEX_MODEL, "openai"),
-    "codex-review": ("codex", CODEX_MODEL, "openai"),
-    "agy": ("agy", "gemini-4-hydrogen-high", "gemini"),
-    "agy-review": ("agy", "gemini-4-hydrogen-xhigh", "gemini"),
-    # Antigravity's two other quota groups. Claude models there only review: the
-    # orchestrator is usually Claude and never hands implementation to its family.
-    "agy-argon": ("agy", "gemini-4-argon-high", "gemini"),
-    "agy-argon-review": ("agy", "gemini-4-argon-high", "gemini"),
-    "agy-sonnet-review": ("agy", "claude-sonnet-5-5-medium", "anthropic"),
-    "agy-opus-review": ("agy", "claude-opus-5-5-medium", "anthropic"),
-    CLAUDE_REVIEW: ("claude", CLAUDE_MODEL, "anthropic"),
-}
-# Antigravity's independent quota groups, as `agy -p /quota` lists them. Models of
-# a group share its limits; a model outside this list keeps a limit of its own.
-AGY_POOLS = ("gemini", "claude-gpt", "argon")
-AGY_POOL_PREFIXES = (
-    ("gemini-4-argon-", "argon"),
-    ("claude-", "claude-gpt"),
-    ("gpt-oss-", "claude-gpt"),
-    ("gemini-4-neon-", "gemini"),
-    ("gemini-4-hydrogen-", "gemini"),
-    ("gemini-3.8-flash-", "gemini"),
-    ("gemini-pro-orchestrator-neon", "gemini"),
+from delegate_lib.config import (
+    HOME,
+    LOG,
+    RUNNING,
+    RUNNING_REMOTE,
+    REMOTE_ACTIVE_FALLBACK_S,
+    PAUSED,
+    PENDING,
+    NO_CAPACITY,
+    DEFAULT_PEAK_WINDOWS,
+    CODEX_MODEL,
+    FLASH_MODEL,
+    MUSE_MODEL,
+    OPENCODE_MODELS,
+    OPENCODE_FAMILIES,
+    TRAINS_ON_REQUESTS,
+    OPENCODE_MODEL,
+    LIMIT_RE,
+    AGY_DENIED_RE,
+    CLAUDE_MODEL,
+    CLAUDE_REVIEW,
+    CLAUDE_LIMIT_RE,
+    RESET_ZONE_RE,
+    MODELS,
+    AGY_POOLS,
+    AGY_POOL_PREFIXES,
+    AGY_BUCKET_POOLS,
+    AGY_QUOTA_TIMEOUT_S,
+    AGY_OPUS_MAX_INPUT_BYTES,
+    OVER_MODEL_CAP,
+    EXECUTOR_FLAGS,
+    MAX_REVIEW_INPUT_BYTES,
+    REMOTE_BASE_DEFAULT,
+    REMOTE_POLICY_ROOT,
+    REMOTE_BASE_PLACEHOLDER,
+    REMOTE_RESULT_PREFIX,
+    MAX_ARG_BYTES,
+    ARGV_PROMPT_EXECUTORS,
+    FORBIDDEN_ARGV_FLAGS,
+    ORPHAN_GRACE_S,
+    ORPHAN_POLL_S,
+    ORPHAN_POLL_WINDOW_S,
+    ORPHAN_POLL_SLOW_S,
+    ORPHAN_PS_TIMEOUT_S,
+    PR_SET_CHILD_SUBREAPER,
+    PR_GET_CHILD_SUBREAPER,
+    ORPHAN_SAMPLE,
+    ORPHAN_SAMPLE_CHARS,
+    DEFAULT_TIMEOUT_S,
+    DEFAULT_IDLE_TIMEOUT_S,
+    MIN_TIMEOUT_S,
+    RESUME_TAIL_LINES,
+    CHECKPOINT_SUFFIX,
+    STOP_REASONS,
+    RUN_OUTPUT_SUFFIXES,
+    ALIASES,
+    REVIEW_PROFILES,
+    FLASH_PROFILES,
+    FAMILIES,
+    FAMILIES_TEXT,
+    REMOVED_PROFILES,
+    REMOVED_PROFILE_MESSAGE,
+    EXECUTOR_ROUTES,
+    OPEN_DESIGN_ROUTE,
+    PEAK_EXECUTOR,
+    REVIEW_ROUTES,
+    RESET_AT_RE,
+    RESET_AT_DATE_RE,
+    MONTHS,
+    RESET_IN_RE,
+    DEFAULT_COOLDOWN_S,
+    LIMIT_CLEARED_BY,
+    ROLES,
+    GATE,
+    DELIVERED,
+    DEFAULT_MAX_SLOTS,
+    ATTRIBUTION,
+    MILESTONE_RE,
+    REPO_PART_RE,
+    AGY_GIT_GLOBAL_LIMIT,
+    CLAUDE_LOGIN_RE,
+    PROGRESS_POLL_S,
 )
-# Bucket ids in the same output; the Argon prefix has to be tried before Gemini's.
-AGY_BUCKET_POOLS = (("gemini-argon-", "argon"), ("3p-", "claude-gpt"), ("gemini-", "gemini"))
-AGY_QUOTA_TIMEOUT_S = 15
-# Opus is for validating small items: above this prompt size it is not launched.
-AGY_OPUS_MAX_INPUT_BYTES = 40 * 1024
-OVER_MODEL_CAP = "review_over_model_cap"
-# Executor capabilities shared by every profile using that CLI.
-EXECUTOR_FLAGS = {
-    "opencode": {"requires_review_diff": False},
-    "codex": {"requires_review_diff": False},
-    "agy": {"requires_review_diff": True},
-    # No shell and no git: the diff has to arrive in the prompt.
-    "claude": {"requires_review_diff": True},
-}
-MAX_REVIEW_INPUT_BYTES = 600 * 1024
-# Remote runs use the separate `remote-runner` CLI (PATH or DELEGATE_REMOTE_RUNNER).
-# The per-task checkout lives under the remote user's home by default. Policy paths
-# are placeholders the shipped wrapper expands; the root is never opened directly.
-REMOTE_BASE_DEFAULT = "~/.atomic-skills/delegate/remote"
-REMOTE_POLICY_ROOT = "/__DELEGATE_REMOTE_BASE__"
-REMOTE_BASE_PLACEHOLDER = "__DELEGATE_REMOTE_BASE__"
-REMOTE_RESULT_PREFIX = ".delegate-remote-"
-# Linux rejects any single argv element above MAX_ARG_STRLEN (131072 bytes).
-# OpenCode takes the prompt as an argv element (`opencode run --help`:
-# "[<message...>]"; `--file` only attaches a file to that message), so it is
-# capped at this measured limit. Codex (`codex exec --help`: PROMPT "read from
-# stdin" when absent or "-") and Antigravity (print mode reads the prompt from
-# stdin when `-p` has no prompt argument) receive it on stdin instead.
-MAX_ARG_BYTES = 131072
-ARGV_PROMPT_EXECUTORS = {"opencode"}
-# Approval/sandbox bypass flags. The runner never places one in an argv, in any
-# mode; guard_argv enforces that invariant before a child is launched.
-FORBIDDEN_ARGV_FLAGS = (
-    "--auto",
-    "--dangerously-skip-permissions",
-    "--danger-full-access",
-    "--dangerously-bypass-approvals-and-sandbox",
-    "--yolo",
-    "--allow-dangerously-skip-permissions",
+from delegate_lib.severity_data import (
+    TOTAL_RE,
+    FINDINGS_RE,
+    FINDING_LINE_RE,
+    FINDING_ID_RE,
+    ANOTHER_FINDING,
+    A_QUOTE,
+    SeverityRow,
+    SeverityRubric,
+    SEVERITY_RUBRIC,
+    COUNTED,
+    ANSWER_RE,
+    QUOTE_MARKS,
 )
-# TERM grace before an orphaned executor group is killed.
-ORPHAN_GRACE_S = 2.0
-# Poll intervals for the executor's descendant tree: fast while a child is
-# likely to detach, then a slow watch for the rest of a long run.
-ORPHAN_POLL_S = 0.5
-ORPHAN_POLL_WINDOW_S = 10.0
-ORPHAN_POLL_SLOW_S = 3.0
-# A `ps` call must never hold up the timeout or a signal handler.
-ORPHAN_PS_TIMEOUT_S = 3.0
-# Linux prctl(2) name for the child-subreaper bit.
-PR_SET_CHILD_SUBREAPER = 36
-PR_GET_CHILD_SUBREAPER = 37
-# Commands kept in the `orphans.sample` of a run record.
-ORPHAN_SAMPLE = 5
-ORPHAN_SAMPLE_CHARS = 80
-# Output names that belong to one run round; a repeated id or a later attempt
-# must never overwrite them.
-# Defaults for the two limits of a run, in seconds: the cap on the whole run and
-# the longest stretch without any sign of progress.
-DEFAULT_TIMEOUT_S = 240 * 60
-DEFAULT_IDLE_TIMEOUT_S = 20 * 60
-MIN_TIMEOUT_S = 60
-# How often the runner looks for progress (output size, HEAD, working tree).
-try:
-    PROGRESS_POLL_S = min(10.0, max(0.05, float(os.environ.get("DELEGATE_PROGRESS_POLL_S") or 10.0)))
-except ValueError:
-    PROGRESS_POLL_S = 10.0
-RESUME_TAIL_LINES = 60
-CHECKPOINT_SUFFIX = "work in progress (checkpoint by the delegate runner)"
-STOP_REASONS = {
-    "stalled": "no progress for {idle} s (the idle limit, --idle-timeout)",
-    "timeout": "the run reached its time cap of {cap} s (--timeout)",
-    "interrupted": "the runner received a stop signal",
-    "orphaned": "the process that started the runner went away",
-}
-RUN_OUTPUT_SUFFIXES = (".out.md", ".err", ".last.md", ".prompt.md")
-ALIASES = {
-    "deepseek-light": "flash",
-}
-# A reviewer route that names `flash` means `flash-review`, and `muse` means
-# `muse-review`: the only rule for a
-# reviewer is that it is not of the family that wrote the code.
-REVIEW_PROFILES = {"flash": "flash-review", "muse": "muse-review"}
-FLASH_PROFILES = ("flash", "flash-review")
-FAMILIES = ["deepseek", "meta", "openai", "gemini", "anthropic"]
-FAMILIES_TEXT = ", ".join(FAMILIES[:-1]) + " or " + FAMILIES[-1]
-# Removed on 2026-11-18, when OpenCode ran a single model (Flash). Old log lines may
-# still name these profiles, their models and their families; readers must keep
-# showing them, but no new run may be launched with one.
-REMOVED_PROFILES = ("hy4-review", "glm-flash", "kimi")
-REMOVED_PROFILE_MESSAGE = ("delegate: profile {name} was removed; valid profiles: "
-                           "flash, flash-review, codex, codex-review, agy, agy-review, agy-argon, "
-                           "agy-argon-review, agy-sonnet-review, agy-opus-review, claude-review, "
-                           "muse, muse-review")
-# Fixed routes, the same as the skill's "Routing by role" table. `route` and
-# `pipeline` only reorder them by availability; they never add a profile.
-EXECUTOR_ROUTES = {
-    "mechanical": ["flash", "codex", "agy-argon"],
-    "test": ["flash", "codex", "agy-argon"],
-    "implement": ["flash", "codex", "agy-argon"],
-    "fix": ["flash", "codex", "agy-argon"],
-}
-# Implement or fix with open design decisions, concurrency, security or migrations.
-OPEN_DESIGN_ROUTE = ["codex", "agy-argon", "agy"]
-# Goes in front of an EXECUTOR_ROUTES route while in_peak() is true: DeepSeek
-# costs double then.
-PEAK_EXECUTOR = "muse"
-# Reviewers by the family that wrote the code; never that family itself. Opus is
-# in no fixed route: it is named for a small item, with the operator's yes.
-REVIEW_ROUTES = {
-    "deepseek": ["muse-review", "codex-review", "agy-sonnet-review", "agy-argon-review", "agy-review"],
-    # Muse writes code during peak hours, when a Flash review costs double.
-    "meta": ["codex-review", "agy-sonnet-review", "agy-argon-review", "agy-review", "flash-review"],
-    "openai": ["flash-review", "agy-sonnet-review", "agy-argon-review", "agy-review"],
-    "gemini": ["codex-review", "flash-review", "agy-sonnet-review"],
-}
-# Provider limit messages, as printed by the CLIs (read from real run outputs):
-#   Codex:       "... or try again at 12:28 PM."   (wall-clock time, machine time zone)
-#   Codex:       "... or try again at Nov 25th, 2026 7:44 AM."   (same, with a date)
-#   Antigravity: "... Resets in 107h24m20s."
-RESET_AT_RE = re.compile(r"try again at (\d{1,2}):(\d{2})\s*([AP]M)", re.IGNORECASE)
-RESET_AT_DATE_RE = re.compile(
-    r"try again at ([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})\s*([AP]M)",
-    re.IGNORECASE)
-MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-RESET_IN_RE = re.compile(r"Resets in ((?:\d+[hms])+)", re.IGNORECASE)
-# Used when a limit message carries no reset time; DELEGATE_COOLDOWN_<EXECUTOR> changes it.
-DEFAULT_COOLDOWN_S = 60 * 60
-# A later run with one of these results reached the provider, so the limit is over.
-LIMIT_CLEARED_BY = ("none", "review_wrote", "incomplete_review", "timeout", "stalled")
-ROLES = ["implement", "fix", "review", "mechanical", "test"]
-GATE = ["pass", "fail", "not_run"]
-DELIVERED = ["yes", "partial", "no"]
-
-DEFAULT_MAX_SLOTS = {
-    "opencode": 10,
-    "codex": 1,
-    "agy": 2,
-    "claude": 1,
-}
-
-
-def now():
-    raw = os.environ.get("DELEGATE_NOW")
-    if raw:
-        if raw.endswith("Z"):
-            raw = raw[:-1] + "+00:00"
-        parsed = dt.datetime.fromisoformat(raw)
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=dt.timezone.utc)
-        return parsed.astimezone(dt.timezone.utc)
-    return dt.datetime.now(dt.timezone.utc)
-
-
-def parse_peak_windows(raw):
-    windows = []
-    for part in raw.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        start, end = part.split("-", 1)
-        windows.append((start.strip(), end.strip()))
-    return windows
-
-
-def in_peak(t=None):
-    raw = os.environ.get("DELEGATE_PEAK_WINDOWS", DEFAULT_PEAK_WINDOWS)
-    windows = parse_peak_windows(raw)
-    if not windows:
-        return False
-    utc_t = (t or now()).astimezone(dt.timezone.utc)
-    if utc_t.weekday() >= 5:
-        return False
-    hhmm = utc_t.strftime("%H:%M")
-    for start, end in windows:
-        if start <= end:
-            if start <= hhmm < end:
-                return True
-        elif hhmm >= start or hhmm < end:
-            return True
-    return False
-
-
-def local_machine():
-    """Short name of the machine this runner is on."""
-    return socket.gethostname().split(".")[0]
-
-
-# What the command in this process works for: the repository of its --cwd and
-# the --milestone it was given. Set once by `run`, `pipeline` and
-# `review-pending`, before anything is launched or logged.
-ATTRIBUTION = {"repo": None, "milestone": None}
-
-MILESTONE_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
-REPO_PART_RE = re.compile(r"[A-Za-z0-9._-]+")
-
-
-def milestone_arg(text):
-    if not MILESTONE_RE.fullmatch(text):
-        raise argparse.ArgumentTypeError(
-            "invalid milestone id: use 1 to 64 letters, digits, dots, underscores or hyphens")
-    return text
-
-
-def repo_from_url(url):
-    """`owner/name` of a remote URL, or None when it has no such shape.
-
-    Reads `scheme://[user[:password]@]host[:port]/owner/name[.git]` and the
-    scp-like `[user@]host:owner/name[.git]`. Only the last two path segments
-    are returned, so the host and any credentials in the URL are never part of
-    the answer. A local path or a `file:` URL in any form (`file:/path`,
-    `file:path`, `file://host/path`, any case) names no owner and gives None.
-    """
-    url = (url or "").strip()
-    if url[:5].lower() == "file:":
-        return None
-    with_scheme = re.fullmatch(r"([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)([^?#]*).*", url, re.S)
-    if with_scheme:
-        if not with_scheme.group(2):
-            return None
-        path = with_scheme.group(3)
-    else:
-        # scp-like: a host before the first colon, and no slash before it.
-        scp = re.fullmatch(r"(?:[^@/:]+@)?([^@/:]+):(.+)", url, re.S)
-        if not scp or len(scp.group(1)) < 2:  # one letter is a Windows drive
-            return None
-        path = scp.group(2)
-    parts = [part for part in path.split("/") if part]
-    if len(parts) < 2:
-        return None
-    owner, name = parts[-2], parts[-1]
-    if name.endswith(".git"):
-        name = name[:-4]
-    for part in (owner, name):
-        if not REPO_PART_RE.fullmatch(part) or part in (".", ".."):
-            return None
-    return f"{owner}/{name}"
-
-
-def common_dir_path(cwd):
-    """Absolute path of the common git directory of `cwd`; "" outside git.
-
-    Asks for the plain `--git-common-dir`, which git prints relative to `cwd`
-    or absolute, and resolves it here. `rev-parse --path-format=absolute` is
-    not used: a git older than 2.31 does not know that option and, as with any
-    option it does not know, prints it back and exits 0, so its answer would
-    be read as part of the path.
-    """
-    common = git(cwd, "rev-parse", "--git-common-dir")
-    if not common or "\n" in common:
-        return ""
-    return str((Path(cwd) / common).resolve())
-
-
-def repo_identity(cwd):
-    """Stable name of the repository `cwd` belongs to; None outside git.
-
-    The same from the main checkout and from every linked worktree: `owner/name`
-    of the origin remote, else the name of the directory that holds the main
-    repository (found through the git common directory, never the worktree's
-    own folder). It never raises: a run must not fail because of it.
-    """
-    try:
-        cwd = str(cwd)
-        common = common_dir_path(cwd)
-        if not common:
-            return None
-        named = repo_from_url(git(cwd, "remote", "get-url", "origin"))
-        if named:
-            return named
-        common_path = Path(common).resolve()
-        if common_path.name == ".git":
-            name = common_path.parent.name
-        else:  # a bare repository, or the git directory of a submodule
-            name = common_path.name[:-4] if common_path.name.endswith(".git") else common_path.name
-        return name or None
-    except (OSError, RuntimeError, UnicodeError, ValueError):
-        return None
-
-
-def set_attribution(cwd, milestone):
-    ATTRIBUTION.update(repo=repo_identity(cwd), milestone=milestone)
-
-
-def append(rec):
-    if rec.get("kind") in ("run", "pipeline"):
-        # Every run says where its executor ran: the --host name, or this machine.
-        if not rec.get("machine"):
-            rec["machine"] = rec.get("host") or local_machine()
-        # And what it worked for; a record that names its own keeps them.
-        for key, value in ATTRIBUTION.items():
-            rec.setdefault(key, value)
-    LOG.parent.mkdir(parents=True, exist_ok=True)
-    with open(LOG, "a") as f:
-        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-
-
-def git(cwd, *a):
-    try:
-        r = subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True)
-    except OSError:
-        return ""
-    return r.stdout.strip() if r.returncode == 0 else ""
-
-
-def git_bytes(cwd, *a):
-    try:
-        r = subprocess.run(["git", "-C", cwd, *a], capture_output=True)
-    except OSError:
-        return b""
-    return r.stdout if r.returncode == 0 else b""
-
-
-def tree_snapshot(cwd):
-    head = git(cwd, "rev-parse", "HEAD")
-    status = git_bytes(cwd, "status", "--porcelain=v1", "-z", "--untracked-files=all").decode(
-        "utf-8", errors="surrogateescape"
-    )
-    diff_hash = hashlib.sha256(git_bytes(cwd, "diff", "HEAD")).hexdigest()
-    return (head, status, diff_hash)
-
-
-def find_optional(binary):
-    p = shutil.which(binary)
-    if p or os.environ.get("DELEGATE_NO_FALLBACK_PATHS") == "1":
-        return p
-    for d in ("~/.npm-global/bin", "~/.local/bin", "~/.opencode/bin", "/opt/homebrew/bin"):
-        c = Path(d).expanduser() / binary
-        if c.exists():
-            return str(c)
-    if binary == "opencode":
-        # The desktop app ships the CLI inside the bundle and does not add it to PATH.
-        apps = [Path("/Applications"), Path("~/Applications").expanduser(),
-                *Path("/Volumes").glob("*/Applications")]
-        for app in apps:
-            c = app / "OpenCode.app/Contents/Resources/opencode-cli"
-            if c.exists():
-                return str(c)
-    return None
-
-
-def find(binary):
-    p = find_optional(binary)
-    if p:
-        return p
-    sys.exit(f"delegate: `{binary}` not found on PATH, in the usual bin folders, or (opencode) inside "
-             "OpenCode.app; install it or add it to PATH")
+from delegate_lib.core import (
+    now,
+    parse_peak_windows,
+    in_peak,
+    local_machine,
+    milestone_arg,
+    repo_from_url,
+    common_dir_path,
+    repo_identity,
+    set_attribution,
+    append,
+    git,
+    git_bytes,
+    tree_snapshot,
+    find_optional,
+    find,
+    is_within,
+    unique_paths,
+)
+from delegate_lib.access import (
+    AccessRequest,
+    AccessContext,
+    _claude_access,
+    _strict_access,
+    _strict_codex_access,
+    _strict_opencode_access,
+    _strict_agy_access,
+    _policy_access,
+    _policy_codex_access,
+    _policy_opencode_access,
+    _policy_agy_access,
+    flatten_git_global,
+    guard_argv,
+    BuildRequest,
+)
+from delegate_lib.failures import (
+    has_provider_limit,
+    claude_login_help,
+    claude_login,
+    claude_login_problem,
+    child_environment,
+    claude_login_missing,
+    agy_denied_permission,
+    FailureInput,
+)
+from delegate_lib.slots import (
+    get_max_slots,
+    is_pid_alive,
+    process_identity,
+    slot_owned,
+    runner_gone,
+    record_lost_runner,
+    remote_active_state,
+    RemoteActiveSpec,
+    new_remote_active,
+    PausedError,
+    SlotTimeoutError,
+    exception_reason,
+    check_paused,
+    is_paused,
+    SlotLock,
+)
+from delegate_lib.process import (
+    group_alive,
+    child_exited,
+    ParentGone,
+    Stalled,
+    duration_arg,
+    ProgressWatch,
+    wait_for_exit,
+    terminate_process,
+    stop_process,
+    ProcessTracker,
+)
+from delegate_lib.availability import (
+    run_output_paths,
+    parse_reset,
+    cooldown_s,
+    run_end,
+    agy_pool,
+    limit_key,
+    agy_claude_model,
+    parse_utc,
+    agy_quota,
+    provider_limits,
+    quota_summary,
+    usable,
+    order_route,
+    review_warning,
+    executor_route,
+)
 
 
 def git_common_dir(cwd):
@@ -545,54 +240,6 @@ def git_common_dir(cwd):
         usage_error(f"git common directory {str(resolved)!r} has no HEAD file and objects directory; "
                     "refusing to run against it")
     return str(resolved)
-
-
-def is_within(path, parent):
-    try:
-        Path(path).resolve().relative_to(Path(parent).resolve())
-        return True
-    except ValueError:
-        return False
-
-
-def unique_paths(paths):
-    seen, result = set(), []
-    for raw in paths:
-        if not raw:
-            continue
-        path = str(Path(raw).resolve())
-        if path not in seen:
-            seen.add(path)
-            result.append(path)
-    return result
-
-
-@dataclasses.dataclass
-class AccessRequest:
-    """The inputs of one access policy: who runs, where, and what it may reach."""
-
-    executor: str
-    role: str
-    cwd: str
-    out_path: object = None
-    strict: bool = False
-    common_dir: object = None
-    home_dirs: object = None
-
-
-@dataclasses.dataclass
-class AccessContext:
-    """The resolved paths and role flags every access branch reads."""
-
-    executor: str
-    role: str
-    cwd: str
-    strict: bool
-    review: bool
-    common: str
-    home_dirs: list
-    extra_read: list
-    git_common_limit: str
 
 
 def _access_context(request):
@@ -626,327 +273,6 @@ def access_policy(request):
     if context.strict:
         return _strict_access(context)
     return _policy_access(context)
-
-
-def _claude_access(context):
-    # claude --help: "--tools <tools...> Specify the list of available tools
-    #   from the built-in set"; "--permission-mode <mode>" (choices include
-    #   "dontAsk"). With only the three read tools there is no shell, no
-    #   edit tool and no network to remove, so strict is the same policy.
-    return {"argv": ["--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk"], "env": {}, "access": {
-        "mode": "strict" if context.strict else "policy", "network": False, "git_write": False,
-        "extra_read": [], "limits": [
-            "claude has only the Read, Grep and Glob tools: no shell, no git command and "
-            "no network; the diff and the cards arrive in the prompt",
-            "claude has no sandbox: what it may read is decided by Claude Code's own "
-            "permission rules, and review_wrote still checks the tree"]}}
-
-
-def _strict_access(context):
-    # Strict removes grants from the default role policy; it never adds a
-    # CLI's factory bypass. Every branch below is therefore a subset of the
-    # same executor and role in the policy branch.
-    if context.executor == "codex":
-        return _strict_codex_access(context)
-    if context.executor == "opencode":
-        return _strict_opencode_access(context)
-    if context.executor == "agy":
-        return _strict_agy_access(context)
-    sys.exit(f"delegate: unknown executor {context.executor}")
-
-
-def _strict_codex_access(context):
-    # build_argv keeps the per-role sandbox (workspace-write for
-    # implement, read-only for review). Strict only removes the
-    # workspace-write network switch and the extra writable directory.
-    limits = ["strict: no network and no --add-dir; "
-              "the codex sandbox mode is unchanged"]
-    return {"argv": [], "env": {}, "access": {
-        "mode": "strict", "network": False, "git_write": False,
-        "extra_read": [], "limits": limits}}
-
-
-def _strict_opencode_access(context):
-    # Same role rules as the default, minus web access and every grant
-    # outside the worktree. No approval bypass: the explicit permission
-    # rules and the private server remain in place.
-    rules = [
-        {"action": "external_directory", "resource": "*", "effect": "deny"},
-        {"action": "read", "resource": "*", "effect": "allow"},
-        {"action": "shell", "resource": "*", "effect": "allow"},
-        {"action": "webfetch", "resource": "*", "effect": "deny"},
-        {"action": "websearch", "resource": "*", "effect": "deny"},
-        {"action": "edit", "resource": "*", "effect": "deny"},
-    ]
-    if not context.review:
-        rules.append({"action": "edit", "resource": "*", "effect": "allow"})
-        for path in ("..", "../*"):
-            rules.append({"action": "edit", "resource": path, "effect": "deny"})
-        for path in unique_paths([context.common, *context.home_dirs]):
-            if path and not is_within(path, context.cwd):
-                rules.append({"action": "edit", "resource": f"{path}/*",
-                              "effect": "deny"})
-    env = {"OPENCODE_CONFIG_CONTENT": json.dumps({"permissions": rules})}
-    limits = [
-        "OpenCode has no sandbox: shell runs with the host user's "
-        "filesystem and network authority",
-        "strict: webfetch and websearch are denied and only the "
-        "worktree is editable; shell can still reach the network "
-        "and write elsewhere",
-    ]
-    if context.review:
-        limits.append("reviewer can still write through the shell; "
-                      "only the edit tool is denied")
-    else:
-        limits.append("edit tool is limited to the worktree; shell can "
-                      "still write elsewhere")
-    return {"argv": [], "env": env, "access": {
-        "mode": "strict", "network": True, "git_write": True,
-        "extra_read": [], "limits": limits}}
-
-
-def _strict_agy_access(context):
-    # Review inputs (cards and outputs) are the only outside-worktree
-    # reads strict keeps; the git common directory and read_url go away.
-    strict_extra = unique_paths(context.home_dirs) if context.review else []
-    allow = [f"read_file({context.cwd})"]
-    allow += [f"read_file({path})" for path in strict_extra if path != context.cwd]
-    deny = []
-    limits = []
-    if context.review:
-        allow += [f"command({command})" for command in (
-            "git diff", "git log", "git show", "git status", "git rev-parse")]
-        deny = [f"write_file({path})" for path in unique_paths([context.cwd, *strict_extra])]
-        limits.append("agy keeps the worktree read-write on its sandbox mount; "
-                      "write_file is denied and review_wrote still checks the tree")
-    else:
-        allow += [f"write_file({context.cwd})", "command(git)"]
-    limits.append("strict: no read_url, no git common directory and no "
-                  "directory outside the worktree except attached review inputs")
-    settings = {
-        "toolPermission": "proceed-in-sandbox",
-        "allowNonWorkspaceAccess": bool(strict_extra),
-        "permissions": {"allow": allow, "deny": deny},
-    }
-    argv = ["--sandbox", "--settings", json.dumps(settings, separators=(",", ":"))]
-    return {"argv": argv, "env": {}, "access": {
-        "mode": "strict", "network": False, "git_write": False,
-        "extra_read": strict_extra, "limits": limits}}
-
-
-def _policy_access(context):
-    if context.executor == "codex":
-        result = _policy_codex_access(context)
-    elif context.executor == "opencode":
-        result = _policy_opencode_access(context)
-    elif context.executor == "agy":
-        result = _policy_agy_access(context)
-    else:
-        sys.exit(f"delegate: unknown executor {context.executor}")
-    if result["access"]["git_write"] and context.common:
-        result["access"]["limits"].append(context.git_common_limit)
-    return result
-
-
-def _policy_codex_access(context):
-    argv, limits = [], []
-    network = True
-    if context.review:
-        # Read-only is the reviewer guarantee. The network switch is
-        # workspace-write only, so network cannot be added without also
-        # allowing writes in the worktree.
-        network = False
-        limits.append("codex read-only sandbox cannot enable network; "
-                      "sandbox_workspace_write.network_access needs --sandbox workspace-write")
-    else:
-        # codex --help: "--add-dir <DIR> Additional directories that should be
-        #   writable alongside the primary workspace"
-        # codex config reference: "sandbox_workspace_write.network_access boolean
-        #   Allow outbound network access inside the workspace-write sandbox."
-        argv += ["-c", "sandbox_workspace_write.network_access=true"]
-        if context.common:
-            # Codex protects <workspace>/.git as read-only; adding the
-            # common directory is what lets the executor commit.
-            argv += ["--add-dir", context.common]
-    return {"argv": argv, "env": {}, "access": {
-        "mode": "policy", "network": network, "git_write": not context.review,
-        "extra_read": context.extra_read, "limits": limits}}
-
-
-def _policy_opencode_access(context):
-    # opencode run --help: "--auto Auto-approve permissions that are not
-    #   explicitly denied"; the policy does not use it. The installed CLI
-    #   (v2.3.2) reads OPENCODE_CONFIG_CONTENT as a JSON config document;
-    #   V2 uses "permissions" (plural), "shell" (not "bash") and
-    #   {action, resource, effect} rules, documented at
-    #   https://opencode.ai/docs/permissions. path rules are supported.
-    # It has no sandbox or network switch; shell keeps host authority.
-    rules = [
-        {"action": "external_directory", "resource": "*", "effect": "deny"},
-        {"action": "read", "resource": "*", "effect": "allow"},
-        {"action": "shell", "resource": "*", "effect": "allow"},
-        {"action": "webfetch", "resource": "*", "effect": "allow"},
-        # Web Search under "allow" asks for input that a headless run cannot
-        # give; OpenCode v2.3.2 then exits 1 ("Cancelled a request for input
-        # this run cannot answer: Web Search") even when the work is done.
-        # Under "deny" the tool is refused and the run ends with exit 0.
-        {"action": "websearch", "resource": "*", "effect": "deny"},
-        {"action": "edit", "resource": "*", "effect": "deny"},
-    ]
-    limits = ["websearch is denied: OpenCode's Web Search asks for input a "
-              "headless run cannot answer; webfetch and the shell keep network access"]
-    # External reads are checked before read/edit; allow only the git
-    # common directory, cards and outputs, never every directory.
-    for path in context.extra_read:
-        rules.append({"action": "external_directory", "resource": f"{path}/*",
-                      "effect": "allow"})
-    # FileAccess.resolve gives an internal path relative to the location
-    # (e.g. "src/a.py") and an external path as an absolute path. So "*"
-    # covers the worktree, the absolute common path covers a linked
-    # worktree's git directory, and the external_directory grants above
-    # bound the rest. Deny project-parent paths and the read-only outputs.
-    if not context.review:
-        rules.append({"action": "edit", "resource": "*", "effect": "allow"})
-        if context.common:
-            rules.append({"action": "edit", "resource": f"{context.common}/*",
-                          "effect": "allow"})
-        for path in ("..", "../*"):
-            rules.append({"action": "edit", "resource": path, "effect": "deny"})
-        for path in unique_paths(context.home_dirs):
-            if not is_within(path, context.cwd):
-                rules.append({"action": "edit", "resource": f"{path}/*",
-                              "effect": "deny"})
-    env = {"OPENCODE_CONFIG_CONTENT": json.dumps({"permissions": rules})}
-    limits.append("OpenCode has no sandbox: shell runs with the host user's "
-                  "filesystem and network authority")
-    if context.review:
-        # Reviewers need shell for read-only git and tests, but shell keeps
-        # host write authority even though the edit tool is denied.
-        limits.append("reviewer can still write through the shell; "
-                      "only the edit tool is denied")
-    else:
-        limits.append("edit tool is limited to the worktree and git common "
-                      "directory; shell can still write elsewhere")
-    return {"argv": [], "env": env, "access": {
-        "mode": "policy", "network": True, "git_write": True,
-        "extra_read": context.extra_read, "limits": limits}}
-
-
-def _policy_agy_access(context):
-    # agy --help: "--sandbox Run in a sandbox with terminal restrictions
-    #   enabled"; "--settings Settings for this session only, never saved:
-    #   a JSON object of settings.json keys, inline or as a file path";
-    #   "--add-dir Add a directory to the workspace (repeatable)".
-    # settings.json schema: permissions {allow, ask, deny}, toolPermission,
-    # allowNonWorkspaceAccess. Permission rules use command(<prefix>) for
-    # commands, e.g. "command(git status)".
-    allow = ["read_url(*)", "read_file(" + context.cwd + ")"]
-    allow += [f"read_file({path})" for path in context.extra_read if path != context.cwd]
-    deny = []
-    limits = []
-    argv = []
-    if context.review:
-        allow += [f"command({command})" for command in (
-            "git diff", "git log", "git show", "git status", "git rev-parse")]
-        deny = [f"write_file({path})" for path in unique_paths(
-            [context.cwd, context.common, *context.home_dirs])]
-        limits.append("agy keeps the worktree read-write on its sandbox mount; "
-                      "write_file is denied and review_wrote still checks the tree")
-    else:
-        allow += [f"write_file({context.cwd})", "command(git)"]
-        if context.common:
-            allow.append(f"write_file({context.common})")
-        if context.common and not is_within(context.common, context.cwd):
-            argv += ["--add-dir", context.common]
-    settings = {
-        "toolPermission": "proceed-in-sandbox",
-        "allowNonWorkspaceAccess": True,
-        "permissions": {"allow": allow, "deny": deny},
-    }
-    argv += ["--sandbox", "--settings", json.dumps(settings, separators=(",", ":"))]
-    return {"argv": argv, "env": {}, "access": {
-        "mode": "policy", "network": True, "git_write": not context.review,
-        "extra_read": context.extra_read, "limits": limits}}
-
-
-AGY_GIT_GLOBAL_LIMIT = ("agy: git reads a runner-made copy of the global git config "
-                        "(GIT_CONFIG_GLOBAL) because the terminal sandbox cannot read "
-                        "the files that config includes")
-
-
-def flatten_git_global(cwd, task_id):
-    """Write the global git config, includes resolved, into the git directory.
-
-    Antigravity's terminal sandbox lets git read ~/.gitconfig but not a file it
-    includes (seen with agy 1.5.13 on macOS: "fatal: unable to access
-    '~/.gitconfig.local': Operation not permitted"). Every git command then
-    fails, the model asks to leave the sandbox, and print mode auto-denies that
-    request and prints nothing. The copy lives in the worktree's git directory:
-    git must already read that place, and it never shows in `git status`.
-
-    Returns the path, or None when the global config includes nothing or the
-    copy cannot be made (the run then starts as before).
-    """
-    def run(*args):
-        return subprocess.run(["git", "-C", cwd, *args], capture_output=True)
-
-    dest = None
-    try:
-        probe = run("config", "--global", "--get-regexp", r"^include(if)?\.")
-        if probe.returncode or not probe.stdout.strip():
-            return None
-        listing = run("config", "--global", "--includes", "--list", "-z")
-        git_dir = run("rev-parse", "--absolute-git-dir")
-        if listing.returncode or git_dir.returncode:
-            return None
-        name = re.sub(r"[^A-Za-z0-9._-]", "_", task_id)
-        dest = Path(os.fsdecode(git_dir.stdout).strip()) / f"delegate-{name}-{os.getpid()}.gitconfig"
-        dest.unlink(missing_ok=True)
-        os.close(os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-        for entry in listing.stdout.split(b"\0"):
-            if not entry:
-                continue
-            # "key\nvalue"; a key with no value at all is a boolean true.
-            key, has_value, value = entry.partition(b"\n")
-            if re.match(rb"include(if)?\.", key):
-                continue
-            subprocess.run(["git", "config", "--file", str(dest), "--add",
-                            key, value if has_value else b"true"],
-                           capture_output=True, check=True)
-        return dest
-    except (OSError, subprocess.SubprocessError):
-        if dest is not None:
-            try:
-                dest.unlink(missing_ok=True)
-            except OSError:
-                pass
-        return None
-
-
-def guard_argv(argv, executor):
-    """Refuse an approval/sandbox bypass flag; never let one reach a child."""
-    for arg in argv:
-        # Only flag-shaped elements; a card or path may legitimately contain the
-        # text of one of these names.
-        if not str(arg).startswith("-"):
-            continue
-        for flag in FORBIDDEN_ARGV_FLAGS:
-            if flag in str(arg):
-                sys.exit(f"delegate: refusing {executor} argv containing {flag}")
-    return argv
-
-
-@dataclasses.dataclass
-class BuildRequest:
-    """One executor command line: the model, the role and the prompt card."""
-
-    executor: str
-    model: str
-    role: str
-    cwd: str
-    card: str
-    last_msg: object
-    policy: object = None
 
 
 def build_argv(request):
@@ -1006,110 +332,11 @@ def build_argv(request):
     sys.exit(f"delegate: unknown executor {executor}")
 
 
-def has_provider_limit(stdout, stderr):
-    for path in (stderr, stdout):
-        try:
-            tail = path.read_text(errors="replace")[-4000:]
-        except OSError:
-            continue
-        if LIMIT_RE.search(tail):
-            return True
-    return False
-
-
-CLAUDE_LOGIN_RE = re.compile(
-    r"failed\s+to\s+authenticate|oauth\s+session\s+expired|not\s+logged\s+in|invalid\s+api\s+key|/login",
-    re.IGNORECASE)
-
-
-def claude_login_help(reason):
-    """Everything the operator needs to fix the login, with nothing to look up:
-    the machine, the user, the exact command, what it does and how to check."""
-    cli = find_optional("claude") or "claude"
-    machine = socket.gethostname().split(".")[0]
-    try:
-        user = getpass.getuser()
-    except (OSError, KeyError):
-        user = "the user who runs the runner"
-    return "\n".join([
-        f"{CLAUDE_REVIEW} cannot run: {reason}.",
-        f"  {CLAUDE_REVIEW} uses the Claude Code login of the machine where the runner runs, "
-        "never an API key, a token or another endpoint.",
-        f"  Where: a terminal on this machine ({machine}), as user {user}; not on a remote host, "
-        "not in WSL, and not inside an agent session.",
-        f"  Command: {cli} auth login --claudeai",
-        "  How: it opens the browser; sign in with the claude.ai account that has the subscription "
-        "and authorize. With no browser (over SSH) it prints a URL: open it on any device and "
-        "paste the code it shows back into the terminal.",
-        f'  Check: {cli} --setting-sources "" auth status   '
-        '(expect "loggedIn": true and "authMethod": "claude.ai")',
-        "  ~/.claude/settings.json is not used by this review and needs no change; then run the "
-        "same delegate command again.",
-    ])
-
-
-def claude_login():
-    """State of the local Claude Code login: (state, detail).
-
-    ok: a claude.ai subscription login; missing: no login; api: a login that
-    bills an API; unknown: the CLI is absent or its answer cannot be read.
-    """
-    cli = find_optional("claude")
-    if not cli:
-        return "unknown", "the claude CLI was not found"
-    try:
-        res = subprocess.run([cli, "--setting-sources", "", "auth", "status"], capture_output=True,
-                             text=True, timeout=30, stdin=subprocess.DEVNULL,
-                             env=child_environment("claude", os.environ, {}))
-        data = json.loads(res.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return "unknown", "the login state could not be read"
-    if not isinstance(data, dict) or "loggedIn" not in data:
-        return "unknown", "the login state could not be read"
-    if not data["loggedIn"]:
-        return "missing", ""
-    method = str(data.get("authMethod") or "unknown")
-    if method != "claude.ai":
-        return "api", method
-    kind = data.get("subscriptionType")
-    return "ok", f"claude.ai ({kind})" if kind else "claude.ai"
-
-
-def claude_login_problem(state, detail):
-    if state == "missing":
-        return "this machine has no Claude Code login, or it expired"
-    if state == "api":
-        return f'the local login is "{detail}", not a claude.ai subscription'
-    return None
-
-
 def check_claude_login():
     """Refuse before launching when the review could only fail or bill an API."""
     reason = claude_login_problem(*claude_login())
     if reason:
         usage_error(claude_login_help(reason))
-
-
-def child_environment(executor, environ, policy_env):
-    """The environment of the executor process.
-
-    The Claude reviewer runs on the CLI's own login and never through an API.
-    Every variable that could carry a key, a token, another endpoint or the
-    state of the Claude Code session the runner was started from is removed.
-    """
-    env = dict(environ)
-    if executor == "claude":
-        env = {k: v for k, v in env.items()
-               if k == "CLAUDE_CONFIG_DIR" or not k.startswith(("CLAUDE", "ANTHROPIC_"))}
-    env.update(policy_env)
-    return env
-
-
-def claude_login_missing(stdout):
-    try:
-        return bool(CLAUDE_LOGIN_RE.search(stdout.read_text(errors="replace")[:2048]))
-    except OSError:
-        return False
 
 
 def claude_limit(stdout):
@@ -1140,31 +367,6 @@ def review_severity_fields(review_output):
     return fields
 
 
-def agy_denied_permission(stderr):
-    """The permission an Antigravity print-mode run had auto-denied, read from
-    its stderr line ("a tool required the "command" permission that headless
-    mode cannot prompt for, so it was auto-denied"); None when there is none."""
-    try:
-        text = Path(stderr).read_text(errors="replace")
-    except OSError:
-        return None
-    match = AGY_DENIED_RE.search(text)
-    return match.group(1) if match else None
-
-
-@dataclasses.dataclass
-class FailureInput:
-    """What a finished run left behind, enough to name its failure."""
-
-    timed_out: bool
-    code: int
-    stdout: object
-    stderr: object
-    review_wrote: bool
-    review_output: object = None
-    executor: object = None
-
-
 def classify_failure(input):
     if input.timed_out:
         return "timeout"
@@ -1192,157 +394,6 @@ def classify_failure(input):
     return "none"
 
 
-def get_max_slots(executor):
-    env_var = f"DELEGATE_MAX_{executor.upper()}"
-    val = os.environ.get(env_var)
-    if val is not None:
-        try:
-            return int(val)
-        except ValueError:
-            pass
-    return DEFAULT_MAX_SLOTS.get(executor, 1)
-
-
-def is_pid_alive(pid):
-    if not isinstance(pid, int) or not 0 < pid <= 2 ** 31 - 1:  # pid_t is a C int
-        return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-
-
-def process_identity(pid):
-    """Kernel start time, independent of the runner's wall clock."""
-    if not isinstance(pid, int) or not 0 < pid <= 2 ** 31 - 1:  # pid_t is a C int
-        return None
-    try:
-        if sys.platform == "darwin":
-            import ctypes
-            import struct
-            # Darwin proc_bsdinfo ends with uint64 start_tvsec/start_tvusec.
-            info = ctypes.create_string_buffer(136)
-            libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
-            size = libproc.proc_pidinfo(pid, 3, 0, info, len(info))  # PROC_PIDTBSDINFO
-            if size != len(info):
-                return None
-            return "darwin:%s:%s" % struct.unpack_from("QQ", info.raw, 120)
-        stat = Path(f"/proc/{pid}/stat").read_text()
-        start = stat[stat.rfind(")") + 2:].split()[19]
-        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-        return f"linux:{boot}:{start}"
-    except (OSError, ValueError, IndexError):
-        return None
-
-
-def slot_owned(slot):
-    pid = slot.get("pid")
-    identity = slot.get("process_start")
-    if not identity:
-        # Legacy slots must still name a live group leader; never signal them.
-        if slot.get("pgid") != pid or not is_pid_alive(pid):
-            return False
-        try:
-            return os.getpgid(pid) == pid
-        except (ProcessLookupError, PermissionError):
-            return False
-    if slot.get("pgid") != pid:
-        return False
-    if identity.startswith("unreaped:"):
-        # This marker is not a kernel identity. Require both runner and child;
-        # a reaped child must not leave a slot pinned by a long-lived runner.
-        runner_start = slot.get("runner_start")
-        if not runner_start or process_identity(slot.get("runner_pid")) != runner_start:
-            return False
-        try:
-            return os.getpgid(pid) == pid
-        except (ProcessLookupError, PermissionError):
-            return False
-    current = process_identity(pid)
-    if current is None:
-        # Darwin hides zombie identities. The live runner reserves its child until
-        # it reaps AND removes this slot under SlotLock, so this interval is owned.
-        runner = slot.get("runner_pid")
-        runner_start = slot.get("runner_start")
-        return bool(runner_start and process_identity(runner) == runner_start)
-    try:
-        return current == identity and os.getpgid(pid) == pid
-    except (ProcessLookupError, PermissionError):
-        return False
-
-
-def runner_gone(slot):
-    """True when the runner that owns this slot is no longer running."""
-    runner_start = slot.get("runner_start")
-    return bool(runner_start) and process_identity(slot.get("runner_pid")) != runner_start
-
-
-def record_lost_runner(path, slot, remote=False):
-    """Log a run whose runner died before it could write its own record.
-
-    A runner that is killed outright (SIGKILL, a crash) cannot end its executor
-    or log anything: the executor works on alone and its slot is all that is
-    left. When that slot is finally cleared, this record is the only trace of
-    the run in the log. For a --host run the trace is its active file, and the
-    work is on the host, out of this machine's reach.
-    """
-    started = slot.get("started")
-    if not started:
-        return
-    token = slot.get("token") if remote else None
-    if token:
-        # The record of a --host run carries the token of its active file, so
-        # this is exact: its `started` is later than the file's and proves nothing.
-        def same_run(r):
-            return r.get("active_token") == token
-    else:
-        def same_run(r):
-            return r.get("id") == slot.get("id") and r.get("started") == started
-    try:
-        if LOG.exists() and any(
-                r.get("kind") == "run" and same_run(r)
-                for r in map(json.loads, filter(None, LOG.read_text().splitlines()))):
-            return
-    except (OSError, ValueError):
-        pass
-    completed = now()
-    try:
-        duration = max(0, round((completed - dt.datetime.fromisoformat(started)).total_seconds()))
-    except (TypeError, ValueError):
-        duration = 0
-    profile = slot.get("profile")
-    model, family = (MODELS[profile][1:] if profile in MODELS else (None, None))
-    rec = {
-        "kind": "run", "id": slot.get("id"), "project": slot.get("project"),
-        "role": slot.get("role"), "profile": profile,
-        "executor": path.name.split("-")[0], "model": model, "family": family,
-        "started": started, "completed": completed.isoformat(timespec="microseconds"),
-        "duration_s": duration, "exit_code": None, "timed_out": False,
-        "failure": "runner_lost",
-        "note": "the runner process died before writing a record; the executor kept "
-                "working without it, so check the worktree for commits and changes",
-    }
-    machine = slot.get("machine")
-    if remote:
-        host = machine or "the host"
-        rec["host"] = machine
-        rec["note"] = ("the runner process died before writing a record; the work may still be "
-                       f"running on {host}, and nothing was fetched back: check "
-                       f"`remote-runner runs --host {host}` and the task's checkout there")
-    if token:
-        rec["active_token"] = token
-    if machine:
-        rec["machine"] = machine
-    # The lost run's own, never those of the command that found it.
-    rec.update(repo=slot.get("repo"), milestone=slot.get("milestone"))
-    append({key: value for key, value in rec.items() if key != "host" or value})
-
-
 def _clean_stale_slots():
     RUNNING.mkdir(parents=True, exist_ok=True)
     for p in RUNNING.glob("*.tmp"):
@@ -1361,31 +412,6 @@ def _clean_stale_slots():
         _clean_stale_remote()
     except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         pass  # the remote list is for display; it never blocks a local slot
-
-
-def remote_active_state(path, data):
-    """Say whether an active file is `live`, `lost` (its runner is gone) or `invalid`."""
-    if not isinstance(data, dict) or not isinstance(data.get("runner_pid"), int):
-        return "invalid"  # nothing names a runner; this runner never writes one
-    if data.get("runner_start"):
-        return "lost" if runner_gone(data) else "live"
-    # No kernel identity was recorded, so a live pid may be the runner or a
-    # reuse of its number: that proves nothing either way. A dead pid does,
-    # and so does the run's own limit, which no runner outlives.
-    if not is_pid_alive(data["runner_pid"]):
-        return "lost"
-    try:
-        expires = dt.datetime.fromisoformat(data["expires"])
-    except (KeyError, TypeError, ValueError):
-        try:
-            expires = dt.datetime.fromtimestamp(path.stat().st_mtime + REMOTE_ACTIVE_FALLBACK_S,
-                                                dt.timezone.utc)
-        except OSError:
-            return "live"
-    try:
-        return "lost" if now() > expires else "live"
-    except TypeError:  # a time without a zone
-        return "lost"
 
 
 def _clean_stale_remote():
@@ -1432,46 +458,6 @@ def get_active_remote():
         if isinstance(data, dict):
             active.append((p, data))
     return active
-
-
-@dataclasses.dataclass
-class RemoteActiveSpec:
-    """The fields of one --host run's active file."""
-
-    executor: str
-    task_id: str
-    project: str
-    profile: str
-    role: str
-    host: str
-    limit_s: float
-
-
-def new_remote_active(request=None, *legacy, **fields):
-    """Path and content of the active file of one --host run; writes nothing.
-
-    `request` is a `RemoteActiveSpec`. The seven fields are also accepted
-    positionally or by keyword, because report and cleaning callers use the
-    older form.
-    The token makes the name this run's alone and is copied into its record
-    (`active_token`), which is how a leftover file is matched to a finished run.
-    `limit_s` bounds the whole run; it only decides when the file ends if the
-    runner's identity could not be read.
-    """
-    if not isinstance(request, RemoteActiveSpec):
-        request = (RemoteActiveSpec(**fields) if request is None
-                   else RemoteActiveSpec(request, *legacy, **fields))
-    token = os.urandom(8).hex()
-    started = now()
-    data = {
-        "id": request.task_id, "project": request.project, "profile": request.profile,
-        "role": request.role, "machine": request.host, **ATTRIBUTION,
-        "started": started.isoformat(timespec="microseconds"),
-        "runner_pid": os.getpid(), "runner_start": process_identity(os.getpid()),
-        "token": token,
-        "expires": (started + dt.timedelta(seconds=request.limit_s)).isoformat(timespec="seconds"),
-    }
-    return RUNNING_REMOTE / f"{request.executor}-{request.task_id}-{token}.json", data
 
 
 def publish_remote_active(path, data):
@@ -1530,816 +516,6 @@ def get_active_slots(executor=None):
         return _get_active_slots(executor)
 
 
-def group_alive(pgid):
-    if not pgid or pgid <= 0:
-        return False
-    try:
-        os.killpg(pgid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-
-
-def child_exited(pid):
-    """Non-reaping ownership/exit probe; ECHILD means the PID is no longer ours."""
-    if hasattr(os, "waitid"):
-        return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
-
-    # macOS libc has waitid even on Python 3.9, which does not expose os.waitid
-    # or its constants. Use the same WNOWAIT contract, never waitpid/poll here:
-    # reaping early would release the PID/PGID before we finish signalling it.
-    import ctypes
-    if sys.platform == "darwin":
-        p_pid, options = 1, 0x04 | 0x01 | 0x20  # WEXITED | WNOHANG | WNOWAIT
-    elif sys.platform.startswith("linux"):
-        p_pid, options = 1, 0x04 | 0x01 | 0x01000000
-    else:
-        raise RuntimeError("non-reaping child observation requires macOS or Linux")
-    waitid = ctypes.CDLL(None, use_errno=True).waitid
-    waitid.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.c_void_p, ctypes.c_int]
-    waitid.restype = ctypes.c_int
-    # siginfo_t is <=128 bytes on these platforms. Overallocate with native long
-    # alignment; only the common first int (si_signo) is needed. The zero-filled
-    # buffer remains zero when WNOHANG finds no exit; an exit reports SIGCHLD.
-    info = (ctypes.c_long * 32)()
-    while waitid(p_pid, pid, ctypes.byref(info), options) != 0:
-        error = ctypes.get_errno()
-        if error == errno.EINTR:
-            continue
-        raise OSError(error, os.strerror(error))
-    return ctypes.c_int.from_buffer(info).value == signal.SIGCHLD
-
-
-class ParentGone(Exception):
-    """The runner was reparented: its original parent exited or was killed."""
-
-
-class Stalled(Exception):
-    """The executor showed no progress for the whole idle limit."""
-
-
-def duration_arg(text):
-    """A time option: bare seconds, or a number with s, m or h (300, 300s, 90m, 2h)."""
-    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([smh]?)", str(text).strip().lower())
-    if not match:
-        raise argparse.ArgumentTypeError(
-            f"invalid time {text!r}: give seconds, or a number with a unit (300, 300s, 90m, 2h)")
-    value = float(match.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[match.group(2)]
-    return int(value) if value.is_integer() else value
-
-
-class ProgressWatch:
-    """Tell a working executor from a stuck one.
-
-    Progress is any change in: the size of the captured stdout or stderr (and of
-    Antigravity's own log, since it prints only at the end of a turn), the branch
-    HEAD, or the working tree (the `git status` entries and the size and
-    modification time of each listed path). The check runs at a modest interval;
-    `idle_timeout` 0 keeps the bookkeeping for `status` and never stops the run.
-    """
-
-    def __init__(self, cwd, files, idle_timeout, slot_file=None, slot_data=None):
-        self.cwd, self.files, self.idle_timeout = cwd, files, idle_timeout
-        self.slot_file, self.slot_data = slot_file, slot_data
-        self.interval = PROGRESS_POLL_S if idle_timeout <= 0 else min(
-            PROGRESS_POLL_S, max(0.1, idle_timeout / 5))
-        self.last = time.monotonic()
-        self.next_check = self.last
-        self.signature = self._signature()
-
-    def _signature(self):
-        sizes = []
-        for path in self.files:
-            try:
-                sizes.append(os.stat(path).st_size)
-            except OSError:
-                sizes.append(-1)
-        # --no-optional-locks: a plain `git status` refreshes the index under
-        # index.lock, and the executor's own `git add` or `git commit` would
-        # then fail now and then with "index.lock exists".
-        status = git_bytes(self.cwd, "--no-optional-locks", "status", "--porcelain=v1", "-z",
-                           "--untracked-files=all")
-        touched = []
-        for entry in status.split(b"\0")[:400]:
-            # Entries are "XY path"; a rename adds a bare path entry. Stat both
-            # readings and keep whichever exists.
-            for name in {entry[3:], entry}:
-                if not name:
-                    continue
-                try:
-                    st = os.lstat(os.path.join(os.fsencode(self.cwd), name))
-                except OSError:
-                    continue
-                touched.append((name, st.st_size, st.st_mtime_ns))
-        return (tuple(sizes), git(self.cwd, "rev-parse", "HEAD"), status, tuple(sorted(touched)))
-
-    def idle_s(self):
-        return time.monotonic() - self.last
-
-    def stalled(self):
-        moment = time.monotonic()
-        if moment < self.next_check:
-            return False
-        self.next_check = moment + self.interval
-        signature = self._signature()
-        if signature != self.signature:
-            self.signature, self.last = signature, moment
-            self._publish()
-            return False
-        return self.idle_timeout > 0 and moment - self.last >= self.idle_timeout
-
-    def _publish(self):
-        # `status` reads this to show how long each run has been quiet.
-        if not self.slot_file or self.slot_data is None:
-            return
-        self.slot_data["last_progress"] = now().isoformat(timespec="seconds")
-        try:
-            tmp = self.slot_file.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.slot_data, ensure_ascii=False))
-            os.replace(tmp, self.slot_file)
-        except OSError:
-            pass
-
-
-def wait_for_exit(process, timeout, parent_pid=None, tracker=None, progress=None):
-    """Observe exit without reaping: the zombie reserves PID/PGID until cleanup.
-
-    With parent_pid, also notice the runner losing its original parent (a
-    portable getppid() check, not Linux-only prctl) and stop the child. With a
-    tracker, keep walking the child's descendant tree while it runs, so a
-    detached grandchild is remembered before the executor exits.
-    """
-    deadline = time.monotonic() + timeout
-    while True:
-        if parent_pid is not None and os.getppid() != parent_pid:
-            if tracker is not None:
-                tracker.poll(force=True)
-            raise ParentGone()
-        if tracker is not None:
-            tracker.poll()
-        if child_exited(process.pid):
-            if tracker is not None:
-                # The last chance to see a child detached just before exit.
-                tracker.poll(force=True)
-            return
-        if time.monotonic() >= deadline:
-            if tracker is not None:
-                tracker.poll(force=True)
-            raise subprocess.TimeoutExpired(process.args, timeout)
-        if progress is not None and progress.stalled():
-            if tracker is not None:
-                tracker.poll(force=True)
-            raise Stalled()
-        time.sleep(0.02)
-
-
-def terminate_process(process, grace=ORPHAN_GRACE_S):
-    """TERM the executor's process group, wait briefly, then KILL and reap it."""
-    try:
-        if process.returncode is None:
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-            except (ProcessLookupError, PermissionError):
-                pass
-    finally:
-        deadline = time.monotonic() + grace
-        while group_alive(process.pid) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        stop_process(process)
-
-
-def stop_process(process):
-    """Signal an unreaped child even if interrupted during ownership proof."""
-    try:
-        if process.returncode is None and not getattr(process, "_group_stopped", False):
-            owned = True  # Popen owns this unreaped child until the probe says otherwise.
-            try:
-                try:
-                    child_exited(process.pid)
-                except ChildProcessError:
-                    owned = False
-            finally:
-                if owned:
-                    try:
-                        try:
-                            os.killpg(process.pid, signal.SIGKILL)
-                        except (ProcessLookupError, PermissionError):
-                            pass
-                        except BaseException:
-                            # A raising signal handler can land at the call itself.
-                            # Complete the signal before propagating that exception.
-                            try:
-                                os.killpg(process.pid, signal.SIGKILL)
-                            except (ProcessLookupError, PermissionError):
-                                pass
-                            raise
-                    finally:
-                        process._group_stopped = True
-    finally:
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            pass
-
-
-class ProcessTracker:
-    """Remember the executor's descendants and end whatever survives the run.
-
-    The runner signals only the executor's process group, so a descendant that
-    changed group (setsid, a daemonized server, a test that detaches a busy
-    loop) escapes it. While the executor runs, this tracker polls the process
-    table, walks the tree below the executor and remembers each descendant's
-    pid together with its kernel start time (`process_identity`). It also
-    remembers every session and process group it saw the executor create. On
-    Linux it makes the runner a child subreaper for the run, so an orphan of
-    the executor is reparented to the runner instead of pid 1. A reused pid
-    never matches its remembered start time, so it is never signalled. At the
-    end, `sweep()` ends the remembered processes that are still alive with
-    TERM, a short grace and KILL, then reaps the ones that became the runner's
-    children.
-
-    Nothing outside `seen` is ever signalled: no name or path match, no process
-    group. A remote (`--host`) runner would apply the same rule on the host in
-    its own cleanup and skip this tracker locally.
-    """
-
-    def __init__(self, interval=None, slow_interval=None, grace=None):
-        self.interval = ORPHAN_POLL_S if interval is None else interval
-        self.slow_interval = ORPHAN_POLL_SLOW_S if slow_interval is None else slow_interval
-        self.grace = ORPHAN_GRACE_S if grace is None else grace
-        self.runner_pid = os.getpid()
-        self.runner_pgid = os.getpgrp()
-        self.roots = set()
-        self.own_children = set()
-        self.seen = {}
-        self.pgids = set()
-        self.sessions = set()
-        self.last_poll = 0.0
-        self.started = None
-        self.polls = 0
-        self.method = "poll"
-        self._subreaper = False
-        self._previous_subreaper = None
-        self._closed = False
-        self._enable_subreaper()
-
-    def _enable_subreaper(self):
-        """Ask Linux to reparent the executor's orphans to this runner."""
-        if not sys.platform.startswith("linux"):
-            return
-        try:
-            import ctypes
-            libc = ctypes.CDLL(None, use_errno=True)
-            previous = ctypes.c_int(0)
-            if libc.prctl(PR_GET_CHILD_SUBREAPER, ctypes.byref(previous), 0, 0, 0) == 0:
-                self._previous_subreaper = previous.value
-            if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0:
-                self._subreaper = True
-                self.method = "subreaper+poll"
-        except (ImportError, OSError, AttributeError):
-            # No prctl in this libc or sandbox: polling is still safe.
-            return
-
-    def _restore_subreaper(self):
-        if not self._subreaper:
-            return
-        self._subreaper = False
-        try:
-            import ctypes
-            libc = ctypes.CDLL(None, use_errno=True)
-            previous = 0 if self._previous_subreaper is None else self._previous_subreaper
-            libc.prctl(PR_SET_CHILD_SUBREAPER, previous, 0, 0, 0)
-        except (ImportError, OSError, AttributeError):
-            return
-
-    @staticmethod
-    def _proc_table():
-        table = {}
-        try:
-            names = os.listdir("/proc")
-        except OSError:
-            return None
-        for name in names:
-            if not name.isdigit():
-                continue
-            try:
-                raw = Path(f"/proc/{name}/stat").read_text()
-            except OSError:
-                continue
-            try:
-                end = raw.rfind(")")
-                fields = raw[end + 2:].split()
-                state = fields[0]
-                ppid, pgid, sid = int(fields[1]), int(fields[2]), int(fields[3])
-            except (IndexError, ValueError):
-                continue
-            table[int(name)] = (ppid, pgid, sid, state[:1])
-        return table or None
-
-    @staticmethod
-    def _ps_table():
-        try:
-            result = subprocess.run(
-                ["ps", "-axo", "pid=,ppid=,pgid=,state="],
-                capture_output=True, text=True, timeout=ORPHAN_PS_TIMEOUT_S)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        if result.returncode != 0:
-            return None
-        table = {}
-        for line in result.stdout.splitlines():
-            parts = line.split()
-            if len(parts) < 4:
-                continue
-            try:
-                pid, ppid, pgid = int(parts[0]), int(parts[1]), int(parts[2])
-            except ValueError:
-                continue
-            table[pid] = (ppid, pgid, 0, parts[3][:1])
-        return table
-
-    @classmethod
-    def _table(cls):
-        if sys.platform.startswith("linux"):
-            table = cls._proc_table()
-            if table is not None:
-                return table
-        return cls._ps_table()
-
-    @classmethod
-    def _commands(cls, pids):
-        if not pids:
-            return {}
-        if sys.platform.startswith("linux") and Path("/proc").is_dir():
-            commands = {}
-            for pid in pids:
-                try:
-                    data = Path(f"/proc/{pid}/cmdline").read_bytes()
-                except OSError:
-                    continue
-                if not data:
-                    continue
-                commands[pid] = data.replace(b"\0", b" ").decode(
-                    "utf-8", errors="replace").strip()
-            return commands
-        try:
-            result = subprocess.run(
-                ["ps", "-p", ",".join(str(pid) for pid in pids), "-o", "pid=,command="],
-                capture_output=True, text=True, timeout=ORPHAN_PS_TIMEOUT_S)
-        except (OSError, subprocess.SubprocessError):
-            return {}
-        commands = {}
-        for line in result.stdout.splitlines():
-            parts = line.strip().split(None, 1)
-            if len(parts) != 2:
-                continue
-            try:
-                commands[int(parts[0])] = parts[1]
-            except ValueError:
-                continue
-        return commands
-
-    def watch(self, pid):
-        """Start tracking the descendants of the executor's group leader."""
-        if not isinstance(pid, int) or pid <= 0:
-            return
-        self.roots.add(pid)
-        self.own_children.add(pid)
-        if self.started is None:
-            self.started = time.monotonic()
-        # Poll now: a run shorter than one interval still gets a tree snapshot.
-        self.last_poll = 0.0
-        self.poll(force=True)
-
-    @staticmethod
-    def _zombie(pid):
-        """A zombie is gone for cleanup purposes even before it is reaped."""
-        if not sys.platform.startswith("linux"):
-            return False
-        try:
-            raw = Path(f"/proc/{pid}/stat").read_text()
-        except OSError:
-            return True
-        end = raw.rfind(")")
-        if end < 0:
-            return True
-        return raw[end + 2:end + 3] in ("Z", "X")
-
-    def _remember(self, pid, table):
-        row = table.get(pid)
-        if not row:
-            return False
-        _ppid, pgid, sid, state = row
-        if state in ("Z", "X"):
-            return False
-        if pid == self.runner_pid or pid in self.roots or pid in self.own_children:
-            return False
-        identity = process_identity(pid)
-        if not identity:
-            return False
-        before = (len(self.seen), len(self.pgids), len(self.sessions))
-        # A reused pid gets the new identity; _owned will never signal the old
-        # identity at a pid that now carries another process.
-        self.seen[pid] = identity
-        if pgid > 1:
-            self.pgids.add(pgid)
-        if sid > 0:
-            self.sessions.add(sid)
-        return (len(self.seen), len(self.pgids), len(self.sessions)) != before
-
-    def _in_scope(self, row):
-        ppid, pgid, sid, state = row
-        if state in ("Z", "X"):
-            return False
-        if ppid == self.runner_pid:
-            # Only a subreaper adopts the executor's orphans this way; the
-            # runner's own helper processes share its process group.
-            return self._subreaper and pgid != self.runner_pgid
-        return pgid in self.pgids or (sid > 0 and sid in self.sessions)
-
-    def poll(self, force=False):
-        """Walk the current tree below the roots and remember new descendants."""
-        if not self.roots:
-            return
-        current = time.monotonic()
-        interval = self.interval if (self.started is None or
-                                     current - self.started < ORPHAN_POLL_WINDOW_S) else self.slow_interval
-        if not force and self.last_poll and current - self.last_poll < interval:
-            return
-        self.last_poll = current
-        table = self._table()
-        self.polls += 1
-        if not table:
-            return
-        for root in self.roots:
-            self._remember_root(root, table)
-        visited = self._walk_descendants(table)
-        self._adopt_scope(table, visited)
-
-    def _remember_root(self, root, table):
-        """Remember a root's process group and session as well as its identity."""
-        row = table.get(root)
-        if not row:
-            return
-        self._remember(root, table)
-        _ppid, pgid, sid, _state = row
-        if pgid > 1:
-            self.pgids.add(pgid)
-        if sid > 0:
-            self.sessions.add(sid)
-
-    def _walk_descendants(self, table):
-        """Remember and return every pid below a root in the ppid tree."""
-        children: dict[int, list[int]] = {}
-        for pid, (ppid, _pgid, _sid, _state) in table.items():
-            children.setdefault(ppid, []).append(pid)
-        stack = [pid for pid in self.roots if pid in table]
-        visited = set(stack)
-        while stack:
-            parent = stack.pop()
-            for child in children.get(parent, ()):
-                if child in visited:
-                    continue
-                visited.add(child)
-                stack.append(child)
-                self._remember(child, table)
-        return visited
-
-    def _adopt_scope(self, table, visited):
-        """Add adopted orphans and new group/session members until the scope stops growing."""
-        # They may have left the ppid tree, so the remembered group and session
-        # are what keeps them in scope.
-        changed = True
-        while changed:
-            changed = False
-            for pid, row in table.items():
-                if pid in visited or pid in self.roots or pid == self.runner_pid:
-                    continue
-                if self._in_scope(row):
-                    visited.add(pid)
-                    if self._remember(pid, table):
-                        changed = True
-
-    def _alive(self, pid):
-        identity = self.seen.get(pid)
-        if not identity or pid == self.runner_pid or pid in self.roots:
-            return False
-        if pid in self.own_children or self._zombie(pid):
-            return False
-        return process_identity(pid) == identity
-
-    def _owned(self, pid, table=None):
-        """True only while the pid still carries its remembered identity."""
-        if not self._alive(pid):
-            return False
-        if table is None:
-            table = self._table() or {}
-        row = table.get(pid)
-        if not row:
-            return False
-        ppid, pgid, sid, state = row
-        if state in ("Z", "X"):
-            return False
-        if ppid == self.runner_pid:
-            return self._subreaper and pgid != self.runner_pgid
-        if ppid in self.roots or ppid in self.seen:
-            return True
-        return pgid in self.pgids or (sid > 0 and sid in self.sessions)
-
-    def _signal(self, pids, sig):
-        table = self._table() or {}
-        sent = []
-        for pid in pids:
-            if not self._owned(pid, table):
-                continue
-            try:
-                os.kill(pid, sig)
-            except (ProcessLookupError, PermissionError, OSError):
-                continue
-            sent.append(pid)
-        return sent
-
-    def _wait_gone(self, pids, timeout):
-        pids = [pid for pid in pids if self._alive(pid)]
-        deadline = time.monotonic() + timeout
-        while pids and time.monotonic() < deadline:
-            time.sleep(0.05)
-            pids = [pid for pid in pids if self._alive(pid)]
-        return pids
-
-    @staticmethod
-    def _reap(pids):
-        for pid in pids:
-            try:
-                os.waitpid(pid, os.WNOHANG)
-            except (ChildProcessError, OSError):
-                pass
-
-    def sweep(self, force_poll=True):
-        """TERM, grace, KILL every remembered descendant still alive."""
-        try:
-            self.poll(force=force_poll)
-            found = [pid for pid in list(self.seen) if self._alive(pid)]
-            if not found:
-                result = {"found": 0, "killed": 0, "sample": []}
-            else:
-                commands = self._commands(found)
-                sample = [commands.get(pid, f"pid {pid}").strip()[:ORPHAN_SAMPLE_CHARS]
-                          for pid in found[:ORPHAN_SAMPLE]]
-                survivor = self._wait_gone(self._signal(found, signal.SIGTERM), self.grace)
-                survivor = self._wait_gone(self._signal(survivor, signal.SIGKILL), 2.0)
-                result = {"found": len(found), "killed": len(found) - len(survivor),
-                          "sample": sample}
-        finally:
-            self._reap(list(self.seen))
-            self._restore_subreaper()
-            self._closed = True
-        result.update(tracked=bool(self.roots) and self.polls > 0,
-                      polls=self.polls, method=self.method)
-        return result
-
-
-def run_output_paths(out_path, task_id, attempt, reserve=True):
-    """Output paths that never overwrite an earlier round of the same id.
-
-    The first attempt of a fresh id keeps `<id>.<ext>`. A repeated id or an
-    attempt above 1 gets `<id>.attempt<N>.<ext>`; when that name is taken too,
-    the next free number is used. With `reserve`, the prompt file is created
-    with O_EXCL before the stem is chosen, so two concurrent runs of one id
-    take different stems. The record names the paths chosen here.
-    """
-    def free(stem):
-        return not any((out_path / f"{stem}{suffix}").exists()
-                       for suffix in RUN_OUTPUT_SUFFIXES)
-
-    first = attempt <= 1
-    number = max(2, attempt)
-    while True:
-        if first:
-            stem = task_id
-        else:
-            while not free(f"{task_id}.attempt{number}"):
-                number += 1
-            stem = f"{task_id}.attempt{number}"
-        if not reserve:
-            break
-        prompt = out_path / f"{stem}.prompt.md"
-        try:
-            fd = os.open(prompt, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-        except FileExistsError:
-            first = False
-            if stem != task_id:
-                number += 1
-            continue
-        os.close(fd)
-        break
-    base = out_path / stem
-    return (Path(f"{base}.out.md"), Path(f"{base}.err"),
-            Path(f"{base}.last.md"), Path(f"{base}.prompt.md"))
-
-
-def parse_reset(text, limit_time):
-    """The UTC time a provider limit ends, read from the CLI's own message, or None."""
-    found = None
-    for found in RESET_IN_RE.finditer(text):
-        pass
-    if found:
-        seconds = sum(int(n) * {"h": 3600, "m": 60, "s": 1}[unit.lower()]
-                      for n, unit in re.findall(r"(\d+)([hms])", found.group(1), re.IGNORECASE))
-        return limit_time + dt.timedelta(seconds=seconds)
-    for found in RESET_AT_DATE_RE.finditer(text):
-        pass
-    if found:
-        month = found.group(1)[:3].lower()
-        hour, minute = int(found.group(4)), int(found.group(5))
-        if month not in MONTHS or not 1 <= hour <= 12 or minute > 59:
-            return None
-        hour = hour % 12 + (12 if found.group(6).upper() == "PM" else 0)
-        try:
-            # A naive time read as the machine's own zone, as the CLI prints it.
-            local = dt.datetime(int(found.group(3)), MONTHS.index(month) + 1, int(found.group(2)),
-                                hour, minute).astimezone()
-        except (ValueError, OverflowError, OSError):
-            return None
-        return local.astimezone(dt.timezone.utc)
-    zone = None
-    for found in RESET_ZONE_RE.finditer(text):
-        pass
-    if found:
-        try:
-            from zoneinfo import ZoneInfo
-            zone = ZoneInfo(found.group(4))
-        except (ImportError, KeyError, OSError, ValueError, TypeError):
-            return None
-    else:
-        for found in RESET_AT_RE.finditer(text):
-            pass
-    if not found:
-        return None
-    hour, minute, half = int(found.group(1)), int(found.group(2) or 0), found.group(3).upper()
-    if not 1 <= hour <= 12 or minute > 59:
-        return None
-    hour = hour % 12 + (12 if half == "PM" else 0)
-    # The message has a clock time and no date: it is the next time a clock in
-    # that zone (the machine's, when the message names none) shows it, counted
-    # from the moment of the limit.
-    local = limit_time.astimezone(zone)
-    reset = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if reset < local - dt.timedelta(minutes=5):
-        reset += dt.timedelta(days=1)
-    return reset.astimezone(dt.timezone.utc)
-
-
-def cooldown_s(executor):
-    raw = os.environ.get(f"DELEGATE_COOLDOWN_{executor.upper()}")
-    if raw:
-        try:
-            return duration_arg(raw)
-        except argparse.ArgumentTypeError:
-            pass
-    return DEFAULT_COOLDOWN_S
-
-
-def run_end(rec):
-    """When a run record ended, as an aware UTC time, or None."""
-    raw = rec.get("completed") or rec.get("started")
-    if not raw:
-        return None
-    try:
-        end = dt.datetime.fromisoformat(raw)
-    except (TypeError, ValueError):
-        return None
-    if end.tzinfo is None:
-        end = end.replace(tzinfo=dt.timezone.utc)
-    if not rec.get("completed"):
-        try:
-            end += dt.timedelta(seconds=rec.get("duration_s") or 0)
-        except TypeError:
-            return None
-    return end.astimezone(dt.timezone.utc)
-
-
-def agy_pool(model):
-    """The Antigravity quota group of a model, or None for a model outside them."""
-    for prefix, pool in AGY_POOL_PREFIXES:
-        if model.startswith(prefix):
-            return pool
-    return None
-
-
-def limit_key(executor, model):
-    """What a provider limit belongs to: the quota group on Antigravity, else the model."""
-    if executor == "agy":
-        return (executor, agy_pool(model) or model)
-    return (executor, model)
-
-
-def agy_claude_model(executor, model):
-    return executor == "agy" and str(model).startswith("claude-")
-
-
-def parse_utc(raw):
-    """An ISO time as aware UTC, or None."""
-    if not isinstance(raw, str):
-        return None
-    try:
-        parsed = dt.datetime.fromisoformat(raw[:-1] + "+00:00" if raw.endswith("Z") else raw)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=dt.timezone.utc)
-    return parsed.astimezone(dt.timezone.utc)
-
-
-def agy_quota(now_dt=None):
-    """Antigravity's own quota per group: {pool: {"remaining", "until"}}, or {}.
-
-    `/quota` is answered by the CLI without a model call, so it spends no quota.
-    Any failure returns {} and the caller keeps what the run log says.
-    """
-    exe = find_optional("agy")
-    if not exe:
-        return {}
-    now_dt = now_dt or now()
-    try:
-        done = subprocess.run([exe, "-p", "/quota", "--output-format", "json"],
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
-                              cwd=tempfile.gettempdir(), timeout=AGY_QUOTA_TIMEOUT_S)
-        if done.returncode != 0:
-            return {}
-        pools: dict = {}
-        for group in json.loads(done.stdout)["command"]["data"]["groups"]:
-            for bucket in group.get("buckets") or []:
-                bucket_id = str(bucket.get("id") or "")
-                pool = next((p for prefix, p in AGY_BUCKET_POOLS if bucket_id.startswith(prefix)), None)
-                fraction = bucket.get("remaining_fraction")
-                if (pool is None or bucket.get("disabled") or isinstance(fraction, bool)
-                        or not isinstance(fraction, (int, float))):
-                    continue
-                state = pools.setdefault(pool, {"remaining": 1.0, "until": None})
-                if fraction <= 0:
-                    reset = parse_utc(bucket.get("reset_time"))
-                    if reset is None:
-                        reset = now_dt + dt.timedelta(seconds=cooldown_s("agy"))
-                    # A reset already past means the bucket has refreshed.
-                    if reset <= now_dt:
-                        continue
-                    if state["until"] is None or reset > state["until"]:
-                        state["until"] = reset
-                state["remaining"] = min(state["remaining"], float(fraction))
-        return pools
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
-        return {}
-
-
-def provider_limits(now_dt=None):
-    """Limits still in force: {limit_key: {"until", "source", "at"}}.
-
-    A limit belongs to the executor and model of the run that hit it, or to the
-    model's quota group on Antigravity. It holds until the reset the provider
-    printed, or for the default cooldown when the message has none, and ends
-    early when a later run under the same key reached the provider.
-    """
-    now_dt = now_dt or now()
-    latest: dict = {}
-    if LOG.exists():
-        for line in LOG.read_text(errors="replace").splitlines():
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(rec, dict) or rec.get("kind") != "run":
-                continue
-            failure = rec.get("failure")
-            if failure != "provider_limit" and failure not in LIMIT_CLEARED_BY:
-                continue
-            executor, model, end = rec.get("executor"), rec.get("model"), run_end(rec)
-            if executor is None or model is None or end is None or end > now_dt:
-                continue
-            key = limit_key(executor, str(model))
-            if key not in latest or end > latest[key][0]:
-                latest[key] = (end, rec)
-    limits = {}
-    for key, (end, rec) in latest.items():
-        if rec.get("failure") != "provider_limit":
-            continue
-        until = None
-        for name in ("stderr", "stdout"):
-            try:
-                until = parse_reset(Path(rec[name]).read_text(errors="replace")[-4000:], end)
-            except (KeyError, TypeError, OSError):
-                continue
-            if until:
-                break
-        source = "provider" if until else "default"
-        until = until or end + dt.timedelta(seconds=cooldown_s(key[0]))
-        if until > now_dt:
-            limits[key] = {"until": until, "source": source, "at": end}
-    return limits
-
-
 def availability(now_dt=None):
     """What each profile can do now: CLI found, free slots, and a limit in force."""
     now_dt = now_dt or now()
@@ -2362,49 +538,6 @@ def availability(now_dt=None):
             "quota_remaining": live["remaining"] if live is not None else None,
         }
     return out
-
-
-def quota_summary(avail):
-    """Antigravity's groups in the CLI's order: {pool: {"remaining", "until"}}."""
-    pools = {}
-    for state in avail.values():
-        if state["quota_remaining"] is not None:
-            pools[state["pool"]] = {
-                "remaining": state["quota_remaining"],
-                "until": state["cooling_until"] if state["reset_source"] == "quota" else None,
-            }
-    return {pool: pools[pool] for pool in AGY_POOLS if pool in pools}
-
-
-def usable(profile, avail):
-    return avail[profile]["found"] and not avail[profile]["cooling_until"]
-
-
-def order_route(route, avail):
-    """Usable profiles first, in their given order; nothing is removed."""
-    ready = [p for p in route if usable(p, avail)]
-    return ready + [p for p in route if p not in ready]
-
-
-def review_warning(profile, avail):
-    """One line when the work of `profile` would have no reviewer now, else None."""
-    reviewers = REVIEW_ROUTES[MODELS[profile][2]]
-    if any(usable(r, avail) for r in reviewers):
-        return None
-    back = sorted((avail[r]["cooling_until"], r) for r in reviewers
-                  if avail[r]["found"] and avail[r]["cooling_until"])
-    first = f"first back: {back[0][1]} at {back[0][0]}" if back else "no reviewer CLI was found"
-    fallback = (f"; {CLAUDE_REVIEW} can review with the operator's yes (--allow-claude-review)"
-                if usable(CLAUDE_REVIEW, avail) else "")
-    return f"{profile}: no reviewer usable now; {first}{fallback}"
-
-
-def executor_route(role, open_design=False):
-    """The fixed route for a role; Muse goes first while DeepSeek is in peak hours."""
-    if open_design:
-        return list(OPEN_DESIGN_ROUTE)
-    fixed = list(EXECUTOR_ROUTES[role])
-    return [PEAK_EXECUTOR] + fixed if in_peak() else fixed
 
 
 def cmd_route(a):
@@ -2447,53 +580,6 @@ def cmd_route(a):
         print("missing CLI: " + ", ".join(missing))
     for warning in warnings:
         print(f"warning: {warning}")
-
-
-class PausedError(Exception):
-    pass
-
-
-class SlotTimeoutError(Exception):
-    record: dict
-
-    def __init__(self, executor):
-        self.executor = executor
-        super().__init__(f"slot wait timed out: no free {executor} slot")
-
-
-def exception_reason(exc):
-    if isinstance(exc, KeyboardInterrupt) or (isinstance(exc, SystemExit) and exc.code in (130, 143)):
-        return "interrupted"
-    return str(exc) or type(exc).__name__
-
-
-def check_paused():
-    if PAUSED.exists():
-        raise PausedError("paused")
-
-
-def is_paused():
-    return PAUSED.exists()
-
-
-class SlotLock:
-    def directory(self):
-        return RUNNING
-
-    def __enter__(self):
-        directory = self.directory()
-        directory.mkdir(parents=True, exist_ok=True)
-        self.lock_path = directory / ".lock"
-        self.f = open(self.lock_path, "w")
-        fcntl.flock(self.f, fcntl.LOCK_EX)
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        try:
-            fcntl.flock(self.f, fcntl.LOCK_UN)
-            self.f.close()
-        except (OSError, ValueError):
-            pass
 
 
 class RemoteActiveLock(SlotLock):

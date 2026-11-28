@@ -1,0 +1,131 @@
+import dataclasses, getpass, json, os, socket, subprocess
+from pathlib import Path
+
+from delegate_lib.config import (
+    LIMIT_RE,
+    AGY_DENIED_RE,
+    CLAUDE_REVIEW,
+    CLAUDE_LOGIN_RE,
+)
+from delegate_lib.core import (
+    find_optional,
+)
+
+
+def has_provider_limit(stdout, stderr):
+    for path in (stderr, stdout):
+        try:
+            tail = path.read_text(errors="replace")[-4000:]
+        except OSError:
+            continue
+        if LIMIT_RE.search(tail):
+            return True
+    return False
+
+
+def claude_login_help(reason):
+    """Everything the operator needs to fix the login, with nothing to look up:
+    the machine, the user, the exact command, what it does and how to check."""
+    cli = find_optional("claude") or "claude"
+    machine = socket.gethostname().split(".")[0]
+    try:
+        user = getpass.getuser()
+    except (OSError, KeyError):
+        user = "the user who runs the runner"
+    return "\n".join([
+        f"{CLAUDE_REVIEW} cannot run: {reason}.",
+        f"  {CLAUDE_REVIEW} uses the Claude Code login of the machine where the runner runs, "
+        "never an API key, a token or another endpoint.",
+        f"  Where: a terminal on this machine ({machine}), as user {user}; not on a remote host, "
+        "not in WSL, and not inside an agent session.",
+        f"  Command: {cli} auth login --claudeai",
+        "  How: it opens the browser; sign in with the claude.ai account that has the subscription "
+        "and authorize. With no browser (over SSH) it prints a URL: open it on any device and "
+        "paste the code it shows back into the terminal.",
+        f'  Check: {cli} --setting-sources "" auth status   '
+        '(expect "loggedIn": true and "authMethod": "claude.ai")',
+        "  ~/.claude/settings.json is not used by this review and needs no change; then run the "
+        "same delegate command again.",
+    ])
+
+
+def claude_login():
+    """State of the local Claude Code login: (state, detail).
+
+    ok: a claude.ai subscription login; missing: no login; api: a login that
+    bills an API; unknown: the CLI is absent or its answer cannot be read.
+    """
+    cli = find_optional("claude")
+    if not cli:
+        return "unknown", "the claude CLI was not found"
+    try:
+        res = subprocess.run([cli, "--setting-sources", "", "auth", "status"], capture_output=True,
+                             text=True, timeout=30, stdin=subprocess.DEVNULL,
+                             env=child_environment("claude", os.environ, {}))
+        data = json.loads(res.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return "unknown", "the login state could not be read"
+    if not isinstance(data, dict) or "loggedIn" not in data:
+        return "unknown", "the login state could not be read"
+    if not data["loggedIn"]:
+        return "missing", ""
+    method = str(data.get("authMethod") or "unknown")
+    if method != "claude.ai":
+        return "api", method
+    kind = data.get("subscriptionType")
+    return "ok", f"claude.ai ({kind})" if kind else "claude.ai"
+
+
+def claude_login_problem(state, detail):
+    if state == "missing":
+        return "this machine has no Claude Code login, or it expired"
+    if state == "api":
+        return f'the local login is "{detail}", not a claude.ai subscription'
+    return None
+
+
+def child_environment(executor, environ, policy_env):
+    """The environment of the executor process.
+
+    The Claude reviewer runs on the CLI's own login and never through an API.
+    Every variable that could carry a key, a token, another endpoint or the
+    state of the Claude Code session the runner was started from is removed.
+    """
+    env = dict(environ)
+    if executor == "claude":
+        env = {k: v for k, v in env.items()
+               if k == "CLAUDE_CONFIG_DIR" or not k.startswith(("CLAUDE", "ANTHROPIC_"))}
+    env.update(policy_env)
+    return env
+
+
+def claude_login_missing(stdout):
+    try:
+        return bool(CLAUDE_LOGIN_RE.search(stdout.read_text(errors="replace")[:2048]))
+    except OSError:
+        return False
+
+
+def agy_denied_permission(stderr):
+    """The permission an Antigravity print-mode run had auto-denied, read from
+    its stderr line ("a tool required the "command" permission that headless
+    mode cannot prompt for, so it was auto-denied"); None when there is none."""
+    try:
+        text = Path(stderr).read_text(errors="replace")
+    except OSError:
+        return None
+    match = AGY_DENIED_RE.search(text)
+    return match.group(1) if match else None
+
+
+@dataclasses.dataclass
+class FailureInput:
+    """What a finished run left behind, enough to name its failure."""
+
+    timed_out: bool
+    code: int
+    stdout: object
+    stderr: object
+    review_wrote: bool
+    review_output: object = None
+    executor: object = None
