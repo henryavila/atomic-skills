@@ -22,9 +22,11 @@ const DELEGATE_PY = join(REPO_ROOT, 'skills/shared/delegate-assets/delegate.py')
 
 // The runner imports delegate_lib; keep its bytecode cache out of skills/,
 // which the installer counts as skill files, but still reuse it across runs so
-// a cold import does not race the timing in these tests.
+// a cold import does not race the timing in these tests. An ambient
+// PYTHONDONTWRITEBYTECODE would disable that cache, so the tests set it empty.
 process.env.PYTHONPYCACHEPREFIX = process.env.PYTHONPYCACHEPREFIX
   || join(tmpdir(), 'atomic-skills-delegate-pycache');
+process.env.PYTHONDONTWRITEBYTECODE = '';
 
 const pythonProbe = spawnSync(process.env.DELEGATE_TEST_PYTHON || 'python3', ['-c', 'import sys; print(sys.executable)'], {
   encoding: 'utf8',
