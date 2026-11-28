@@ -77,6 +77,7 @@ describe('delegate.py runner', () => {
       PATH: `${fakeBin}:${process.env.PATH || '/usr/bin:/bin'}`,
       HOME: emptyHome,
       ATOMIC_SKILLS_HOME: atomicHome,
+      PYTHONPYCACHEPREFIX: process.env.PYTHONPYCACHEPREFIX,
       DELEGATE_PEAK_WINDOWS: '',
       FAKE_ARGV_FILE: argvFile,
       FAKE_STDIN_FILE: stdinFile,
@@ -833,7 +834,7 @@ try:
 finally:
  for cleaner in cleaners:
   if cleaner.poll() is None: cleaner.kill(); cleaner.wait()
-`, { FAKE_SLEEP:'0.5' });
+`, { FAKE_SLEEP:'3' });
     assert.equal(res.status, 0, res.stderr);
   });
   it('D4 R12 kill escalates for a surviving group after its leader exits', () => {

@@ -20,6 +20,12 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const DELEGATE_PY = join(REPO_ROOT, 'skills/shared/delegate-assets/delegate.py');
 
+// The runner imports delegate_lib; keep its bytecode cache out of skills/,
+// which the installer counts as skill files, but still reuse it across runs so
+// a cold import does not race the timing in these tests.
+process.env.PYTHONPYCACHEPREFIX = process.env.PYTHONPYCACHEPREFIX
+  || join(tmpdir(), 'atomic-skills-delegate-pycache');
+
 const pythonProbe = spawnSync(process.env.DELEGATE_TEST_PYTHON || 'python3', ['-c', 'import sys; print(sys.executable)'], {
   encoding: 'utf8',
 });
