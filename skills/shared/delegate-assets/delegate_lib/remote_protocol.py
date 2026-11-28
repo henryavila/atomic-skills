@@ -475,38 +475,3 @@ def _copy_result(src, dest):
             shutil.copyfile(src, dest)
     except OSError:
         pass
-
-
-def cmd_remote_clean(a):
-    cwd = str(Path(a.cwd).resolve())
-    project = a.project or Path(git(cwd, "rev-parse", "--show-toplevel") or cwd).name
-    target = shlex.quote(safe_remote_name(project))
-    if a.id:
-        target += "/" + shlex.quote(remote_task_dir(a.id))
-    snippet = 'base="$HOME/.atomic-skills/delegate/remote"; rm -rf "$base"/' + target
-    staging = Path(tempfile.mkdtemp(prefix=".delegate-clean-", dir=cwd))
-    try:
-        subprocess.run(["git", "init", "-q", str(staging)], check=True, capture_output=True)
-        sync = remote_cli(["sync", "--host", a.host, str(staging)],
-                          timeout=max(120, a.timeout + 120))
-        if sync.returncode != 0:
-            detail = (sync.stderr.strip().splitlines() or ["remote-clean sync failed"])[-1]
-            print(f"delegate: {detail}", file=sys.stderr)
-            sys.exit(1)
-        result = remote_cli(
-            ["run", "-n", "--host", a.host, "-C", str(staging), "--wait", str(a.wait),
-             "--", snippet], timeout=max(120, a.timeout + 120))
-    except RemoteError as exc:
-        print(f"delegate: {exc.detail}", file=sys.stderr)
-        sys.exit(1)
-    except subprocess.CalledProcessError as exc:
-        print(f"delegate: cannot prepare the remote-clean staging repository: {exc}",
-              file=sys.stderr)
-        sys.exit(1)
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
-    if result.returncode != 0:
-        detail = (result.stderr.strip().splitlines() or ["remote-clean failed"])[-1]
-        print(f"delegate: {detail}", file=sys.stderr)
-        sys.exit(1)
-    print("cleaned", a.id or project)

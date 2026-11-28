@@ -356,6 +356,16 @@ if (cmd === 'doctor') {
       checks.push({ id: 'integration-' + id, status: 'ok', detail: '/usr/local/bin/' + binary });
       checks.push({ id: 'integration-' + id + '-auth', status: 'ok', detail: 'signed in' });
     }
+    const diskKb = process.env.FAKE_REMOTE_DISK_KB;
+    if (diskKb !== undefined) {
+      // The runner's disk checks: one line per filesystem with the space the
+      // test names. After a remote-gc run the host is a few MB lighter, which a
+      // test models by raising the number once the gc command has run.
+      const marker = process.env.FAKE_REMOTE_GC_MARKER;
+      const after = process.env.FAKE_REMOTE_DISK_AFTER_KB;
+      const freeKb = marker && after !== undefined && fs.existsSync(marker) ? after : diskKb;
+      checks.push({ id: 'remote-disk-1', status: 'ok', detail: freeKb + ' kB free under /' });
+    }
     report = { host, checks, result: 'ok' };
   }
   report.host = report.host || host;
@@ -425,6 +435,11 @@ if (cmd === 'pull') {
   process.exit(0);
 }
 if (cmd === 'run') {
+  if (process.env.FAKE_REMOTE_GC_MARKER && command.join(' ').includes('remote-gc.sh')) {
+    // The host frees space when the gc script runs; the doctor reports the
+    // after value once this marker exists.
+    fs.writeFileSync(process.env.FAKE_REMOTE_GC_MARKER, 'ran\\n');
+  }
   // Like the real CLI, the last stderr line is always the protocol result.
   process.on('exit', code => {
     const result = code === 0 ? 'ok' : code === 74 ? 'busy' : code === 124 ? 'timeout' : 'command-failed';

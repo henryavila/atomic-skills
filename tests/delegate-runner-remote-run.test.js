@@ -1,8 +1,13 @@
+import { createHash } from 'node:crypto';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { spawnSync, execFileSync, spawn } from 'node:child_process';
 import { setTimeout as pause } from 'node:timers/promises';
 import {
+  lstatSync,
+  readlinkSync,
+  symlinkSync,
+  utimesSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -17,6 +22,8 @@ import { join, dirname, resolve, isAbsolute } from 'node:path';
 import { tmpdir, hostname } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import {
+  DELEGATE_PY,
+  PYTHON3,
   git,
   initGitRepo,
   makeFakeBin,
@@ -64,6 +71,8 @@ describe('delegate.py remote host', () => {
       HOME: emptyHome,
       ATOMIC_SKILLS_HOME: atomicHome,
       DELEGATE_PEAK_WINDOWS: '',
+      // These tests drive the run itself; the daily collection has its own suite.
+      DELEGATE_REMOTE_GC_INTERVAL: '0',
       DELEGATE_REMOTE_RUNNER: remote.path,
       FAKE_REMOTE_ROOT: remote.root,
       FAKE_REMOTE_ARGV_LOG: remote.argvLog,
@@ -480,6 +489,145 @@ describe('delegate.py remote host', () => {
     assert.equal(rec.failure, 'dirty_worktree');
     assert.equal(rec.repo, 'repo');
     assert.equal(rec.milestone, 'M6');
+  });
+
+  // The runner's own staging directories are not the user's worktree.
+  function stagingOwner(staging, pid, start) {
+    mkdirSync(join(staging, '.git'), { recursive: true });
+    writeFileSync(join(staging, '.git', 'delegate-owner.json'),
+      JSON.stringify({ pid, start }));
+  }
+
+  function processIdentity(pid) {
+    const prelude = `import importlib.util, sys
+sys.path.insert(0, ${JSON.stringify(dirname(DELEGATE_PY))})
+spec = importlib.util.spec_from_file_location('delegate', ${JSON.stringify(DELEGATE_PY)})
+d = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(d)
+print(d.process_identity(${Number(pid)}))
+`;
+    const res = spawnSync(PYTHON3, ['-B', '-c', prelude], { encoding: 'utf8', timeout: 60000 });
+    assert.equal(res.status, 0, res.stderr);
+    return res.stdout.trim();
+  }
+
+  function age(path, seconds) {
+    const past = new Date(Date.now() - seconds * 1000);
+    utimesSync(path, past, past);
+  }
+
+  it('removes a leftover remote staging directory without an owner, older than ten minutes', () => {
+    const leftover = join(repoDir, '.delegate-remote-stage-x');
+    mkdirSync(join(leftover, '.git'), { recursive: true });
+    writeFileSync(join(leftover, 'leftover.txt'), 'x\n');
+    age(leftover, 11 * 60);
+    const res = runDelegate(runArgs(), remoteEnv());
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(readLogRecords(atomicHome).at(-1).failure, 'none');
+    assert.equal(existsSync(leftover), false);
+  });
+
+  it('removes a leftover remote staging directory whose owner pid is dead', () => {
+    const leftover = join(repoDir, '.delegate-remote-stage-x');
+    mkdirSync(join(leftover, '.git'), { recursive: true });
+    writeFileSync(join(leftover, 'leftover.txt'), 'x\n');
+    const gone = spawnSync('true');
+    stagingOwner(leftover, gone.pid, 'darwin:1:1');
+    // Not old: the dead pid alone must be enough to remove it.
+    const res = runDelegate(runArgs(), remoteEnv());
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(existsSync(leftover), false);
+  });
+
+  it('leaves a remote staging directory whose owner is alive, and still starts', () => {
+    const leftover = join(repoDir, '.delegate-remote-stage-y');
+    mkdirSync(join(leftover, '.git'), { recursive: true });
+    writeFileSync(join(leftover, 'leftover.txt'), 'x\n');
+    const live = spawn('sleep', ['30'], { stdio: 'ignore' });
+    try {
+      stagingOwner(leftover, live.pid, processIdentity(live.pid));
+      const res = runDelegate(runArgs(), remoteEnv());
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(readLogRecords(atomicHome).at(-1).failure, 'none');
+      assert.equal(existsSync(leftover), true);
+      assert.equal(existsSync(join(leftover, 'leftover.txt')), true);
+    } finally {
+      live.kill('SIGKILL');
+    }
+  });
+
+  it('removes a leftover remote-clean staging directory without an owner, older than ten minutes', () => {
+    const leftover = join(repoDir, '.delegate-clean-z');
+    mkdirSync(join(leftover, '.git'), { recursive: true });
+    writeFileSync(join(leftover, 'leftover.txt'), 'x\n');
+    age(leftover, 11 * 60);
+    const res = runDelegate(runArgs(), remoteEnv());
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(existsSync(leftover), false);
+  });
+
+  it('still refuses an untracked file as dirty_worktree', () => {
+    writeFileSync(join(repoDir, 'notes.txt'), 'mine\n');
+    const res = runDelegate(runArgs(), remoteEnv());
+    assert.equal(res.status, 1, res.stderr);
+    assert.equal(readLogRecords(atomicHome).at(-1).failure, 'dirty_worktree');
+    assert.equal(remoteArgvText(), '');
+  });
+
+  it('still refuses a top-level file that carries a staging name', () => {
+    const mine = join(repoDir, '.delegate-remote-stage-x');
+    writeFileSync(mine, 'mine\n');
+    const res = runDelegate(runArgs(), remoteEnv());
+    assert.equal(res.status, 1, res.stderr);
+    assert.equal(readLogRecords(atomicHome).at(-1).failure, 'dirty_worktree');
+    assert.equal(readFileSync(mine, 'utf8'), 'mine\n');
+    assert.equal(remoteArgvText(), '');
+  });
+
+  it('still refuses a top-level symlink that carries a staging name, and does not follow it', () => {
+    const outside = join(root, 'outside-stage');
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, 'mine.txt'), 'mine\n');
+    const link = join(repoDir, '.delegate-remote-stage-x');
+    symlinkSync(outside, link, 'dir');
+    const res = runDelegate(runArgs(), remoteEnv());
+    assert.equal(res.status, 1, res.stderr);
+    assert.equal(readLogRecords(atomicHome).at(-1).failure, 'dirty_worktree');
+    assert.equal(lstatSync(link).isSymbolicLink(), true);
+    assert.equal(readlinkSync(link), outside);
+    assert.equal(readFileSync(join(outside, 'mine.txt'), 'utf8'), 'mine\n');
+    assert.equal(remoteArgvText(), '');
+  });
+
+  it('uses a staging directory of its own when the path of this run belongs to a live run', () => {
+    const head = git(repoDir, 'rev-parse', 'HEAD');
+    const digest = createHash('sha256').update(`RMT\0${head}`).digest('hex').slice(0, 16);
+    const live = join(repoDir, `.delegate-remote-stage-${digest}`);
+    mkdirSync(join(live, '.git'), { recursive: true });
+    writeFileSync(join(live, 'leftover.txt'), 'from the other run\n');
+    const owner = spawn('sleep', ['30'], { stdio: 'ignore' });
+    try {
+      stagingOwner(live, owner.pid, processIdentity(owner.pid));
+      const res = runDelegate(runArgs(), remoteEnv());
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(readLogRecords(atomicHome).at(-1).failure, 'none');
+      assert.equal(readFileSync(join(live, 'leftover.txt'), 'utf8'), 'from the other run\n');
+      const stagingDirs = readdirSync(repoDir)
+        .filter(name => name.startsWith('.delegate-remote-stage-'));
+      assert.deepEqual(stagingDirs, [`.delegate-remote-stage-${digest}`]);
+    } finally {
+      owner.kill('SIGKILL');
+    }
+  });
+
+  it('still refuses a staging-named directory nested below the top level', () => {
+    const nested = join(repoDir, 'sub', '.delegate-remote-stage-x');
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(nested, 'notes.txt'), 'mine\n');
+    const res = runDelegate(runArgs(), remoteEnv());
+    assert.equal(res.status, 1, res.stderr);
+    assert.equal(readLogRecords(atomicHome).at(-1).failure, 'dirty_worktree');
+    assert.equal(remoteArgvText(), '');
   });
 
   it('records the host as the machine of every record of a remote pipeline', () => {

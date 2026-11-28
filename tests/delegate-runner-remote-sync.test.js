@@ -66,6 +66,7 @@ describe('delegate.py remote host', () => {
       HOME: emptyHome,
       ATOMIC_SKILLS_HOME: atomicHome,
       DELEGATE_PEAK_WINDOWS: '',
+      DELEGATE_REMOTE_GC_INTERVAL: '0',
       DELEGATE_REMOTE_RUNNER: remote.path,
       FAKE_REMOTE_ROOT: remote.root,
       FAKE_REMOTE_ARGV_LOG: remote.argvLog,

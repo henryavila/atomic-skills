@@ -83,6 +83,15 @@ def duration_arg(text):
     return int(value) if value.is_integer() else value
 
 
+def age_arg(text):
+    """A remote-gc cutoff: a time, or a number of days (7d, 12h, 300)."""
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*d", str(text).strip().lower())
+    if not match:
+        return duration_arg(text)
+    value = float(match.group(1)) * 24 * 3600
+    return int(value) if value.is_integer() else value
+
+
 class ProgressWatch:
     """Tell a working executor from a stuck one.
 
