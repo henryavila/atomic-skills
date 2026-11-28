@@ -16,7 +16,7 @@ from delegate_lib.core import (
     append, git, set_attribution, tree_snapshot, usage_error,
 )
 from delegate_lib.failures import (
-    check_claude_login,
+    attempt_failure, check_claude_login,
 )
 from delegate_lib.fix_round import (
     FixRoundRequest, StepRequest, fix_round, observed_gate,
@@ -190,7 +190,7 @@ def run_pending_route(ctx):
         else:
             ctx.outcome = "no_reviewer"
         ctx.error = "reviewer routes exhausted: " + (", ".join(
-            f"{rec['profile']} ({rec['failure']})" for rec in ctx.attempts)
+            f"{rec['profile']} ({attempt_failure(rec)})" for rec in ctx.attempts)
             or "no reviewer outside the executor family")
 
 
@@ -234,7 +234,8 @@ def pending_summary(ctx, c):
     for rec in ctx.attempts:
         paths = " | ".join(f"{key}: {rec[key]}" for key in ("stdout", "stderr", "last_message")
                            if rec.get(key) and Path(rec[key]).is_file())
-        lines.append(f"- {rec['role']}: {rec['profile']} | {rec['duration_s']}s | {rec['failure']} | {paths}")
+        lines.append(f"- {rec['role']}: {rec['profile']} | {rec['duration_s']}s | "
+                     f"{attempt_failure(rec)} | {paths}")
     lines.append(f"- gate (before the wait): `{ctx.p['gate']}` | exit {ctx.p['gate_exit']}")
     lines += fix_step_lines(ctx.fix, ctx.p["gate"])
     lines = [" ".join(str(line).splitlines()) for line in lines]
