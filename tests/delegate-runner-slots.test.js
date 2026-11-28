@@ -77,6 +77,8 @@ describe('delegate.py runner', () => {
       PATH: `${fakeBin}:${process.env.PATH || '/usr/bin:/bin'}`,
       HOME: emptyHome,
       ATOMIC_SKILLS_HOME: atomicHome,
+      PYTHONPYCACHEPREFIX: process.env.PYTHONPYCACHEPREFIX,
+      PYTHONDONTWRITEBYTECODE: '',
       DELEGATE_PEAK_WINDOWS: '',
       FAKE_ARGV_FILE: argvFile,
       FAKE_STDIN_FILE: stdinFile,
@@ -833,7 +835,7 @@ try:
 finally:
  for cleaner in cleaners:
   if cleaner.poll() is None: cleaner.kill(); cleaner.wait()
-`, { FAKE_SLEEP:'0.5' });
+`, { FAKE_SLEEP:'10' });
     assert.equal(res.status, 0, res.stderr);
   });
   it('D4 R12 kill escalates for a surviving group after its leader exits', () => {
@@ -918,6 +920,7 @@ finally:
     const runnerPidFile = join(root, 'orphan.runner.pid');
     writeFileSync(fakePaths.opencode, `#!${PYTHON3}
 import os, pathlib, signal, subprocess, sys, time
+if sys.argv[1:] == ["--version"]: print("opencode v2.3.2"); sys.exit(0)
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
 child_code = """import pathlib, signal, sys, time
 signal.signal(signal.SIGTERM, signal.SIG_IGN)

@@ -246,4 +246,44 @@ describe('delegate.py route and availability', () => {
       'not json\n' + JSON.stringify(run('codex', 'some-old-model', '2026-11-20T14:50:00+00:00', 'provider_limit', 'rate limit')) + '\n{"kind":"run"}\n');
     assert.equal(route().profiles.codex.cooling_until, null);
   });
+
+  it('a V1 opencode is incompatible: route moves it last, names the version and the fix', () => {
+    const v1 = { ...baseEnv, FAKE_OPENCODE_VERSION: '1.19.6' };
+    const out = route([], v1);
+    assert.equal(out.profiles.flash.found, true);
+    assert.equal(out.profiles.flash.incompatible, '1.19.6');
+    assert.equal(out.profiles['muse-review'].incompatible, '1.19.6');
+    assert.equal(out.profiles.codex.incompatible, null);
+    assert.deepEqual(out.route, ['codex', 'agy-argon', 'flash']);
+    assert.deepEqual(out.review_routes.deepseek,
+      ['codex-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review', 'muse-review']);
+    const peak = route([], {
+      ...v1, DELEGATE_PEAK_WINDOWS: '01:00-04:00,06:00-10:00', DELEGATE_NOW: '2026-11-27T08:00:00Z',
+    });
+    assert.deepEqual(peak.route, ['codex', 'agy-argon', 'muse', 'flash']);
+
+    const text = runDelegate(['route', '--role', 'implement'], v1);
+    assert.equal(text.status, 0, text.stderr);
+    assert.equal(text.stdout.split('\n')[0], 'route: codex,agy-argon,flash');
+    assert.match(text.stdout, /^incompatible: .* \(opencode 1\.19\.6\) — opencode 1\.19\.6 is not supported: the runner needs the V2 CLI \(npm package @opencode\/cli, opencode 2\.x\); install it with "npm install -g @opencode\/cli" \(the opencode-ai package is the V1 CLI\)$/m);
+
+    const profiles = runDelegate(['profiles'], { ...v1, DELEGATE_NO_FALLBACK_PATHS: '1' });
+    assert.equal(profiles.status, 0, profiles.stderr);
+    assert.match(profiles.stdout, /^flash \| opencode \| opencode-go\/deepseek-v4\.1-flash \| deepseek \| incompatible \(opencode 1\.19\.6; needs @opencode\/cli 2\.x\)$/m);
+    assert.equal(profiles.stderr.split('is not supported').length - 1, 1, profiles.stderr);
+  });
+
+  it('accepts opencode v2.3.2 and marks an unreadable version as unknown', () => {
+    const v2 = route([], { ...baseEnv, FAKE_OPENCODE_VERSION: 'opencode v2.3.2' });
+    assert.equal(v2.profiles.flash.incompatible, null);
+    assert.deepEqual(v2.route, ['flash', 'codex', 'agy-argon']);
+
+    for (const env of [{ FAKE_OPENCODE_VERSION: 'not a version' }, { FAKE_VERSION_EXIT: '1' }]) {
+      const out = route([], { ...baseEnv, ...env });
+      assert.equal(out.profiles.flash.incompatible, 'unknown', JSON.stringify(env));
+      assert.deepEqual(out.route, ['codex', 'agy-argon', 'flash']);
+      assert.match(runDelegate(['route', '--role', 'implement'], { ...baseEnv, ...env }).stdout,
+        /^incompatible: .* \(opencode unknown\) — opencode unknown is not supported/m);
+    }
+  });
 });

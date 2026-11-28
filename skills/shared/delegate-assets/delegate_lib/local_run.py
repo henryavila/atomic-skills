@@ -29,7 +29,7 @@ from delegate_lib.process import (
 )
 from delegate_lib.run_setup import (
     LocalOutcome, RunOptions, _dispatch_remote, _prepare_local_run, _prepare_prompt,
-    _prepare_run_paths, _record_input_failure, _resolve_run_identity,
+    _prepare_run_paths, _record_input_failure, _refuse_incompatible_cli, _resolve_run_identity,
 )
 from delegate_lib.slots import (
     SlotLock, SlotTimeoutError, _get_active_slots, check_paused, process_identity,
@@ -306,6 +306,9 @@ def execute_run(task_id, task, role, options=None, **fields):
         return _record_input_failure(setup)
     if options.host:
         return _dispatch_remote(task, role, setup)
+    refused = _refuse_incompatible_cli(setup)
+    if refused is not None:
+        return refused
     return _run_local_executor(task, role, setup)
 
 
@@ -325,4 +328,6 @@ def cmd_run(a):
         diff_exclude=a.diff_exclude,
     )
     print(json.dumps(rec, ensure_ascii=False, indent=1))
+    if rec["failure"] == "cli_incompatible":
+        sys.exit(2)
     sys.exit(0 if rec["failure"] == "none" else 1)

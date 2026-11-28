@@ -12,6 +12,9 @@ from delegate_lib.config import (
 from delegate_lib.core import (
     append, git, tree_snapshot,
 )
+from delegate_lib.failures import (
+    attempt_failure,
+)
 from delegate_lib.fix_round import (
     FixRoundRequest, StepRequest, fix_round, observed_gate,
 )
@@ -109,7 +112,8 @@ def pipeline_attempt_lines(attempts):
     for rec in attempts:
         paths = " | ".join(f"{key}: {rec[key]}" for key in ("stdout", "stderr", "last_message")
                            if rec.get(key) and Path(rec[key]).is_file())
-        lines.append(f"- {rec['role']}: {rec['profile']} | {rec['duration_s']}s | {rec['failure']} | {paths}")
+        lines.append(f"- {rec['role']}: {rec['profile']} | {rec['duration_s']}s | "
+                     f"{attempt_failure(rec)} | {paths}")
     return lines
 
 

@@ -13,6 +13,7 @@ from delegate_lib.core import (
 from delegate_lib.failures import (
     claude_login, claude_login_help, claude_login_problem,
 )
+from delegate_lib.opencode_version import incompatible_message, opencode_version
 from delegate_lib.process import (
     duration_arg,
 )
@@ -273,7 +274,8 @@ def quota_summary(avail):
 
 
 def usable(profile, avail):
-    return avail[profile]["found"] and not avail[profile]["cooling_until"]
+    return (avail[profile]["found"] and not avail[profile].get("incompatible")
+            and not avail[profile]["cooling_until"])
 
 
 def order_route(route, avail):
@@ -316,15 +318,29 @@ def availability(now_dt=None):
         if live is not None:
             # What Antigravity reports now replaces what the log inferred.
             limit = {"until": live["until"], "source": "quota"} if live["until"] else None
+        path = find_optional(executor)
+        incompatible = None
+        if path and executor == "opencode":
+            version, compatible = opencode_version(path)
+            incompatible = None if compatible else version
         out[name] = {
             "executor": executor, "model": model, "family": family, "pool": pool,
-            "found": bool(find_optional(executor)),
+            "found": bool(path),
+            "incompatible": incompatible,
             "slots_free": max(0, get_max_slots(executor) - len(get_active_slots(executor))),
             "cooling_until": limit["until"].isoformat(timespec="seconds") if limit else None,
             "reset_source": limit["source"] if limit else None,
             "quota_remaining": live["remaining"] if live is not None else None,
         }
     return out
+
+
+def incompatible_profiles(avail):
+    """(profile names, version) of the OpenCode profiles this runner cannot launch."""
+    names = sorted(name for name, state in avail.items() if state.get("incompatible"))
+    if not names:
+        return [], None
+    return names, avail[names[0]]["incompatible"]
 
 
 def cmd_route(a):
@@ -341,11 +357,19 @@ def cmd_route(a):
         if reason:
             warnings.append(claude_login_help(reason))
     quota = quota_summary(avail)
+    bad_names, bad_version = incompatible_profiles(avail)
     if a.json:
-        print(json.dumps({"role": a.role, "route": route, "peak": peak, "review_routes": review_routes,
-                          "profiles": avail, "quota": quota, "warnings": warnings}, indent=2))
+        payload = {"role": a.role, "route": route, "peak": peak, "review_routes": review_routes,
+                   "profiles": avail, "quota": quota, "warnings": warnings}
+        if bad_names:
+            payload["incompatible"] = {"profiles": bad_names, "opencode": bad_version,
+                                       "fix": incompatible_message(bad_version)}
+        print(json.dumps(payload, indent=2))
         return
     print("route: " + ",".join(route))
+    if bad_names:
+        print(f"incompatible: {', '.join(bad_names)} (opencode {bad_version}) "
+              f"— {incompatible_message(bad_version)}")
     if peak and not a.open_design:
         print(f"peak: {PEAK_EXECUTOR} first (DeepSeek peak hours)" if usable(PEAK_EXECUTOR, avail)
               else f"peak: {PEAK_EXECUTOR} is not usable now (DeepSeek peak hours)")

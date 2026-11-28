@@ -20,12 +20,13 @@ from delegate_lib.config import (
     OVER_MODEL_CAP, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE, RESUME_SECTION, REVIEW_PROFILES,
 )
 from delegate_lib.core import (
-    append, git, in_peak, local_machine, now,
+    append, find_optional, git, in_peak, local_machine, now,
     usage_error,
 )
 from delegate_lib.model_policy import (
     check_agy_claude, check_claude_review, check_model_allowed, check_review_family,
 )
+from delegate_lib.opencode_version import incompatible_message, opencode_version
 from delegate_lib.process import (
     ProcessTracker, ProgressWatch,
 )
@@ -234,6 +235,34 @@ def _record_input_failure(setup):
         print(f"delegate: {pending['hint']}", file=sys.stderr)
     append(pending)
     return pending
+
+
+def _record_cli_failure(setup, version):
+    """Write the record of a run refused because the executor CLI is unsupported."""
+    pending = setup.pending
+    pending["orphans"] = setup.tracker.sweep()
+    pending.update(failure="cli_incompatible", cli_version=version,
+                   hint=incompatible_message(version),
+                   completed=now().isoformat(timespec="microseconds"))
+    print(f"delegate: {pending['hint']}", file=sys.stderr)
+    append(pending)
+    return pending
+
+
+def _refuse_incompatible_cli(setup):
+    """Refuse a local OpenCode whose CLI is below 2.x, before argv or a slot.
+
+    The remote path is not checked here: it runs whatever that host has.
+    """
+    if setup.identity.executor != "opencode":
+        return None
+    path = find_optional("opencode")
+    if not path:
+        return None  # the launch reports a missing CLI, as before
+    version, compatible = opencode_version(path)
+    if compatible:
+        return None
+    return _record_cli_failure(setup, version)
 
 
 def _prepare_local_run(setup):

@@ -285,7 +285,7 @@ REVIEWER_SENTENCE = ("You are the reviewer of this card: do the review yourself,
 # A review attempt that ended this way never gave a usable answer: the next
 # reviewer of the route takes the review.
 REVIEW_RETRY = ("provider_limit", "slot_timeout", "empty_output", "permission_denied",
-                "incomplete_review", OVER_MODEL_CAP)
+                "incomplete_review", "cli_incompatible", OVER_MODEL_CAP)
 
 
 # A follow-up review answers each major of the first review on one line:
