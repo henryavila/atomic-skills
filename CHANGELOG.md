@@ -7,10 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Atomic Skills now runs under its own quality gate.** The installer, the
+  delegate runner and the skills were cleaned up to pass it; behaviour is the
+  same.
+
 ### Fixed
 
 - **Delegate refuses an OpenCode V1 CLI before launching.** It needs the V2
   `@opencode/cli`; `profiles`, `route` and the run record say so and how to fix it.
+- The delegate runner no longer leaves `__pycache__` inside the installed skill.
 
 ## [2.4.0] - 2026-11-27
 
