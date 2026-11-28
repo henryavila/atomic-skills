@@ -13,6 +13,7 @@ const RUBRIC_PATH = join(REPO_ROOT, 'skills/shared/delegate-assets/severity-rubr
 function py(code, ...args) {
   const prelude = `import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location('delegate', ${JSON.stringify(DELEGATE_PY)})
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 `;

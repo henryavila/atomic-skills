@@ -105,6 +105,7 @@ describe('delegate.py runner', () => {
   function pythonHarness(code, env = {}) {
     const prelude = `import importlib.util, pathlib, os, sys, json, subprocess, time, signal, threading
 spec = importlib.util.spec_from_file_location('delegate', ${JSON.stringify(DELEGATE_PY)})
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 `;
@@ -307,9 +308,9 @@ print('cleaned', huge.exists(), bad_profile.exists())
 import os
 
 real_git = d.git
-d.git = lambda *args, **kwargs: 'a\\u0000b'
+d.repo_identity.__globals__["git"] = lambda *args, **kwargs: 'a\\u0000b'
 print(d.repo_identity(${JSON.stringify(repoDir)}))
-d.git = real_git
+d.repo_identity.__globals__["git"] = real_git
 
 os.environb[b'GIT_CONFIG_COUNT'] = b'1'
 os.environb[b'GIT_CONFIG_KEY_0'] = b'url.https://b\\xffd.example/owner/.insteadOf'
@@ -342,9 +343,9 @@ def check(label, exception, call):
         print(label, 'swallowed')
 
 real = d.git
-d.git = injected_attribute
+d.repo_identity.__globals__["git"] = injected_attribute
 check('repo_identity', AttributeError, lambda: d.repo_identity(d.os.getcwd()))
-d.git = real
+d.repo_identity.__globals__["git"] = real
 
 real = d.getpass.getuser
 d.getpass.getuser = injected
@@ -356,24 +357,24 @@ running.mkdir(parents=True, exist_ok=True)
 slot = running / 'opencode-PROP.json'
 slot.write_text('{}')
 real = d.slot_owned
-d.slot_owned = injected
+d._clean_stale_slots.__globals__['slot_owned'] = d.slot_owned = injected
 check('slot_cleanup_local', RuntimeError, d._clean_stale_slots)
-d.slot_owned = real
+d._clean_stale_slots.__globals__['slot_owned'] = d.slot_owned = real
 
 real = d._clean_stale_remote
-d._clean_stale_remote = injected
+d._clean_stale_slots.__globals__['_clean_stale_remote'] = d._clean_stale_remote = injected
 check('slot_cleanup_remote', RuntimeError, d._clean_stale_slots)
-d._clean_stale_remote = real
+d._clean_stale_slots.__globals__['_clean_stale_remote'] = d._clean_stale_remote = real
 
 real_clean = d._clean_stale_slots
-d._clean_stale_slots = lambda: None
+d._get_active_slots.__globals__['_clean_stale_slots'] = d._clean_stale_slots = lambda: None
 active = running / 'opencode-ACTIVE.json'
 active.write_text('{}')
 real_loads = d.json.loads
 d.json.loads = injected
 check('active_slots', RuntimeError, d._get_active_slots)
 d.json.loads = real_loads
-d._clean_stale_slots = real_clean
+d._get_active_slots.__globals__['_clean_stale_slots'] = d._clean_stale_slots = real_clean
 
 real = ctypes.CDLL
 ctypes.CDLL = injected
@@ -416,7 +417,7 @@ log = d.LOG
 log.parent.mkdir(parents=True, exist_ok=True)
 log.write_text('{"kind": "run"}\\n')
 real_active = d.active_runs
-d.active_runs = lambda: []
+d.cmd_status.__globals__['active_runs'] = d.active_runs = lambda: []
 real_loads = d.json.loads
 d.json.loads = injected
 check('status_log', RuntimeError, lambda: d.cmd_status(types.SimpleNamespace(json=False)))
@@ -434,9 +435,9 @@ log.write_text(d.json.dumps({
     'kind': 'run', 'id': 'L', 'executor': 'codex', 'failure': 'provider_limit',
     'completed': '2026-01-01T00:00:00+00:00',
 }) + '\\n')
-d.dt = fake_dt
+d.provider_limit_state.__globals__['dt'] = d.dt = fake_dt
 check('status_limit', RuntimeError, lambda: d.cmd_status(types.SimpleNamespace(json=False)))
-d.dt = real_dt
+d.provider_limit_state.__globals__['dt'] = d.dt = real_dt
 
 log.write_text(d.json.dumps({
     'kind': 'run', 'id': 'L2', 'executor': 'codex', 'failure': 'provider_limit',
@@ -450,10 +451,10 @@ class BrokenPath:
         raise RuntimeError('injected')
 
 real_path = d.Path
-d.Path = BrokenPath
+d.provider_limit_state.__globals__['Path'] = d.Path = BrokenPath
 check('status_stderr', RuntimeError, lambda: d.cmd_status(types.SimpleNamespace(json=False)))
-d.Path = real_path
-d.active_runs = real_active
+d.provider_limit_state.__globals__['Path'] = d.Path = real_path
+d.cmd_status.__globals__['active_runs'] = d.active_runs = real_active
 `);
     assert.equal(res.status, 0, res.stderr);
     const labels = [

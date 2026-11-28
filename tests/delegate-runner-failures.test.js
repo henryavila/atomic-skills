@@ -121,6 +121,7 @@ describe('delegate.py runner', () => {
   function pythonHarness(code, env = {}) {
     const prelude = `import importlib.util, pathlib, os, sys, json, subprocess, time, signal, threading
 spec = importlib.util.spec_from_file_location('delegate', ${JSON.stringify(DELEGATE_PY)})
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 `;
@@ -1162,7 +1163,7 @@ if mode == 'exception':
    assert child_file.exists() and heartbeat.exists()
    raise RuntimeError('injected wait error')
   return original_wait(self, *args, **kwargs)
- d.wait_for_exit = broken_wait
+ d._acquire_and_wait.__globals__['wait_for_exit'] = d.wait_for_exit = broken_wait
  runner = None
 else:
  runner = subprocess.Popen([sys.executable, *args], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)

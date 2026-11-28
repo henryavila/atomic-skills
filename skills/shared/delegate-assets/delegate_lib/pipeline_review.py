@@ -1,0 +1,263 @@
+from pathlib import Path
+import json
+import sys
+import time
+
+from delegate_lib.availability import (
+    availability,
+)
+from delegate_lib.config import (
+    CLAUDE_REVIEW, MODELS, NO_CAPACITY, OVER_MODEL_CAP, REVIEW_RETRY,
+)
+from delegate_lib.core import (
+    append, git, tree_snapshot,
+)
+from delegate_lib.fix_round import (
+    FixRoundRequest, StepRequest, fix_round, observed_gate,
+)
+from delegate_lib.pipeline import (
+    VerdictInput, build_pipeline_state, pipeline_attempt, pipeline_pending_file, pipeline_verdict,
+    review_exhausted_error, run_pipeline_commit, run_pipeline_executor, run_pipeline_gate,
+)
+from delegate_lib.review_routes import (
+    first_reviewer_back,
+)
+from delegate_lib.review_summary import (
+    conclude, final_lines, fix_record, fix_step_lines, review_findings,
+    review_pipeline_fields, reviews_summary,
+)
+from delegate_lib.severity_data import (
+    COUNTED,
+)
+from delegate_lib.slots import (
+    PausedError, check_paused, exception_reason,
+)
+
+
+def run_pipeline_review(st):
+    """Try the review route until one reviewer reads the work; leave it pending."""
+    st.step = "review"
+    check_paused()
+    gated_snapshot = tree_snapshot(st.cwd)
+    review_card_copy = st.attempt_root / "review-card.md"
+    review_card_copy.write_text(Path(st.a.review_card).read_text().replace(
+        "{{DIFF_RANGE}}", f"{st.base_commit}...HEAD"))
+    executor_family = MODELS[st.executor_profile][2]
+    skipped_reviewers = []
+    for profile in st.review_route:
+        check_paused()
+        if MODELS[profile][2] == executor_family:
+            skipped_reviewers.append(profile)
+            continue
+        st.review_rec = pipeline_attempt(st, StepRequest(
+            profile, "review", str(review_card_copy),
+            diff_range=f"{st.base_commit}...{gated_snapshot[0]}",
+            attachments=[st.a.card, *st.a.review_attach]))
+        # Quota classification retains its precedence, but writes are never safe to retry.
+        if tree_snapshot(st.cwd) != gated_snapshot:
+            st.error = "review_wrote: tree changed after gate"
+            st.outcome = "no_reviewer"
+            break
+        if st.review_rec["failure"] in REVIEW_RETRY:
+            continue
+        if st.review_rec["failure"] == "none":
+            st.reviewer_profile = profile
+            st.outcome = "reviewed"
+        else:
+            st.error = st.review_rec["failure"] + (
+                f": {st.review_rec['hint']}" if st.review_rec.get("hint") else "")
+            st.outcome = "no_reviewer"
+        break
+    if st.outcome is not None:
+        return
+    st.outcome = "no_reviewer"
+    tried = [rec for rec in st.attempts if rec["role"] == "review"]
+    # A reviewer refused for size will refuse again: it does not decide this.
+    waiting = [rec for rec in tried if rec["failure"] != OVER_MODEL_CAP]
+    if waiting and all(rec["failure"] in NO_CAPACITY for rec in waiting):
+        st.outcome = "review_pending"
+        st.pending_file = pipeline_pending_file(st, review_card_copy, gated_snapshot[0], executor_family)
+    st.error = review_exhausted_error(tried, skipped_reviewers)
+
+
+def pipeline_fix_round(st):
+    """Read the finished review and run the one fix round when it has a major."""
+    if st.outcome != "reviewed":
+        return
+    st.review_file = st.review_rec.get("last_message") or st.review_rec["stdout"]
+    st.review = review_findings(st.review_file)
+    # Every decision after the review reads the counts computed from the
+    # lines: only a computed major opens the one fix round.
+    if not st.review["counts"]["major"]:
+        return
+    st.fix = {}
+    try:
+        fix_round(st.fix, lambda request: pipeline_attempt(st, request),
+                  FixRoundRequest(task_id=st.task_id, task=st.task, cwd=st.cwd, out=st.out,
+                                  attempt_root=st.attempt_root, card=st.a.card, route=st.route,
+                                  executor_profile=st.executor_profile, gate=st.a.gate,
+                                  gate_timeout=st.a.timeout, review_route=st.review_route,
+                                  first=st.review, first_reviewer=st.reviewer_profile))
+    except (Exception, SystemExit, KeyboardInterrupt) as exc:
+        st.fix.update(state="paused" if isinstance(exc, PausedError) else "stopped",
+                      error=exception_reason(exc))
+
+
+def pipeline_attempt_lines(attempts):
+    """One summary line per attempt, with the output files it left."""
+    lines = []
+    for rec in attempts:
+        paths = " | ".join(f"{key}: {rec[key]}" for key in ("stdout", "stderr", "last_message")
+                           if rec.get(key) and Path(rec[key]).is_file())
+        lines.append(f"- {rec['role']}: {rec['profile']} | {rec['duration_s']}s | {rec['failure']} | {paths}")
+    return lines
+
+
+def pipeline_gate_line(st):
+    """The summary line of the host gate."""
+    gate_result = (f"timed out (exit {st.gate_exit})" if st.gate_timed_out
+                   else f"exit {st.gate_exit}" if st.gate_ran else "not run")
+    return (f"- gate: `{st.a.gate}` | {gate_result} | {st.gate_duration_s}s" +
+            (f" | log: {st.gate_log}" if st.gate_ran and st.gate_log.is_file() else ""))
+
+
+def trim_pipeline_lines(st, lines, head_count, fix_lines):
+    """Cap a long summary; the complete manifest is in its steps file."""
+    # Very long routes still have a complete machine-readable attempt manifest.
+    if len(lines) <= 39:
+        return lines
+    # Preserve both winners, even with a long executor or reviewer quota route.
+    decisive = [i for i, rec in enumerate(st.attempts)
+                if rec is st.executor_rec or rec is st.review_rec]
+    prefix = (head_count + bool(st.error) + bool(st.pending_file) + bool(st.reordered)
+              + (st.reviewer_profile == CLAUDE_REVIEW) + bool(st.executor_error_after_commit))
+    tail = 2 + len(fix_lines)
+    keep = set(range(prefix)) | {prefix + i for i in decisive} | set(range(len(lines) - tail, len(lines)))
+    for i in reversed(range(prefix, len(lines) - tail)):
+        if len(keep) >= 38:
+            break
+        keep.add(i)
+    lines = [line for i, line in enumerate(lines) if i in keep]
+    lines.append("- additional steps omitted; full step outputs: "
+                 f"{st.attempt_root / 'steps.json'}")
+    return lines
+
+
+def pipeline_summary(st, c, head):
+    """Print and write the pipeline summary; return its path."""
+    details = st.attempt_root / "steps.json"
+    details.write_text(json.dumps(st.attempts, ensure_ascii=False, indent=2))
+    outcome = c["outcome"]
+    lines = [f"# Pipeline {st.task_id}: {st.task} — {outcome}", *final_lines(c, st.fix),
+             f"- committed: {st.base_commit}..{head}; dirty: {bool(tree_snapshot(st.cwd)[1])}",
+             f"- commit: {st.commit_result} | {st.commit_duration_s}s" +
+             (f" | log: {st.commit_log}" if st.commit_log.is_file() else "")]
+    head_count = len(lines)
+    if st.error:
+        lines.append(f"- stopped at {st.step}: {st.error}")
+    if st.pending_file:
+        lines.append("- review pending: every reviewer was out of quota or had no free slot; the work "
+                     f"passed the gate. Finish with `review-pending --id {st.task_id} --confirmed` "
+                     f"({first_reviewer_back(MODELS[st.executor_profile][2], st.review_route, availability())}).")
+    if st.reordered:
+        lines.append("- tried last (provider limit or missing CLI): " + ", ".join(st.reordered))
+    if st.reviewer_profile == CLAUDE_REVIEW:
+        lines.append(f"- reviewed by the fallback reviewer {CLAUDE_REVIEW} "
+                     f"({MODELS[CLAUDE_REVIEW][1]}), allowed by the operator")
+    if st.executor_error_after_commit:
+        lines.append("- executor exited with an error after committing; the tree was clean, "
+                     "so the gate and the review ran. Read its stderr before trusting the result.")
+    lines += pipeline_attempt_lines(st.attempts)
+    lines.append(pipeline_gate_line(st))
+    fix_lines = fix_step_lines(st.fix, st.a.gate)
+    lines += fix_lines
+    lines.append(f"- full step outputs: {details}")
+    lines = [" ".join(str(line).splitlines()) for line in lines]
+    lines = trim_pipeline_lines(st, lines, head_count, fix_lines)
+    if st.gate_ran and (st.gate_exit != 0 or st.gate_timed_out) and st.gate_log.is_file():
+        lines += ["Gate log tail:"] + st.gate_log.read_text(errors="replace").splitlines()[-15:]
+    fix_gate = (st.fix or {}).get("gate") or {}
+    if observed_gate(fix_gate) == "fail" and Path(fix_gate["log"]).is_file():
+        lines += ["Gate log tail (after the fix):"] + Path(fix_gate["log"]).read_text(
+            errors="replace").splitlines()[-15:]
+    reviews_summary(st.review, st.review_file, st.fix, c, lines)
+    summary_text = "\n".join(lines) + "\n"
+    summary_file = st.out / f"{st.task_id}.summary.md"
+    summary_file.write_text(summary_text)
+    print(summary_text, end="")
+    return summary_file
+
+
+def pipeline_record(st, c, head, summary_file):
+    """The pipeline record of a finished run."""
+    outcome, findings = c["outcome"], c["counts"]
+    if st.fix:
+        failed_step = None if st.fix.get("state") == "reviewed" else "fix_" + st.fix.get("stage", "executor")
+    else:
+        failed_step = st.step if outcome not in ("reviewed", "no_changes") else None
+    rec = {
+        "kind": "pipeline", "id": st.task_id, "project": st.project, "outcome": outcome,
+        "final": c["final"], "executor_profile": st.executor_profile,
+        "reviewer_profile": st.reviewer_profile,
+        "gate_exit": st.gate_exit, "gate_timed_out": st.gate_timed_out,
+        "gate_duration_s": st.gate_duration_s,
+        "auto_committed": st.auto_committed, "findings": findings, "review_rounds": c["rounds"],
+        "duration_s": round(time.monotonic() - st.t0), "base": st.base_commit, "head": head,
+        "failed_step": failed_step,
+        "error": st.error, "attempts": st.attempts, "summary": str(summary_file),
+    }
+    if st.review:
+        rec.update(review_pipeline_fields(st.review))
+    if st.fix:
+        rec.update(first_findings={key: st.review["counts"][key] for key in COUNTED},
+                   fix_round=fix_record(st.fix),
+                   open_majors=[{key: m[key] for key in ("id", "location", "status", "said")}
+                                for m in c["open_majors"]])
+    if c["deviation"]:
+        rec["deviation"] = c["deviation"]
+    if st.a.diff_exclude:
+        rec["diff_excluded"] = st.a.diff_exclude
+    if st.pending_file:
+        rec["pending"] = str(st.pending_file)
+    if st.reviewer_profile == CLAUDE_REVIEW:
+        rec["fallback_reviewer"] = True
+    if st.reordered:
+        rec["reordered"] = st.reordered
+    if st.executor_error_after_commit:
+        rec["executor_error_after_commit"] = True
+    if st.a.host:
+        rec["host"] = st.a.host
+    return rec
+
+
+def cmd_pipeline(a):
+    st = build_pipeline_state(a)
+    try:
+        run_pipeline_executor(st)
+        if st.outcome is None:
+            run_pipeline_commit(st)
+        if st.outcome is None:
+            run_pipeline_gate(st)
+        if st.outcome is None:
+            run_pipeline_review(st)
+    except (Exception, SystemExit, KeyboardInterrupt) as exc:
+        st.error = exception_reason(exc)
+        st.outcome = "paused" if isinstance(exc, PausedError) else (
+            "no_reviewer" if st.step == "review" else "gate_failed" if st.step == "gate" else "executor_failed")
+    pipeline_fix_round(st)
+    c = conclude(st.outcome, st.review, st.fix)
+    head = git(st.cwd, "rev-parse", "HEAD")
+    summary_file = pipeline_summary(st, c, head)
+    record = pipeline_record(st, c, head, summary_file)
+    # The verdict goes first, so the pipeline record stays the last line of the
+    # run. A pending review has no verdict yet: review-pending writes it.
+    if c["outcome"] != "review_pending":
+        fix_gate = (st.fix or {}).get("gate") or {}
+        seen = fix_gate or {"ran": st.gate_ran, "exit": st.gate_exit, "timed_out": st.gate_timed_out}
+        append(pipeline_verdict(VerdictInput(st.task_id, c, observed_gate(seen), st.reviewer_profile,
+                                             st.fix, st.a.host)))
+    append(record)
+    if c["outcome"] == "paused":
+        print("delegate: paused", file=sys.stderr)
+    # An open major after the fix round is never a success.
+    sys.exit(0 if c["outcome"] in ("reviewed", "fixed") else 3 if c["outcome"] == "paused" else 1)

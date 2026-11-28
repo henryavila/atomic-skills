@@ -1,0 +1,369 @@
+import argparse, datetime as dt, json, os, re, subprocess, tempfile
+from pathlib import Path
+
+from delegate_lib.config import (
+    AGY_BUCKET_POOLS, AGY_POOLS, AGY_POOL_PREFIXES, AGY_QUOTA_TIMEOUT_S, CLAUDE_REVIEW,
+    DEFAULT_COOLDOWN_S, EXECUTOR_ROUTES, LIMIT_CLEARED_BY, LOG, MODELS, MONTHS,
+    OPEN_DESIGN_ROUTE, PEAK_EXECUTOR, RESET_AT_DATE_RE, RESET_AT_RE, RESET_IN_RE, RESET_ZONE_RE,
+    REVIEW_ROUTES, RUN_OUTPUT_SUFFIXES,
+)
+from delegate_lib.core import (
+    find_optional, in_peak, now,
+)
+from delegate_lib.failures import (
+    claude_login, claude_login_help, claude_login_problem,
+)
+from delegate_lib.process import (
+    duration_arg,
+)
+from delegate_lib.slots import (
+    get_active_slots, get_max_slots,
+)
+
+
+def run_output_paths(out_path, task_id, attempt, reserve=True):
+    """Output paths that never overwrite an earlier round of the same id.
+
+    The first attempt of a fresh id keeps `<id>.<ext>`. A repeated id or an
+    attempt above 1 gets `<id>.attempt<N>.<ext>`; when that name is taken too,
+    the next free number is used. With `reserve`, the prompt file is created
+    with O_EXCL before the stem is chosen, so two concurrent runs of one id
+    take different stems. The record names the paths chosen here.
+    """
+    def free(stem):
+        return not any((out_path / f"{stem}{suffix}").exists()
+                       for suffix in RUN_OUTPUT_SUFFIXES)
+
+    first = attempt <= 1
+    number = max(2, attempt)
+    while True:
+        if first:
+            stem = task_id
+        else:
+            while not free(f"{task_id}.attempt{number}"):
+                number += 1
+            stem = f"{task_id}.attempt{number}"
+        if not reserve:
+            break
+        prompt = out_path / f"{stem}.prompt.md"
+        try:
+            fd = os.open(prompt, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            first = False
+            if stem != task_id:
+                number += 1
+            continue
+        os.close(fd)
+        break
+    base = out_path / stem
+    return (Path(f"{base}.out.md"), Path(f"{base}.err"),
+            Path(f"{base}.last.md"), Path(f"{base}.prompt.md"))
+
+
+def parse_reset(text, limit_time):
+    """The UTC time a provider limit ends, read from the CLI's own message, or None."""
+    found = None
+    for found in RESET_IN_RE.finditer(text):
+        pass
+    if found:
+        seconds = sum(int(n) * {"h": 3600, "m": 60, "s": 1}[unit.lower()]
+                      for n, unit in re.findall(r"(\d+)([hms])", found.group(1), re.IGNORECASE))
+        return limit_time + dt.timedelta(seconds=seconds)
+    for found in RESET_AT_DATE_RE.finditer(text):
+        pass
+    if found:
+        month = found.group(1)[:3].lower()
+        hour, minute = int(found.group(4)), int(found.group(5))
+        if month not in MONTHS or not 1 <= hour <= 12 or minute > 59:
+            return None
+        hour = hour % 12 + (12 if found.group(6).upper() == "PM" else 0)
+        try:
+            # A naive time read as the machine's own zone, as the CLI prints it.
+            local = dt.datetime(int(found.group(3)), MONTHS.index(month) + 1, int(found.group(2)),
+                                hour, minute).astimezone()
+        except (ValueError, OverflowError, OSError):
+            return None
+        return local.astimezone(dt.timezone.utc)
+    zone = None
+    for found in RESET_ZONE_RE.finditer(text):
+        pass
+    if found:
+        try:
+            from zoneinfo import ZoneInfo
+            zone = ZoneInfo(found.group(4))
+        except (ImportError, KeyError, OSError, ValueError, TypeError):
+            return None
+    else:
+        for found in RESET_AT_RE.finditer(text):
+            pass
+    if not found:
+        return None
+    hour, minute, half = int(found.group(1)), int(found.group(2) or 0), found.group(3).upper()
+    if not 1 <= hour <= 12 or minute > 59:
+        return None
+    hour = hour % 12 + (12 if half == "PM" else 0)
+    # The message has a clock time and no date: it is the next time a clock in
+    # that zone (the machine's, when the message names none) shows it, counted
+    # from the moment of the limit.
+    local = limit_time.astimezone(zone)
+    reset = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if reset < local - dt.timedelta(minutes=5):
+        reset += dt.timedelta(days=1)
+    return reset.astimezone(dt.timezone.utc)
+
+
+def cooldown_s(executor):
+    raw = os.environ.get(f"DELEGATE_COOLDOWN_{executor.upper()}")
+    if raw:
+        try:
+            return duration_arg(raw)
+        except argparse.ArgumentTypeError:
+            pass
+    return DEFAULT_COOLDOWN_S
+
+
+def run_end(rec):
+    """When a run record ended, as an aware UTC time, or None."""
+    raw = rec.get("completed") or rec.get("started")
+    if not raw:
+        return None
+    try:
+        end = dt.datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        return None
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=dt.timezone.utc)
+    if not rec.get("completed"):
+        try:
+            end += dt.timedelta(seconds=rec.get("duration_s") or 0)
+        except TypeError:
+            return None
+    return end.astimezone(dt.timezone.utc)
+
+
+def agy_pool(model):
+    """The Antigravity quota group of a model, or None for a model outside them."""
+    for prefix, pool in AGY_POOL_PREFIXES:
+        if model.startswith(prefix):
+            return pool
+    return None
+
+
+def limit_key(executor, model):
+    """What a provider limit belongs to: the quota group on Antigravity, else the model."""
+    if executor == "agy":
+        return (executor, agy_pool(model) or model)
+    return (executor, model)
+
+
+def agy_claude_model(executor, model):
+    return executor == "agy" and str(model).startswith("claude-")
+
+
+def parse_utc(raw):
+    """An ISO time as aware UTC, or None."""
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(raw[:-1] + "+00:00" if raw.endswith("Z") else raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed.astimezone(dt.timezone.utc)
+
+
+def agy_quota(now_dt=None):
+    """Antigravity's own quota per group: {pool: {"remaining", "until"}}, or {}.
+
+    `/quota` is answered by the CLI without a model call, so it spends no quota.
+    Any failure returns {} and the caller keeps what the run log says.
+    """
+    exe = find_optional("agy")
+    if not exe:
+        return {}
+    now_dt = now_dt or now()
+    try:
+        done = subprocess.run([exe, "-p", "/quota", "--output-format", "json"],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                              cwd=tempfile.gettempdir(), timeout=AGY_QUOTA_TIMEOUT_S)
+        if done.returncode != 0:
+            return {}
+        pools: dict = {}
+        for group in json.loads(done.stdout)["command"]["data"]["groups"]:
+            for bucket in group.get("buckets") or []:
+                bucket_id = str(bucket.get("id") or "")
+                pool = next((p for prefix, p in AGY_BUCKET_POOLS if bucket_id.startswith(prefix)), None)
+                fraction = bucket.get("remaining_fraction")
+                if (pool is None or bucket.get("disabled") or isinstance(fraction, bool)
+                        or not isinstance(fraction, (int, float))):
+                    continue
+                state = pools.setdefault(pool, {"remaining": 1.0, "until": None})
+                if fraction <= 0:
+                    reset = parse_utc(bucket.get("reset_time"))
+                    if reset is None:
+                        reset = now_dt + dt.timedelta(seconds=cooldown_s("agy"))
+                    # A reset already past means the bucket has refreshed.
+                    if reset <= now_dt:
+                        continue
+                    if state["until"] is None or reset > state["until"]:
+                        state["until"] = reset
+                state["remaining"] = min(state["remaining"], float(fraction))
+        return pools
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        return {}
+
+
+def provider_limits(now_dt=None):
+    """Limits still in force: {limit_key: {"until", "source", "at"}}.
+
+    A limit belongs to the executor and model of the run that hit it, or to the
+    model's quota group on Antigravity. It holds until the reset the provider
+    printed, or for the default cooldown when the message has none, and ends
+    early when a later run under the same key reached the provider.
+    """
+    now_dt = now_dt or now()
+    latest: dict = {}
+    if LOG.exists():
+        for line in LOG.read_text(errors="replace").splitlines():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(rec, dict) or rec.get("kind") != "run":
+                continue
+            failure = rec.get("failure")
+            if failure != "provider_limit" and failure not in LIMIT_CLEARED_BY:
+                continue
+            executor, model, end = rec.get("executor"), rec.get("model"), run_end(rec)
+            if executor is None or model is None or end is None or end > now_dt:
+                continue
+            key = limit_key(executor, str(model))
+            if key not in latest or end > latest[key][0]:
+                latest[key] = (end, rec)
+    limits = {}
+    for key, (end, rec) in latest.items():
+        if rec.get("failure") != "provider_limit":
+            continue
+        until = None
+        for name in ("stderr", "stdout"):
+            try:
+                until = parse_reset(Path(rec[name]).read_text(errors="replace")[-4000:], end)
+            except (KeyError, TypeError, OSError):
+                continue
+            if until:
+                break
+        source = "provider" if until else "default"
+        until = until or end + dt.timedelta(seconds=cooldown_s(key[0]))
+        if until > now_dt:
+            limits[key] = {"until": until, "source": source, "at": end}
+    return limits
+
+
+def quota_summary(avail):
+    """Antigravity's groups in the CLI's order: {pool: {"remaining", "until"}}."""
+    pools = {}
+    for state in avail.values():
+        if state["quota_remaining"] is not None:
+            pools[state["pool"]] = {
+                "remaining": state["quota_remaining"],
+                "until": state["cooling_until"] if state["reset_source"] == "quota" else None,
+            }
+    return {pool: pools[pool] for pool in AGY_POOLS if pool in pools}
+
+
+def usable(profile, avail):
+    return avail[profile]["found"] and not avail[profile]["cooling_until"]
+
+
+def order_route(route, avail):
+    """Usable profiles first, in their given order; nothing is removed."""
+    ready = [p for p in route if usable(p, avail)]
+    return ready + [p for p in route if p not in ready]
+
+
+def review_warning(profile, avail):
+    """One line when the work of `profile` would have no reviewer now, else None."""
+    reviewers = REVIEW_ROUTES[MODELS[profile][2]]
+    if any(usable(r, avail) for r in reviewers):
+        return None
+    back = sorted((avail[r]["cooling_until"], r) for r in reviewers
+                  if avail[r]["found"] and avail[r]["cooling_until"])
+    first = f"first back: {back[0][1]} at {back[0][0]}" if back else "no reviewer CLI was found"
+    fallback = (f"; {CLAUDE_REVIEW} can review with the operator's yes (--allow-claude-review)"
+                if usable(CLAUDE_REVIEW, avail) else "")
+    return f"{profile}: no reviewer usable now; {first}{fallback}"
+
+
+def executor_route(role, open_design=False):
+    """The fixed route for a role; Muse goes first while DeepSeek is in peak hours."""
+    if open_design:
+        return list(OPEN_DESIGN_ROUTE)
+    fixed = list(EXECUTOR_ROUTES[role])
+    return [PEAK_EXECUTOR] + fixed if in_peak() else fixed
+
+
+def availability(now_dt=None):
+    """What each profile can do now: CLI found, free slots, and a limit in force."""
+    now_dt = now_dt or now()
+    limits = provider_limits(now_dt)
+    quota = agy_quota(now_dt)
+    out = {}
+    for name, (executor, model, family) in MODELS.items():
+        pool = agy_pool(model) if executor == "agy" else None
+        live = quota.get(pool)
+        limit = limits.get(limit_key(executor, model))
+        if live is not None:
+            # What Antigravity reports now replaces what the log inferred.
+            limit = {"until": live["until"], "source": "quota"} if live["until"] else None
+        out[name] = {
+            "executor": executor, "model": model, "family": family, "pool": pool,
+            "found": bool(find_optional(executor)),
+            "slots_free": max(0, get_max_slots(executor) - len(get_active_slots(executor))),
+            "cooling_until": limit["until"].isoformat(timespec="seconds") if limit else None,
+            "reset_source": limit["source"] if limit else None,
+            "quota_remaining": live["remaining"] if live is not None else None,
+        }
+    return out
+
+
+def cmd_route(a):
+    avail = availability()
+    peak = in_peak()
+    route = order_route(executor_route(a.role, a.open_design), avail)
+    review_routes = {family: order_route(profiles, avail) for family, profiles in REVIEW_ROUTES.items()}
+    warnings = [w for w in (review_warning(p, avail) for p in route) if w]
+    if warnings and avail[CLAUDE_REVIEW]["found"]:
+        # Claude is the way out of that warning, so say now whether it can run.
+        state, detail = claude_login()
+        avail[CLAUDE_REVIEW]["login"] = detail if state == "ok" else state
+        reason = claude_login_problem(state, detail)
+        if reason:
+            warnings.append(claude_login_help(reason))
+    quota = quota_summary(avail)
+    if a.json:
+        print(json.dumps({"role": a.role, "route": route, "peak": peak, "review_routes": review_routes,
+                          "profiles": avail, "quota": quota, "warnings": warnings}, indent=2))
+        return
+    print("route: " + ",".join(route))
+    if peak and not a.open_design:
+        print(f"peak: {PEAK_EXECUTOR} first (DeepSeek peak hours)" if usable(PEAK_EXECUTOR, avail)
+              else f"peak: {PEAK_EXECUTOR} is not usable now (DeepSeek peak hours)")
+    if quota:
+        print("agy quota: " + ", ".join(
+            f"{pool} {state['remaining'] * 100:.0f}%" + (f" until {state['until']}" if state["until"] else "")
+            for pool, state in quota.items()))
+    for profile in route:
+        family = MODELS[profile][2]
+        print(f"review route after {profile} ({family}): " + ",".join(review_routes[family]))
+    groups: dict[tuple, list] = {}
+    for name, state in avail.items():
+        if state["cooling_until"]:
+            groups.setdefault((state["cooling_until"], state["reset_source"]), []).append(name)
+    for (until, source), names in sorted(groups.items()):
+        print(f"cooling: {', '.join(names)} until {until} ({source})")
+    missing = sorted({state["executor"] for state in avail.values() if not state["found"]})
+    if missing:
+        print("missing CLI: " + ", ".join(missing))
+    for warning in warnings:
+        print(f"warning: {warning}")
