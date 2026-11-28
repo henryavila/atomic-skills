@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -16,7 +17,6 @@ import { tmpdir } from 'node:os';
 import {
   REPO_ROOT,
   DELEGATE_PY,
-  hasPython3,
   PYTHON3,
   initGitRepo,
   makeFakeBin,
@@ -44,7 +44,7 @@ const OLD_WRONG_TOTAL = 'R01 | medium | a.js:3 | issue | saw | fix\nTOTAL major=
 // The follow-up review after the one fix round of NEW_REVIEW's only major.
 const FIXED_F02 = 'MAJOR F02 fixed | README.md:4 says --every now\nFINDINGS 0\n';
 
-describe('delegate.py severity in runs and pipelines', { skip: !hasPython3 ? 'python3 not on PATH' : false }, () => {
+describe('delegate.py severity in runs and pipelines', () => {
   let root;
   let atomicHome;
   let repoDir;
@@ -114,6 +114,7 @@ describe('delegate.py severity in runs and pipelines', { skip: !hasPython3 ? 'py
     const dir = join(root, 'assets-without-rubric');
     mkdirSync(dir, { recursive: true });
     copyFileSync(DELEGATE_PY, join(dir, 'delegate.py'));
+    cpSync(join(REPO_ROOT, 'skills/shared/delegate-assets/delegate_lib'), join(dir, 'delegate_lib'), { recursive: true });
     return join(dir, 'delegate.py');
   }
   function runCopy(script, args, env) {
@@ -249,6 +250,7 @@ describe('delegate.py severity in runs and pipelines', { skip: !hasPython3 ? 'py
       writeFileSync(cut, `${banner}\n`);
       const res = spawnSync(PYTHON3, ['-B', '-c', `import importlib.util, json, pathlib, sys
 spec = importlib.util.spec_from_file_location('delegate', ${JSON.stringify(DELEGATE_PY)})
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 print(json.dumps([d.claude_limit(pathlib.Path(p)) for p in sys.argv[1:]]))`, finished, cut], { encoding: 'utf8' });

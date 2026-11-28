@@ -13,7 +13,6 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   REPO_ROOT,
-  hasPython3,
   git,
   initGitRepo,
   makeFakeBin,
@@ -50,7 +49,7 @@ const NEW_MAJOR = [
   'FINDINGS 1',
 ].join('\n') + '\n';
 
-describe('delegate.py fix round and pipeline verdict', { skip: !hasPython3 ? 'python3 not on PATH' : false }, () => {
+describe('delegate.py fix round and pipeline verdict', () => {
   let root;
   let atomicHome;
   let repoDir;
@@ -289,6 +288,29 @@ describe('delegate.py fix round and pipeline verdict', { skip: !hasPython3 ? 'py
       assert.equal(rec.fix_round.state, 'not_reviewed');
       assert.deepEqual(rec.open_majors.map((m) => [m.id, m.status]), [['F01', 'not verified']]);
       assert.equal(existsSync(join(atomicHome, 'delegate', 'pending')), false, 'a follow-up review is never pending');
+    });
+
+    it('names the OpenCode version when a V1 reviewer exhausts the follow-up route', () => {
+      // Codex runs and fixes, so only opencode reviewers are left outside the
+      // author's family. agy-review is out of quota; flash-review is a V1 CLI
+      // the runner refuses before launching. The exhausted route has to say
+      // which failure and which OpenCode version, like every other summary.
+      const LIMIT = { FAKE_EXIT: '1', FAKE_STDERR: 'ERROR: usage limit reached. Resets in 2h0m0s.\n' };
+      const res = runDelegate(
+        pipelineArgs(['--route', 'codex,flash', '--review-route', 'agy-review,flash-review']),
+        {
+          ...steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, review(WITH_MAJOR),
+            { FAKE_COMMIT_FILE: 'fix.txt' }, LIMIT]),
+          FAKE_OPENCODE_VERSION: '1.19.6',
+        },
+      );
+      assert.equal(res.status, 1, res.stderr);
+      const rec = pipeRec();
+      assert.equal(rec.fix_round.state, 'not_reviewed');
+      assert.match(rec.fix_round.error,
+        /follow-up review route exhausted: agy-review \(provider_limit\), flash-review \(cli_incompatible \(opencode 1\.19\.6\)\)/);
+      assert.match(summary(), /follow-up review route exhausted: .*flash-review \(cli_incompatible \(opencode 1\.19\.6\)\)/);
+      assert.deepEqual(rec.open_majors.map((m) => [m.id, m.status]), [['F01', 'not verified']]);
     });
 
     it('offers no option that sets the number of fix or review rounds', () => {

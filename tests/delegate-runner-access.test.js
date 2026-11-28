@@ -18,7 +18,6 @@ import { fileURLToPath } from 'node:url';
 import {
   REPO_ROOT,
   DELEGATE_PY,
-  hasPython3,
   PYTHON3,
   git,
   initGitRepo,
@@ -27,7 +26,7 @@ import {
   readLogRecords,
 } from './helpers/delegate-runner-kit.js';
 
-describe('delegate.py runner', { skip: !hasPython3 ? 'python3 not on PATH' : false }, () => {
+describe('delegate.py runner', () => {
   let root;
   let atomicHome;
   let emptyHome;
@@ -105,6 +104,7 @@ describe('delegate.py runner', { skip: !hasPython3 ? 'python3 not on PATH' : fal
   function pythonHarness(code, env = {}) {
     const prelude = `import importlib.util, pathlib, os, sys, json, subprocess, time, signal, threading
 spec = importlib.util.spec_from_file_location('delegate', ${JSON.stringify(DELEGATE_PY)})
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 `;
@@ -317,8 +317,8 @@ spec.loader.exec_module(d)
   it('D9 R01/R04 scopes OpenCode edit rules and uses the verified permissions shape', () => {
     const res = pythonHarness(`
 import json
-impl = d.access_policy('opencode', 'implement', ${JSON.stringify(repoDir)}, ${JSON.stringify(outDir)})
-rev = d.access_policy('opencode', 'review', ${JSON.stringify(repoDir)}, ${JSON.stringify(outDir)})
+impl = d.access_policy(d.AccessRequest('opencode', 'implement', ${JSON.stringify(repoDir)}, ${JSON.stringify(outDir)}))
+rev = d.access_policy(d.AccessRequest('opencode', 'review', ${JSON.stringify(repoDir)}, ${JSON.stringify(outDir)}))
 def dump(policy):
     return {'rules': json.loads(policy['env']['OPENCODE_CONFIG_CONTENT'])['permissions'],
             'access': policy['access']}
@@ -380,7 +380,7 @@ def fake_git(cwd, *args):
     if args and args[0] == 'rev-parse' and '--git-common-dir' in args:
         return bad
     return real_git(cwd, *args)
-d.git = fake_git
+d.common_dir_path.__globals__["git"] = fake_git
 try:
     d.execute_run('bad', 'bad', 'implement', profile='flash',
                   cwd=${JSON.stringify(repoDir)}, card=${JSON.stringify(cardPath)},
@@ -417,7 +417,7 @@ except SystemExit as exc:
     const res = pythonHarness(`
 out = {}
 for role in ('implement', 'review'):
-  out[role] = d.access_policy('opencode', role, ${JSON.stringify(repoDir)}, ${JSON.stringify(outDir)})
+  out[role] = d.access_policy(d.AccessRequest('opencode', role, ${JSON.stringify(repoDir)}, ${JSON.stringify(outDir)}))
 print(json.dumps(out))
 `);
     assert.equal(res.status, 0, res.stderr);
@@ -451,10 +451,10 @@ import json
 out = {}
 for executor in ('codex', 'opencode', 'agy'):
  for role in ('implement', 'review'):
-  pol = d.access_policy(executor, role, ${JSON.stringify(repoDir)}, ${JSON.stringify(outDir)}, strict=False)
-  strict = d.access_policy(executor, role, ${JSON.stringify(repoDir)}, ${JSON.stringify(outDir)}, strict=True)
-  argv = d.build_argv(executor, d.FLASH_MODEL if executor == 'opencode' else 'm', role,
-                      ${JSON.stringify(repoDir)}, 'CARD', 'LAST', strict)
+  pol = d.access_policy(d.AccessRequest(executor, role, ${JSON.stringify(repoDir)}, ${JSON.stringify(outDir)}, strict=False))
+  strict = d.access_policy(d.AccessRequest(executor, role, ${JSON.stringify(repoDir)}, ${JSON.stringify(outDir)}, strict=True))
+  argv = d.build_argv(d.BuildRequest(executor, d.FLASH_MODEL if executor == 'opencode' else 'm', role,
+                      ${JSON.stringify(repoDir)}, 'CARD', 'LAST', strict))
   out[executor + '/' + role] = {'policy': pol, 'strict': strict, 'argv': argv}
 print(json.dumps(out))
 `);

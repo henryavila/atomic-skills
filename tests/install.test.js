@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, mkdirSync
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { install, installSkills, resolveProjectScopeTarget, installRuntimeArtifacts } from '../src/install.js';
+import { install, installSkills, resolveProjectScopeTarget, installRuntimeArtifacts, getPackageVersion } from '../src/install.js';
 import { PUBLIC_IDE_IDS, getSkillPath } from '../src/config.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -90,7 +90,7 @@ describe('installSkills', () => {
     assert.ok(content.startsWith('---\n'));
     assert.ok(content.includes("description: '"));
     assert.ok(!content.includes('name: fix')); // commands don't have name field
-    assert.strictEqual(result.files.length, 92); // single IDE: core + shared assets + auto-update
+    assert.strictEqual(result.files.length, 118); // single IDE: core + shared assets + auto-update
   });
 
   it('creates markdown files for antigravity skills under .agent/skills', () => {
@@ -211,7 +211,7 @@ describe('installSkills', () => {
 
     assert.ok(existsSync(join(tempDir, '.claude/commands/atomic-skills/init-memory.md')));
     assert.ok(existsSync(join(tempDir, '.claude/atomic-skills/_assets/connect.md')));
-    assert.strictEqual(result.files.length, 92); // core + shared assets + auto-update hook
+    assert.strictEqual(result.files.length, 118); // core + shared assets + auto-update hook
     assert.ok(result.files.some((f) => f.source === 'core/init-memory'));
     assert.ok(result.files.some((f) => f.source === '_assets/memory-assets/connect.md'));
   });
@@ -278,7 +278,7 @@ describe('installSkills', () => {
 
     assert.ok(existsSync(join(tempDir, '.claude/commands/atomic-skills/fix.md')));
     assert.ok(existsSync(join(tempDir, '.agent/skills/atomic-skills-fix/SKILL.md')));
-    assert.strictEqual(result.files.length, 183); // 2 IDEs + shared assets; antigravity has no namespace-root SKILL.md
+    assert.strictEqual(result.files.length, 235); // 2 IDEs + shared assets; antigravity has no namespace-root SKILL.md
   });
 
   it('injects PT communication directive when language=pt; skill body remains EN', () => {
@@ -354,7 +354,7 @@ describe('installSkills', () => {
       scope: 'user',
     });
 
-    assert.strictEqual(result.files.length, 92);
+    assert.strictEqual(result.files.length, 118);
     assert.ok(existsSync(join(tempDir, '.claude/commands/atomic-skills/init-memory.md')));
   });
 
@@ -566,6 +566,39 @@ describe('install command artifacts', () => {
     }
   });
 
+  it('prints the non-interactive install banner before the summary', async () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), 'as-install-home-'));
+    const repo = mkdtempSync(join(tmpdir(), 'as-install-repo-'));
+    const nested = join(repo, 'src', 'nested');
+    const originalHome = process.env.HOME;
+    const originalLog = console.log;
+    const lines = [];
+
+    try {
+      mkdirSync(nested, { recursive: true });
+      execFileSync('git', ['init', '-q'], { cwd: repo });
+      process.env.HOME = fakeHome;
+      console.log = (...args) => { lines.push(args.join(' ')); };
+
+      await install(nested, {
+        yes: true,
+        project: true,
+        ide: ['claude-code'],
+        lang: 'en',
+      });
+
+      assert.deepEqual(lines, [
+        `◇ Installing atomic-skills v${getPackageVersion()}...`,
+      ]);
+    } finally {
+      console.log = originalLog;
+      if (originalHome === undefined) delete process.env.HOME;
+      else process.env.HOME = originalHome;
+      rmSync(fakeHome, { recursive: true, force: true });
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   it('rejects project scope outside a git worktree', () => {
     const dir = mkdtempSync(join(tmpdir(), 'as-install-not-repo-'));
     try {
@@ -620,6 +653,15 @@ describe('findLegacyOrphans + removeLegacyOrphans', () => {
   it('returns empty when no legacy paths exist', () => {
     const orphans = findLegacyOrphans(tmp, new Set(['fix']));
     assert.deepEqual(orphans, []);
+  });
+
+  it('surfaces a scan failure that is not a missing path', () => {
+    fsMkdirSync(pjoin(tmp, '.gemini'), { recursive: true });
+    fsWriteFileSync(pjoin(tmp, '.gemini/skills'), 'not a directory');
+    assert.throws(
+      () => findLegacyOrphans(tmp, new Set(['fix'])),
+      (err) => err.code === 'ENOTDIR',
+    );
   });
 
   it('finds files under <legacyRoot>/atomic-skills/', () => {

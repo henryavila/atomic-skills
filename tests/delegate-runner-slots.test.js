@@ -1,6 +1,8 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { spawnSync, execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as pause } from 'node:timers/promises';
 import {
   chmodSync,
   existsSync,
@@ -17,7 +19,6 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import {
   DELEGATE_PY,
-  hasPython3,
   PYTHON3,
   git,
   initGitRepo,
@@ -27,7 +28,7 @@ import {
   readLogRecords,
 } from './helpers/delegate-runner-kit.js';
 
-describe('delegate.py runner', { skip: !hasPython3 ? 'python3 not on PATH' : false }, () => {
+describe('delegate.py runner', () => {
   let root;
   let atomicHome;
   let emptyHome;
@@ -76,6 +77,8 @@ describe('delegate.py runner', { skip: !hasPython3 ? 'python3 not on PATH' : fal
       PATH: `${fakeBin}:${process.env.PATH || '/usr/bin:/bin'}`,
       HOME: emptyHome,
       ATOMIC_SKILLS_HOME: atomicHome,
+      PYTHONPYCACHEPREFIX: process.env.PYTHONPYCACHEPREFIX,
+      PYTHONDONTWRITEBYTECODE: '',
       DELEGATE_PEAK_WINDOWS: '',
       FAKE_ARGV_FILE: argvFile,
       FAKE_STDIN_FILE: stdinFile,
@@ -117,6 +120,7 @@ describe('delegate.py runner', { skip: !hasPython3 ? 'python3 not on PATH' : fal
   function pythonHarness(code, env = {}) {
     const prelude = `import importlib.util, pathlib, os, sys, json, subprocess, time, signal, threading
 spec = importlib.util.spec_from_file_location('delegate', ${JSON.stringify(DELEGATE_PY)})
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 `;
@@ -128,7 +132,7 @@ spec.loader.exec_module(d)
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (predicate()) return;
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await pause(50);
     }
     throw new Error(`${label} timed out after ${timeoutMs}ms`);
   }
@@ -380,19 +384,20 @@ spec.loader.exec_module(d)
       }
     }, 20000, 'running slot publication');
 
-    const exited = new Promise(resolve => bgProc.once('exit', (code, signal) => resolve({code, signal})));
+    const exited = once(bgProc, 'exit', { signal: AbortSignal.timeout(20000) })
+      .catch((error) => {
+        if (error.name === 'AbortError') throw new Error('background runner still alive');
+        throw error;
+      });
     const killUnknown = runDelegate(['kill', 'T-UNKNOWN-ID'], baseEnv);
     assert.equal(killUnknown.status, 1);
 
     const killRes = runDelegate(['kill', 'T-KILL-TARGET'], baseEnv);
     assert.equal(killRes.status, 0, killRes.stderr);
 
-    let timer;
     try {
-      const result = await Promise.race([exited, new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('background runner still alive')), 20000);
-      })]);
-      assert.ok(result.code !== null || result.signal !== null);
+      const [code, signal] = await exited;
+      assert.ok(code !== null || signal !== null);
       await waitFor(() => {
         try {
           readFileSync(slotPath);
@@ -402,7 +407,6 @@ spec.loader.exec_module(d)
         }
       }, 10000, 'killed runner slot removal');
     } finally {
-      clearTimeout(timer);
       if (bgProc.exitCode === null && bgProc.signalCode === null) bgProc.kill('SIGTERM');
     }
   });
@@ -429,7 +433,7 @@ def observe(p, timeout, **kwargs):
  if '${timing}' == 'timeout' and not getattr(p, '_timeout_injected', False):
   p._timeout_injected = True
   raise subprocess.TimeoutExpired(p.args, timeout)
-d.wait_for_exit = observe
+d._acquire_and_wait.__globals__['wait_for_exit'] = d.wait_for_exit = observe
 try:
  d.execute_run('zombie', 'zombie', 'implement', profile='flash', cwd=${JSON.stringify(repoDir)}, card=${JSON.stringify(cardPath)}, out=${JSON.stringify(outDir)}, confirmed=True)
  assert children and children[0].returncode is not None, 'leader not reaped'
@@ -510,8 +514,8 @@ def spawn(*args, **kwargs):
  if kwargs.get('start_new_session'): return p
  return original_popen(*args, **kwargs)
 d.subprocess.Popen = spawn
-d.process_identity = lambda pid: 'fake-start'
-d.wait_for_exit = lambda *args: None
+d._publish_slot.__globals__['process_identity'] = d.slot_owned.__globals__['process_identity'] = d.ProcessTracker.__init__.__globals__['process_identity'] = d.process_identity = lambda pid: 'fake-start'
+d._acquire_and_wait.__globals__['wait_for_exit'] = d.wait_for_exit = lambda *args: None
 original = SystemExit(143) if '${phase}' == 'proof' else KeyboardInterrupt()
 injected = False
 sent = []
@@ -526,7 +530,7 @@ def killpg(pid, sig):
   injected = True
   raise original
  sent.append((pid, sig))
-d.child_exited = child_exited
+d.stop_process.__globals__["child_exited"] = child_exited
 os.killpg = killpg
 os.getpgid = lambda pid: pid
 try:
@@ -636,7 +640,7 @@ def spawn(*args, **kwargs):
  if kwargs.get('start_new_session'): children.append(p)
  return p
 d.subprocess.Popen = spawn
-d.wait_for_exit = lambda *args: None
+d._acquire_and_wait.__globals__['wait_for_exit'] = d.wait_for_exit = lambda *args: None
 injected = False
 sent = []
 def child_exited(*args):
@@ -652,7 +656,7 @@ def killpg(pid, sig):
   raise KeyboardInterrupt()
  sent.append(sig)
  return original_killpg(pid, sig)
-d.child_exited = child_exited
+d.stop_process.__globals__["child_exited"] = child_exited
 os.killpg = killpg
 started = time.monotonic()
 try:
@@ -665,7 +669,7 @@ try:
  assert not list(d.RUNNING.glob('*.json')), 'slot retained'
  assert time.monotonic()-started < 15, 'cleanup blocked on live executor'
 finally:
- d.child_exited = original_child_exited
+ d.stop_process.__globals__["child_exited"] = original_child_exited
  os.killpg = original_killpg
  for p in children:
   if p.poll() is None: p.kill()
@@ -764,7 +768,7 @@ def killpg(pid, sig):
   assert probe.returncode != 0, 'signal sent outside slot lock'
   sent.append(sig)
  return original_killpg(pid, sig)
-d.get_active_slots = active
+d.cmd_kill.__globals__['get_active_slots'] = d.get_active_slots = active
 time.sleep = sleep
 time.monotonic = lambda: original_mono() + offset
 os.killpg = killpg
@@ -816,7 +820,7 @@ def slow_publish(path, content, *args, **kwargs):
   lock = subprocess.run([sys.executable, '-c', probe, str(d.RUNNING / '.lock')], capture_output=True)
   assert lock.returncode != 0, 'execute_run did not hold slot lock'
   original_write(path, '')
-  cleaner = subprocess.Popen([sys.executable, '-c', "import importlib.util; s=importlib.util.spec_from_file_location('d', " + repr(d.__file__) + "); d=importlib.util.module_from_spec(s); s.loader.exec_module(d); print([s['id'] for _,s in d.get_active_slots()])"], stdout=subprocess.PIPE, text=True)
+  cleaner = subprocess.Popen([sys.executable, '-c', "import importlib.util,sys,pathlib; s=importlib.util.spec_from_file_location('d', " + repr(d.__file__) + "); sys.path.insert(0,str(pathlib.Path(s.origin).parent)); d=importlib.util.module_from_spec(s); s.loader.exec_module(d); print([s['id'] for _,s in d.get_active_slots()])"], stdout=subprocess.PIPE, text=True)
   cleaners.append(cleaner)
   time.sleep(.2)
   assert cleaner.poll() is None, 'cleaner entered during publication'
@@ -831,7 +835,7 @@ try:
 finally:
  for cleaner in cleaners:
   if cleaner.poll() is None: cleaner.kill(); cleaner.wait()
-`, { FAKE_SLEEP:'0.5' });
+`, { FAKE_SLEEP:'10' });
     assert.equal(res.status, 0, res.stderr);
   });
   it('D4 R12 kill escalates for a surviving group after its leader exits', () => {
@@ -916,6 +920,7 @@ finally:
     const runnerPidFile = join(root, 'orphan.runner.pid');
     writeFileSync(fakePaths.opencode, `#!${PYTHON3}
 import os, pathlib, signal, subprocess, sys, time
+if sys.argv[1:] == ["--version"]: print("opencode v2.3.2"); sys.exit(0)
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
 child_code = """import pathlib, signal, sys, time
 signal.signal(signal.SIGTERM, signal.SIG_IGN)

@@ -18,7 +18,6 @@ import { fileURLToPath } from 'node:url';
 import {
   REPO_ROOT,
   DELEGATE_PY,
-  hasPython3,
   PYTHON3,
   git,
   initGitRepo,
@@ -27,7 +26,7 @@ import {
   readLogRecords,
 } from './helpers/delegate-runner-kit.js';
 
-describe('delegate.py runner', { skip: !hasPython3 ? 'python3 not on PATH' : false }, () => {
+describe('delegate.py runner', () => {
   let root;
   let atomicHome;
   let emptyHome;
@@ -103,6 +102,7 @@ describe('delegate.py runner', { skip: !hasPython3 ? 'python3 not on PATH' : fal
   function pythonHarness(code, env = {}) {
     const prelude = `import importlib.util, pathlib, os, sys, json, subprocess, time, signal, threading
 spec = importlib.util.spec_from_file_location('delegate', ${JSON.stringify(DELEGATE_PY)})
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 `;
@@ -1003,7 +1003,7 @@ def run(*args, **kwargs):
  rec = original_run(*args, **kwargs)
  pathlib.Path(rec['stdout']).unlink()
  return rec
-d.execute_run = run
+d.pipeline_attempt.__globals__['execute_run'] = d.execute_run = run
 sys.argv = ['delegate', *json.loads(os.environ['PIPE_ARGS'])]
 try: d.main()
 except SystemExit as exc: assert exc.code == 1
@@ -1050,7 +1050,7 @@ except SystemExit as exc: assert exc.code == 1
       if (mode === 'interrupt') {
         res = pythonHarness(`
 def interrupted(*args, **kwargs): raise KeyboardInterrupt()
-d.execute_run = interrupted
+d.pipeline_attempt.__globals__['execute_run'] = d.execute_run = interrupted
 sys.argv = ['delegate', *json.loads(os.environ['PIPE_ARGS'])]
 try: d.main()
 except SystemExit as exc: assert exc.code == 1
