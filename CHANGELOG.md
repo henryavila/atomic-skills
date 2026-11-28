@@ -7,10 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Delegate collects remote checkouts daily.** `remote-gc --host <host>` also
+  frees ignored build files and old clean checkouts on demand.
+- **Delegate checks free disk before a remote run.** It collects below the
+  default 20 GB floor and refuses the run if the host still lacks space.
+
+### Changed
+
+- **Atomic Skills now runs under its own quality gate.** The installer, the
+  delegate runner and the skills were cleaned up to pass it; behaviour is the
+  same.
+
 ### Fixed
 
+- **Delegate staging no longer causes `dirty_worktree`.** Remote runs ignore
+  their own staging directories and remove leftovers whose owner has exited.
 - **Delegate refuses an OpenCode V1 CLI before launching.** It needs the V2
   `@opencode/cli`; `profiles`, `route` and the run record say so and how to fix it.
+- The delegate runner no longer leaves `__pycache__` inside the installed skill.
 
 ## [2.4.0] - 2026-11-27
 

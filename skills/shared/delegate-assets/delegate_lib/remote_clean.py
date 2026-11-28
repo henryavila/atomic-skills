@@ -14,7 +14,7 @@ def cmd_remote_clean(a):
     if a.id:
         target += "/" + shlex.quote(remote_task_dir(a.id))
     snippet = 'base="$HOME/.atomic-skills/delegate/remote"; rm -rf "$base"/' + target
-    result = remote_stage_command(a, ".delegate-clean-", {}, [snippet], RemoteStageOptions("remote-clean"))
+    result = remote_stage_command(a, {}, [snippet], RemoteStageOptions("remote-clean"))
     if result.returncode != 0:
         detail = (result.stderr.strip().splitlines() or ["remote-clean failed"])[-1]
         print(f"delegate: {detail}", file=sys.stderr)

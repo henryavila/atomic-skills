@@ -7,7 +7,11 @@ from pathlib import Path
 from delegate_lib.core import tree_snapshot
 from delegate_lib.slots import is_pid_alive, process_identity
 
-REMOTE_STAGING_PREFIXES = (".delegate-remote-stage-", ".delegate-clean-")
+REMOTE_STAGING_PREFIXES = {
+    "remote-run": ".delegate-remote-stage-",
+    "remote-clean": ".delegate-clean-",
+    "remote-gc": ".delegate-gc-",
+}
 REMOTE_STAGING_OWNER = "delegate-owner.json"
 REMOTE_STAGING_UNOWNED_S = 10 * 60
 
@@ -23,7 +27,7 @@ def is_remote_staging_entry(entry, cwd):
     if len(entry) < 4 or entry[:2] != "??" or entry[2] != " ":
         return False
     name = entry[3:].split("/", 1)[0]
-    if not name.startswith(REMOTE_STAGING_PREFIXES):
+    if not name.startswith(tuple(REMOTE_STAGING_PREFIXES.values())):
         return False
     path = Path(cwd) / name
     return path.is_dir() and not path.is_symlink()
@@ -84,7 +88,7 @@ def cleanup_remote_staging(cwd):
     except OSError:
         return
     for path in entries:
-        if not path.name.startswith(REMOTE_STAGING_PREFIXES):
+        if not path.name.startswith(tuple(REMOTE_STAGING_PREFIXES.values())):
             continue
         if path.is_symlink() or not path.is_dir():
             continue
@@ -101,8 +105,9 @@ def remote_staging_path(cwd, digest, token):
     removed: the later run takes a token-suffixed name beside it. A path that is
     not a real directory at all is left alone the same way.
     """
-    base = Path(cwd) / f".delegate-remote-stage-{digest}"
-    own = Path(cwd) / f".delegate-remote-stage-{digest}-{token}"
+    prefix = REMOTE_STAGING_PREFIXES["remote-run"]
+    base = Path(cwd) / f"{prefix}{digest}"
+    own = Path(cwd) / f"{prefix}{digest}-{token}"
     if base.is_symlink() or (base.exists() and not base.is_dir()):
         return own
     if base.is_dir() and remote_staging_owner_alive(base):

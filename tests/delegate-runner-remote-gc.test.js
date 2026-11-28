@@ -71,6 +71,14 @@ describe('delegate.py remote-gc', () => {
     );
   }
 
+  it('passes the explicit timeout to the host run', () => {
+    const res = gc(['--timeout', '5'], { FAKE_REMOTE_ARGV_LOG: remote.argvLog });
+    assert.equal(res.status, 0, res.stderr);
+    const argv = readFileSync(remote.argvLog, 'utf8').trim().split('\n')
+      .map(line => JSON.parse(line)).find(args => args[0] === 'run');
+    assert.equal(argv[argv.indexOf('--timeout') + 1], '5');
+  });
+
   // Mirrors delegate.py's safe_remote_name + remote_task_dir.
   function taskDirName(id) {
     const raw = String(id);

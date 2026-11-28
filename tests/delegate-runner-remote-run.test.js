@@ -527,34 +527,36 @@ print(d.process_identity(${Number(pid)}))
     assert.equal(existsSync(leftover), false);
   });
 
-  it('removes a leftover remote staging directory whose owner pid is dead', () => {
-    const leftover = join(repoDir, '.delegate-remote-stage-x');
-    mkdirSync(join(leftover, '.git'), { recursive: true });
-    writeFileSync(join(leftover, 'leftover.txt'), 'x\n');
-    const gone = spawnSync('true');
-    stagingOwner(leftover, gone.pid, 'darwin:1:1');
-    // Not old: the dead pid alone must be enough to remove it.
-    const res = runDelegate(runArgs(), remoteEnv());
-    assert.equal(res.status, 0, res.stderr);
-    assert.equal(existsSync(leftover), false);
-  });
-
-  it('leaves a remote staging directory whose owner is alive, and still starts', () => {
-    const leftover = join(repoDir, '.delegate-remote-stage-y');
-    mkdirSync(join(leftover, '.git'), { recursive: true });
-    writeFileSync(join(leftover, 'leftover.txt'), 'x\n');
-    const live = spawn('sleep', ['30'], { stdio: 'ignore' });
-    try {
-      stagingOwner(leftover, live.pid, processIdentity(live.pid));
+  for (const prefix of ['.delegate-remote-stage-', '.delegate-gc-']) {
+    it(`removes a leftover remote staging directory ${prefix} whose owner pid is dead`, () => {
+      const leftover = join(repoDir, `${prefix}x`);
+      mkdirSync(join(leftover, '.git'), { recursive: true });
+      writeFileSync(join(leftover, 'leftover.txt'), 'x\n');
+      const gone = spawnSync('true');
+      stagingOwner(leftover, gone.pid, 'darwin:1:1');
+      // Not old: the dead pid alone must be enough to remove it.
       const res = runDelegate(runArgs(), remoteEnv());
       assert.equal(res.status, 0, res.stderr);
-      assert.equal(readLogRecords(atomicHome).at(-1).failure, 'none');
-      assert.equal(existsSync(leftover), true);
-      assert.equal(existsSync(join(leftover, 'leftover.txt')), true);
-    } finally {
-      live.kill('SIGKILL');
-    }
-  });
+      assert.equal(existsSync(leftover), false);
+    });
+
+    it(`leaves staging ${prefix} whose owner is alive, and still starts`, () => {
+      const leftover = join(repoDir, `${prefix}y`);
+      mkdirSync(join(leftover, '.git'), { recursive: true });
+      writeFileSync(join(leftover, 'leftover.txt'), 'x\n');
+      const live = spawn('sleep', ['30'], { stdio: 'ignore' });
+      try {
+        stagingOwner(leftover, live.pid, processIdentity(live.pid));
+        const res = runDelegate(runArgs(), remoteEnv());
+        assert.equal(res.status, 0, res.stderr);
+        assert.equal(readLogRecords(atomicHome).at(-1).failure, 'none');
+        assert.equal(existsSync(leftover), true);
+        assert.equal(existsSync(join(leftover, 'leftover.txt')), true);
+      } finally {
+        live.kill('SIGKILL');
+      }
+    });
+  }
 
   it('removes a leftover remote-clean staging directory without an owner, older than ten minutes', () => {
     const leftover = join(repoDir, '.delegate-clean-z');

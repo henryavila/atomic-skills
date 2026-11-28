@@ -1,4 +1,5 @@
 import argparse
+import fcntl
 import os
 import re
 import sys
@@ -98,14 +99,29 @@ def check_remote_disk(host, cwd, checks, pending):
 
 
 def _collect_remote_disk(host, cwd, pending, reason):
-    # The stamp goes down before the collection starts, so two runs
-    # launched together do not both collect.
     stamp = remote_gc_stamp(host)
     try:
-        stamp.parent.mkdir(parents=True, exist_ok=True)
-        stamp.write_text(now().isoformat(timespec="seconds") + "\n", encoding="utf-8")
+        claim_path = stamp.parent / ".claims" / stamp.name
+        claim_path.parent.mkdir(parents=True, exist_ok=True)
+        # Like SlotLock, use a kernel-owned flock, released even on SIGKILL.
+        # Keep the inode: unlinking it could let two callers lock different files.
+        with open(claim_path, "a") as claim:
+            try:
+                fcntl.flock(claim, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return 0, None
+            # A caller may have decided collection was due before the winner
+            # wrote its stamp, then acquired the lock after it finished.
+            if reason == "interval" and not remote_gc_due(host, remote_gc_interval_s()):
+                return 0, None
+            stamp.write_text(now().isoformat(timespec="seconds") + "\n", encoding="utf-8")
+            return _run_remote_gc(host, cwd, pending, reason)
     except OSError as exc:
-        print(f"delegate: cannot write {stamp}: {exc}", file=sys.stderr)
+        print(f"delegate: cannot claim collection for {stamp}: {exc}", file=sys.stderr)
+        return 0, None
+
+
+def _run_remote_gc(host, cwd, pending, reason):
     freed_mb, _, detail = remote_gc_automatic(host, cwd)
     if detail:
         # A collection that fails belongs to the preamble, never to the run:

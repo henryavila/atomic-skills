@@ -226,7 +226,7 @@ def remote_gc_once(a):
             "1" if a.include_dirty else "0", "1" if a.dry_run else "0",
             project, "active.txt"]
     try:
-        result = remote_stage_command(a, ".delegate-gc-", files, argv, RemoteStageOptions("remote-gc", strict=False))
+        result = remote_stage_command(a, files, argv, RemoteStageOptions("remote-gc", strict=False))
     except RemoteStageError as exc:
         return 0, "", exc.detail
     if result.returncode != 0:

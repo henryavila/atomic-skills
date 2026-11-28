@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 from delegate_lib.remote_protocol import RemoteError, remote_cli
-from delegate_lib.remote_staging import write_remote_staging_owner
+from delegate_lib.remote_staging import REMOTE_STAGING_PREFIXES, write_remote_staging_owner
 
 
 class RemoteStageError(Exception):
@@ -23,7 +23,7 @@ class RemoteStageOptions:
     strict: bool = True
 
 
-def remote_stage_command(a, prefix, files, argv, options):
+def remote_stage_command(a, files, argv, options):
     """Sync a throwaway staging repository to the host and run one command there.
 
     Shared by `remote-clean` and `remote-gc`: the staging repository inside
@@ -33,7 +33,7 @@ def remote_stage_command(a, prefix, files, argv, options):
     """
     label = options.label
     cwd = str(Path(a.cwd).resolve())
-    staging = Path(tempfile.mkdtemp(prefix=prefix, dir=cwd))
+    staging = Path(tempfile.mkdtemp(prefix=REMOTE_STAGING_PREFIXES[label], dir=cwd))
 
     def fail(detail):
         if not options.strict:
@@ -50,9 +50,10 @@ def remote_stage_command(a, prefix, files, argv, options):
                           timeout=max(120, a.timeout + 120))
         if sync.returncode != 0:
             fail((sync.stderr.strip().splitlines() or [f"{label} sync failed"])[-1])
-        return remote_cli(
-            ["run", "-n", "--host", a.host, "-C", str(staging), "--wait", str(a.wait),
-             "--", *argv], timeout=max(120, a.timeout + 120))
+        run_args = ["run", "-n", "--host", a.host, "-C", str(staging), "--wait", str(a.wait)]
+        if label == "remote-gc":
+            run_args.extend(["--timeout", str(a.timeout)])
+        return remote_cli([*run_args, "--", *argv], timeout=max(120, a.timeout + 120))
     except RemoteError as exc:
         fail(exc.detail)
     except subprocess.CalledProcessError as exc:

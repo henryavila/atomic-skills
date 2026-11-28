@@ -222,6 +222,67 @@ exec "$FAKE_REMOTE_RUNNER_FAKE" "$@"
     assert.match(res.stderr, /gc exploded/);
     assert.equal(res.stderr.trim().split('\n').length, 1, `one line on stderr: ${res.stderr}`);
   });
+  it('allows only one simultaneous collection and recovers a dead owner claim', () => {
+    const code = `import sys, os, time, threading, subprocess
+from concurrent.futures import ThreadPoolExecutor
+sys.path.insert(0, ${JSON.stringify(dirname(DELEGATE_PY))})
+from delegate_lib import remote_disk as d
+os.environ["DELEGATE_REMOTE_MIN_FREE_GB"] = "0"
+os.environ["DELEGATE_REMOTE_GC_INTERVAL"] = "1"
+stamp = d.remote_gc_stamp("race")
+stamp.parent.mkdir(parents=True, exist_ok=True)
+barrier = threading.Barrier(4)
+loser = threading.Event()
+original_reason = d._remote_gc_reason
+calls = []
+def reason(*args):
+    result = original_reason(*args)
+    barrier.wait(timeout=10)
+    return result
+def collect(*args):
+    calls.append(1)
+    assert loser.wait(10), "other callers waited for the collection"
+    return 7, "", None
+def check():
+    pending = {}
+    try:
+        d.check_remote_disk("race", ".", {}, pending)
+        return pending
+    finally:
+        loser.set()
+d._remote_gc_reason = reason
+d.remote_gc_automatic = collect
+d.remote_checks = lambda host: {}
+with ThreadPoolExecutor(max_workers=4) as pool:
+    results = list(pool.map(lambda _: check(), range(4)))
+assert len(calls) == 1, calls
+assert sum("remote_gc" in row for row in results) == 1
+# A process dies while holding the same flock, leaving an old claim file.
+claim = stamp.parent / ".claims" / stamp.name
+claim.parent.mkdir(parents=True, exist_ok=True)
+subprocess.run([sys.executable, "-c", "import fcntl, os, sys; f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX); os._exit(0)", str(claim)], check=True)
+os.utime(claim, (time.time() - 86400, time.time() - 86400))
+os.utime(stamp, (time.time() - 86400, time.time() - 86400))
+d._remote_gc_reason = original_reason
+pending = {}
+d.check_remote_disk("race", ".", {}, pending)
+assert len(calls) == 2
+assert pending["remote_gc"]["ran"]
+`;
+    const res = spawnSync(PYTHON3, ['-B', '-c', code], {
+      encoding: 'utf8', env: { ...process.env, ...baseEnv }, timeout: 60000,
+    });
+    assert.equal(res.status, 0, res.stderr);
+  });
+
+  it('caps the automatic collection on the host at twenty minutes', () => {
+    const res = runDelegate(runArgs(), env({ FAKE_REMOTE_DISK_KB: String(64 * gbKb) }));
+    assert.equal(res.status, 0, res.stderr);
+    const argv = readFileSync(remote.argvLog, 'utf8').trim().split('\n')
+      .map(line => JSON.parse(line)).find(args => args.includes('remote-gc.sh'));
+    assert.equal(argv[argv.indexOf('--timeout') + 1], '1200');
+  });
+
   it('reads the smallest valid filesystem report and validates custom floor and interval settings', () => {
     const code = `import sys, os, argparse
 sys.path.insert(0, ${JSON.stringify(dirname(DELEGATE_PY))})
