@@ -2,11 +2,7 @@ import argparse, datetime as dt, hashlib, json, os, re, shutil, socket, subproce
 from pathlib import Path
 
 from delegate_lib.config import (
-    LOG,
-    DEFAULT_PEAK_WINDOWS,
-    ATTRIBUTION,
-    MILESTONE_RE,
-    REPO_PART_RE,
+    ATTRIBUTION, DEFAULT_PEAK_WINDOWS, LOG, MILESTONE_RE, REPO_PART_RE,
 )
 
 
@@ -226,3 +222,27 @@ def unique_paths(paths):
             seen.add(path)
             result.append(path)
     return result
+
+
+def git_common_dir(cwd):
+    """Absolute common git directory, also for a linked worktree.
+
+    `git rev-parse --git-common-dir` resolves to the main checkout's `.git`
+    directory (`<repo>/.git`) for both a plain checkout and a linked worktree;
+    a linked worktree's own metadata lives under `.git/worktrees/<name>`, which
+    is not this directory. The resolved path is validated before it is trusted
+    or made writable.
+    """
+    common = common_dir_path(cwd)
+    if not common:
+        return ""
+    resolved = Path(common)
+    if not (resolved / "HEAD").is_file() or not (resolved / "objects").is_dir():
+        usage_error(f"git common directory {str(resolved)!r} has no HEAD file and objects directory; "
+                    "refusing to run against it")
+    return str(resolved)
+
+
+def usage_error(message):
+    print(f"delegate: {message}", file=sys.stderr)
+    sys.exit(2)

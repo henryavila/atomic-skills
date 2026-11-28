@@ -1,19 +1,12 @@
-import dataclasses, datetime as dt, fcntl, json, os, sys
+import dataclasses, datetime as dt, fcntl, json, os, sys, time
 from pathlib import Path
 
 from delegate_lib.config import (
-    LOG,
-    RUNNING,
+    ATTRIBUTION, DEFAULT_MAX_SLOTS, LOG, MODELS, PAUSED, REMOTE_ACTIVE_FALLBACK_S, RUNNING,
     RUNNING_REMOTE,
-    REMOTE_ACTIVE_FALLBACK_S,
-    PAUSED,
-    MODELS,
-    DEFAULT_MAX_SLOTS,
-    ATTRIBUTION,
 )
 from delegate_lib.core import (
-    now,
-    append,
+    append, now,
 )
 
 
@@ -278,3 +271,132 @@ class SlotLock:
             self.f.close()
         except (OSError, ValueError):
             pass
+
+
+def _clean_stale_slots():
+    RUNNING.mkdir(parents=True, exist_ok=True)
+    for p in RUNNING.glob("*.tmp"):
+        if time.time() - p.stat().st_mtime > 60:
+            p.unlink(missing_ok=True)
+    for p in list(RUNNING.glob("*.json")):
+        try:
+            data = json.loads(p.read_text())
+            if not slot_owned(data):
+                p.unlink(missing_ok=True)
+                if runner_gone(data):
+                    record_lost_runner(p, data)
+        except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+            p.unlink(missing_ok=True)
+    try:
+        _clean_stale_remote()
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+        pass  # the remote list is for display; it never blocks a local slot
+
+
+def _clean_stale_remote():
+    """Drop the active file of a --host run whose runner is gone.
+
+    A runner publishes and removes its own file under the same lock, so what
+    is read here cannot change before it is judged and unlinked, and a
+    temporary file seen here belongs to no writer still at work.
+    """
+    if not RUNNING_REMOTE.is_dir():
+        return
+    with RemoteActiveLock():
+        for p in RUNNING_REMOTE.glob("*.tmp"):
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
+        for p in list(RUNNING_REMOTE.glob("*.json")):
+            try:
+                data = json.loads(p.read_text())
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError):
+                data = None
+            state = remote_active_state(p, data)
+            if state == "live":
+                continue
+            p.unlink(missing_ok=True)
+            if state == "lost":
+                record_lost_runner(p, data, remote=True)
+
+
+def get_active_remote():
+    """Active --host runs started from this machine, as (path, data) pairs."""
+    active: list[tuple[Path, dict]] = []
+    if not RUNNING_REMOTE.is_dir():
+        return active
+    _clean_stale_remote()
+    for p in list(RUNNING_REMOTE.glob("*.json")):
+        try:
+            data = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            active.append((p, data))
+    return active
+
+
+def publish_remote_active(path, data):
+    """Write the active file atomically, under the lock every cleaner takes."""
+    try:
+        with RemoteActiveLock():
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False))
+            os.replace(tmp, path)
+        return True
+    except OSError:
+        return False  # the list is for display; the run goes on without it
+
+
+def remove_remote_active(path):
+    def drop():
+        for target in (path, path.with_suffix(".tmp")):
+            try:
+                target.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    try:
+        # Under the lock a reader never sees this file after its runner exited.
+        with RemoteActiveLock():
+            drop()
+    except OSError:
+        drop()
+    except BaseException:
+        # A stop signal landed here: the file must go all the same.
+        drop()
+        raise
+
+
+def _get_active_slots(executor=None):
+    _clean_stale_slots()
+    active = []
+    for p in list(RUNNING.glob("*.json")):
+        try:
+            data = json.loads(p.read_text())
+            ex = p.name.split("-")[0]
+            if executor is None or ex == executor:
+                active.append((p, data))
+        except (OSError, ValueError):
+            continue
+    return active
+
+
+def clean_stale_slots():
+    with SlotLock():
+        _clean_stale_slots()
+
+
+def get_active_slots(executor=None):
+    with SlotLock():
+        return _get_active_slots(executor)
+
+
+class RemoteActiveLock(SlotLock):
+    """Guards RUNNING_REMOTE alone, so a --host run never touches RUNNING."""
+
+    def directory(self):
+        return RUNNING_REMOTE

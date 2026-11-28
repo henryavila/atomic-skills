@@ -2,11 +2,10 @@ import dataclasses, json, os, re, subprocess, sys
 from pathlib import Path
 
 from delegate_lib.config import (
-    FORBIDDEN_ARGV_FLAGS,
+    FORBIDDEN_ARGV_FLAGS, HOME,
 )
 from delegate_lib.core import (
-    is_within,
-    unique_paths,
+    find, git_common_dir, is_within, unique_paths,
 )
 
 
@@ -352,3 +351,93 @@ class BuildRequest:
     card: str
     last_msg: object
     policy: object = None
+
+
+def _access_context(request):
+    review = request.role == "review"
+    common = git_common_dir(request.cwd) if request.common_dir is None else request.common_dir
+    home_dirs = ([HOME / "delegate" / "cards", HOME / "delegate" / "out"]
+                 if request.home_dirs is None else list(request.home_dirs))
+    if request.out_path:
+        home_dirs.append(request.out_path)
+    extra_read = unique_paths([common, *home_dirs])
+    git_common_limit = ("git write includes the main repository's config, hooks "
+                        "and other worktrees' refs")
+    return AccessContext(request.executor, request.role, request.cwd, request.strict,
+                         review, common, home_dirs, extra_read, git_common_limit)
+
+
+def access_policy(request):
+    """Build the flags and the audit description for one executor and role.
+
+    One policy by role; each branch below quotes the CLI help or config
+    reference line that justifies the flag used. A CLI that cannot express a
+    grant records it under `limits` instead of dropping the sandbox.
+
+    `request.common_dir` and `request.home_dirs` are supplied by the remote
+    path: its checkout and per-run directory are not local paths, so they must
+    not be discovered with local git or the local runner home.
+    """
+    context = _access_context(request)
+    if context.executor == "claude":
+        return _claude_access(context)
+    if context.strict:
+        return _strict_access(context)
+    return _policy_access(context)
+
+
+def build_argv(request):
+    executor, model, role, cwd = request.executor, request.model, request.role, request.cwd
+    card, last_msg = request.card, request.last_msg
+    policy = request.policy or access_policy(AccessRequest(executor, role, cwd))
+    if executor == "opencode":
+        # opencode run --help: "--archived Create the session archived";
+        # global "--standalone Run with a private server instead of the
+        # background service". The policy needs its own server so the
+        # OPENCODE_CONFIG_CONTENT permission rules are read; a background
+        # service started earlier would ignore them. The message stays an argv
+        # element: the CLI has no stdin prompt, only "--file File to attach to
+        # the message". The runner never passes an auto-approve flag.
+        return guard_argv(
+            [find("opencode"), "run", "--standalone", "--archived", "-m", model, card],
+            executor)
+    if executor == "claude":
+        # The shape proven for external reviews in
+        # skills/shared/codex-bridge-assets/providers/claude/invocation-canonical.txt:
+        # claude --help: "-p, --print Print response and exit"; "--safe-mode
+        #   Start with all customizations (CLAUDE.md, skills, installed plugins,
+        #   hooks, MCP servers, ...) disabled"; "--no-session-persistence";
+        #   "--disable-slash-commands Disable all skills and commands";
+        #   "--effort <level>". The prompt is read from stdin.
+        # "--setting-sources <sources> Comma-separated list of setting sources
+        #   to load (user, project, local)". The empty list loads none, so an
+        #   apiKeyHelper or endpoint in a settings file cannot route the
+        #   review through an API: only the CLI's own login is left.
+        argv = [find("claude"), "--safe-mode", "-p", "--setting-sources", "",
+                "--model", model, "--effort", "high"]
+        return guard_argv(argv + policy["argv"] + [
+            "--no-session-persistence", "--disable-slash-commands", "--output-format", "text"], executor)
+    if executor == "agy":
+        # The runner writes the prompt on stdin, so a composed prompt is not
+        # an argv element. With stdin not a terminal agy runs the prompt once
+        # and prints the answer ("--output-format Output format for print
+        # mode"). No -p: since agy 1.5.13 it takes the next argument as its
+        # prompt ("-p took --model as its prompt") and no longer reads stdin.
+        # Checked on 1.5.12 (macOS) and 1.5.13 (Linux).
+        argv = [find("agy"), "--model", model, "--output-format", "text"]
+        return guard_argv(argv + policy["argv"], executor)
+    if executor == "codex":
+        effort = "high" if role == "review" else "medium"
+        sandbox = "read-only" if role == "review" else "workspace-write"
+        argv = [
+            find("codex"), "-a", "never", "exec",
+            "--model", model,
+            "-c", f"model_reasoning_effort={effort}",
+            "--sandbox", sandbox,
+            "--skip-git-repo-check",
+            "--ephemeral",
+            "-C", cwd,
+        ]
+        argv += policy["argv"]
+        return guard_argv(argv + ["-o", str(last_msg), "-"], executor)
+    sys.exit(f"delegate: unknown executor {executor}")

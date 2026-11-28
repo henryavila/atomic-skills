@@ -431,7 +431,7 @@ def observe(p, timeout, **kwargs):
  if '${timing}' == 'timeout' and not getattr(p, '_timeout_injected', False):
   p._timeout_injected = True
   raise subprocess.TimeoutExpired(p.args, timeout)
-d.wait_for_exit = observe
+d._acquire_and_wait.__globals__['wait_for_exit'] = d.wait_for_exit = observe
 try:
  d.execute_run('zombie', 'zombie', 'implement', profile='flash', cwd=${JSON.stringify(repoDir)}, card=${JSON.stringify(cardPath)}, out=${JSON.stringify(outDir)}, confirmed=True)
  assert children and children[0].returncode is not None, 'leader not reaped'
@@ -512,8 +512,8 @@ def spawn(*args, **kwargs):
  if kwargs.get('start_new_session'): return p
  return original_popen(*args, **kwargs)
 d.subprocess.Popen = spawn
-d.slot_owned.__globals__['process_identity'] = d.ProcessTracker.__init__.__globals__['process_identity'] = d.process_identity = lambda pid: 'fake-start'
-d.wait_for_exit = lambda *args: None
+d._publish_slot.__globals__['process_identity'] = d.slot_owned.__globals__['process_identity'] = d.ProcessTracker.__init__.__globals__['process_identity'] = d.process_identity = lambda pid: 'fake-start'
+d._acquire_and_wait.__globals__['wait_for_exit'] = d.wait_for_exit = lambda *args: None
 original = SystemExit(143) if '${phase}' == 'proof' else KeyboardInterrupt()
 injected = False
 sent = []
@@ -638,7 +638,7 @@ def spawn(*args, **kwargs):
  if kwargs.get('start_new_session'): children.append(p)
  return p
 d.subprocess.Popen = spawn
-d.wait_for_exit = lambda *args: None
+d._acquire_and_wait.__globals__['wait_for_exit'] = d.wait_for_exit = lambda *args: None
 injected = False
 sent = []
 def child_exited(*args):

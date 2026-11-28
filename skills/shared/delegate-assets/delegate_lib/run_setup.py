@@ -1,0 +1,250 @@
+import subprocess, sys, time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+from delegate_lib.access import (
+    AccessRequest, BuildRequest, access_policy, build_argv,
+)
+from delegate_lib.availability import (
+    agy_claude_model, run_output_paths,
+)
+from delegate_lib.config import (
+    ALIASES, DEFAULT_IDLE_TIMEOUT_S, DEFAULT_TIMEOUT_S, HOME, MODELS, REMOVED_PROFILES,
+    REMOVED_PROFILE_MESSAGE, REVIEW_PROFILES,
+)
+from delegate_lib.core import (
+    append, in_peak, local_machine, now,
+)
+from delegate_lib.model_policy import (
+    check_agy_claude, check_claude_review, check_model_allowed, check_review_family,
+)
+from delegate_lib.process import (
+    ProcessTracker, ProgressWatch,
+)
+from delegate_lib.slots import (
+    SlotTimeoutError, get_max_slots,
+)
+
+
+@dataclass
+class RunOptions:
+    """The optional inputs of one run, with the defaults the command line uses."""
+    profile: Optional[str] = None
+    executor: Optional[str] = None
+    model: Optional[str] = None
+    cwd: Optional[str] = None
+    card: Optional[str] = None
+    out: Optional[str] = None
+    project: Optional[str] = None
+    timeout: float = DEFAULT_TIMEOUT_S
+    wait_s: float = 3600
+    attempt: int = 1
+    confirmed: bool = False
+    allow_peak: bool = False
+    diff_range: Optional[str] = None
+    attachments: Optional[list] = None
+    access_mode: str = "policy"
+    host: Optional[str] = None
+    idle_timeout: float = DEFAULT_IDLE_TIMEOUT_S
+    resume: bool = False
+    allow_claude_review: bool = False
+    author_family: Optional[str] = None
+    diff_exclude: Optional[str] = None
+
+
+@dataclass
+class RunIdentity:
+    """The profile and the executor/model/family a run resolved to."""
+    profile: Optional[str]
+    executor: str
+    model: str
+    family: Optional[str]
+
+
+@dataclass
+class PromptSetup:
+    """The composed prompt and the facts the run paths need from it."""
+    task_id: str
+    cwd: str
+    project: str
+    card_content: str
+    input_sizes: dict
+    input_failure: Optional[str]
+    too_large: Optional[str]
+    resumed_from: Optional[str]
+    attempt: int
+
+
+@dataclass
+class RunSetup:
+    """Everything one run knows before it starts: identity, prompt, paths and pending record."""
+    task_id: str
+    task: str
+    role: str
+    options: RunOptions
+    identity: RunIdentity
+    cwd: str
+    project: str
+    card_content: str
+    input_sizes: dict
+    input_failure: Optional[str]
+    too_large: Optional[str]
+    resumed_from: Optional[str]
+    attempt: int
+    out_path: Path
+    policy: dict
+    stdout: Path
+    stderr: Path
+    last_msg: Path
+    prompt: Path
+    tracker: ProcessTracker
+    pending: dict
+
+
+@dataclass
+class LocalRun:
+    """The mutable state of one local slot acquisition and executor wait."""
+    setup: RunSetup
+    argv: list
+    progress_files: tuple
+    agy_log: Optional[Path]
+    peak: bool
+    deadline: float
+    max_slots: int
+    si: Optional[object] = None
+    git_global: Optional[Path] = None
+    p: Optional[subprocess.Popen] = None
+    slot_file: Optional[Path] = None
+    slot_data: Optional[dict] = None
+    queued_at: float = 0.0
+    timed_out: bool = False
+    stalled: bool = False
+    orphan_failure: Optional[str] = None
+    interrupted_exc: Optional[BaseException] = None
+    exit_seen: bool = False
+    pending_return: bool = False
+    pending_error: Optional[SlotTimeoutError] = None
+    snap0: tuple = ()
+    head0: str = ""
+    dirty_before: bool = False
+    started: str = ""
+    t0: float = 0.0
+    wait_duration_s: float = 0.0
+    progress: Optional[ProgressWatch] = None
+
+
+@dataclass
+class LocalOutcome:
+    """The tree and failure a finished local run produced, before the record is built."""
+    head1: str
+    dirty_after: bool
+    failure: str
+    uncommitted: bool
+    commits: str
+    files: str
+
+
+def _resolve_run_identity(role, options):
+    """Turn the profile/executor/model options into a runnable identity and check the route rules."""
+    alias_notice = None
+    profile = options.profile
+    if profile in ALIASES:
+        target = ALIASES[profile]
+        alias_notice = f"delegate: profile {profile} is deprecated; use --profile {target}"
+        profile = target
+    if profile in REMOVED_PROFILES:
+        print(REMOVED_PROFILE_MESSAGE.format(name=profile), file=sys.stderr)
+        sys.exit(2)
+    if role == "review" and profile in REVIEW_PROFILES:
+        profile = REVIEW_PROFILES[profile]
+    family: Optional[str]
+    if profile:
+        executor, model, family = MODELS[profile]
+    else:
+        executor, model = options.executor, options.model
+        family = "anthropic" if agy_claude_model(executor, model) else None
+    if not executor or not model:
+        sys.exit("delegate: give --profile, or both --executor and --model")
+    check_model_allowed(role, executor, model, profile)
+    check_claude_review(executor, role, options.allow_claude_review, options.author_family,
+                        options.host)
+    check_review_family(role, executor, model, family, options.author_family)
+    check_agy_claude(executor, model, role, options.author_family)
+    if alias_notice:
+        print(alias_notice, file=sys.stderr)
+    return RunIdentity(profile, executor, model, family)
+
+
+def _prepare_run_paths(task, role, options, identity, prompt):
+    """Resolve the output paths and policy and build the pending record the run starts from."""
+    task_id = prompt.task_id
+    out_path = Path(options.out or HOME / "delegate" / "out" / prompt.project).resolve()
+    out_path.mkdir(parents=True, exist_ok=True)
+    policy = access_policy(AccessRequest(
+        identity.executor, role, prompt.cwd, out_path,
+        strict=options.access_mode == "strict"))
+    stdout, stderr, last_msg, prompt_path = run_output_paths(out_path, task_id, prompt.attempt)
+    prompt_path.write_text(prompt.card_content, encoding="utf-8")
+    tracker = ProcessTracker()
+    orphans = {"found": 0, "killed": 0, "sample": [],
+               "tracked": False, "polls": 0, "method": tracker.method}
+    # A refused input or a queue timeout has an audit record, but no child snapshot.
+    pending = {
+        "kind": "run", "id": task_id, "project": prompt.project, "task": task, "role": role,
+        "executor": identity.executor, "model": identity.model, "family": identity.family,
+        "attempt": prompt.attempt, "user_confirmed": bool(options.confirmed),
+        "duration_s": 0, "exit_code": None, "timed_out": False,
+        "card": str(Path(options.card).resolve()), "prompt": str(prompt_path),
+        "stdout": str(stdout), "stderr": str(stderr), "access": policy["access"],
+        "orphans": orphans, **prompt.input_sizes, "machine": options.host or local_machine(),
+    }
+    if options.resume:
+        pending["resumed_from"] = prompt.resumed_from
+    return RunSetup(task_id, task, role, options, identity, prompt.cwd, prompt.project,
+                    prompt.card_content, prompt.input_sizes, prompt.input_failure,
+                    prompt.too_large, prompt.resumed_from, prompt.attempt, out_path, policy,
+                    stdout, stderr, last_msg, prompt_path, tracker, pending)
+
+
+def _record_input_failure(setup):
+    """Write the record of a run refused before any executor starts."""
+    pending = setup.pending
+    pending["orphans"] = setup.tracker.sweep()
+    pending.update(failure=setup.input_failure,
+                   completed=now().isoformat(timespec="microseconds"))
+    if setup.input_failure == "review_input_too_large":
+        pending["hint"] = (
+            f"the review prompt is {setup.input_sizes['prompt_bytes']} bytes, above {setup.too_large}; "
+            "leave lockfiles and generated files out of the review diff with "
+            "--diff-exclude <pathspec> (repeatable)")
+        print(f"delegate: {pending['hint']}", file=sys.stderr)
+    append(pending)
+    return pending
+
+
+def _prepare_local_run(setup):
+    """Build the executor argv and the local slot state, before any process starts."""
+    executor = setup.identity.executor
+    argv = build_argv(BuildRequest(executor, setup.identity.model, setup.role, setup.cwd,
+                                   setup.card_content, setup.last_msg, setup.policy))
+    progress_files: tuple = (setup.stdout, setup.stderr)
+    agy_log = None
+    if executor == "agy":
+        # In text mode agy prints nothing until the turn ends, so a long review
+        # changes no output and no file; its log is what shows it is working.
+        agy_log = setup.stderr.with_suffix(".agy.log")
+        argv += ["--log-file", str(agy_log)]
+        progress_files += (agy_log,)
+    peak = in_peak() and setup.identity.family == "deepseek"
+    if peak:
+        print("delegate: OpenCode Go peak window (UTC); DeepSeek on OpenCode Go costs double now — proceeding",
+              file=sys.stderr)
+    if executor == "codex":
+        setup.last_msg.unlink(missing_ok=True)
+    # Codex and Antigravity read the prompt from stdin; OpenCode takes it as an
+    # argv element (see ARGV_PROMPT_EXECUTORS).
+    si = open(setup.prompt, "rb") if executor in ("codex", "agy", "claude") else None
+    return LocalRun(setup=setup, argv=argv, progress_files=progress_files, agy_log=agy_log,
+                    peak=peak, deadline=time.time() + setup.options.wait_s,
+                    max_slots=get_max_slots(executor), queued_at=time.monotonic(), si=si)

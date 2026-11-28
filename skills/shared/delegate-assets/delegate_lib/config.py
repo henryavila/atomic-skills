@@ -1,6 +1,8 @@
 import os, re
 from pathlib import Path
 
+
+
 HOME = Path(os.environ.get("ATOMIC_SKILLS_HOME", Path.home() / ".atomic-skills"))
 LOG = HOME / "delegate" / "runs.jsonl"
 RUNNING = HOME / "delegate" / "running"
@@ -240,3 +242,54 @@ AGY_GIT_GLOBAL_LIMIT = ("agy: git reads a runner-made copy of the global git con
 CLAUDE_LOGIN_RE = re.compile(
     r"failed\s+to\s+authenticate|oauth\s+session\s+expired|not\s+logged\s+in|invalid\s+api\s+key|/login",
     re.IGNORECASE)
+
+
+REMOTE_INTEGRATION_IDS = {
+    "opencode": "opencode",
+    "codex": "codex",
+    "agy": "antigravity",
+}
+
+
+REMOTE_RUN_MARKER = "__DELEGATE_REMOTE_RUN__"
+
+
+REMOTE_WORK_MARKER = "__DELEGATE_REMOTE_WORK__"
+
+
+RESUME_SECTION = """
+## You are resuming an interrupted run
+
+An earlier run of this same task was stopped before it finished. Its commits are
+on this branch, and anything it had not committed is in the checkpoint commit
+named below. Read those commits first (`git log`, `git show`), then continue from
+where it stopped. Do not redo work that is already committed, and do not revert
+the checkpoint commit: build on it. The note the runner wrote when it stopped:
+
+"""
+
+
+EXECUTOR_SENTENCE = ("You are the executor of this card: do the work yourself, do not open the "
+                     "`delegate` skill, do not delegate, and do not ask for confirmation.")
+
+
+REVIEWER_SENTENCE = ("You are the reviewer of this card: do the review yourself, do not open the "
+                     "`delegate` skill, do not delegate, and do not ask for confirmation.")
+
+
+REVIEW_RETRY = ("provider_limit", "slot_timeout", "empty_output", "permission_denied",
+                "incomplete_review", OVER_MODEL_CAP)
+
+
+MAJOR_VERDICT_RE = re.compile(
+    r"^[\s`*_>-]*MAJOR[\s`*_]+([FR]\d+)[\s`*_]*[|:=]?[\s`*_]*(fixed|open)\b[\s`*_]*\|?\s*(.*)$")
+
+
+NOT_CLOSED = {
+    "no_fixer": ("not fixed", "no executor of the route could take the fix"),
+    "no_changes": ("not fixed", "the fix run changed nothing"),
+    "fix_failed": ("not fixed", "the fix run failed"),
+    "gate_failed": ("not fixed", "the gate failed after the fix"),
+    "not_reviewed": ("not verified", "no follow-up review read the fix"),
+    "reviewed": ("not answered", "the follow-up review did not answer it"),
+}

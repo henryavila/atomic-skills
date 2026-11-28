@@ -1163,7 +1163,7 @@ if mode == 'exception':
    assert child_file.exists() and heartbeat.exists()
    raise RuntimeError('injected wait error')
   return original_wait(self, *args, **kwargs)
- d.wait_for_exit = broken_wait
+ d._acquire_and_wait.__globals__['wait_for_exit'] = d.wait_for_exit = broken_wait
  runner = None
 else:
  runner = subprocess.Popen([sys.executable, *args], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)

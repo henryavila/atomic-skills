@@ -2,33 +2,22 @@ import argparse, datetime as dt, json, os, re, subprocess, tempfile
 from pathlib import Path
 
 from delegate_lib.config import (
-    LOG,
-    CLAUDE_REVIEW,
-    RESET_ZONE_RE,
-    MODELS,
-    AGY_POOLS,
-    AGY_POOL_PREFIXES,
-    AGY_BUCKET_POOLS,
-    AGY_QUOTA_TIMEOUT_S,
-    RUN_OUTPUT_SUFFIXES,
-    EXECUTOR_ROUTES,
-    OPEN_DESIGN_ROUTE,
-    PEAK_EXECUTOR,
-    REVIEW_ROUTES,
-    RESET_AT_RE,
-    RESET_AT_DATE_RE,
-    MONTHS,
-    RESET_IN_RE,
-    DEFAULT_COOLDOWN_S,
-    LIMIT_CLEARED_BY,
+    AGY_BUCKET_POOLS, AGY_POOLS, AGY_POOL_PREFIXES, AGY_QUOTA_TIMEOUT_S, CLAUDE_REVIEW,
+    DEFAULT_COOLDOWN_S, EXECUTOR_ROUTES, LIMIT_CLEARED_BY, LOG, MODELS, MONTHS,
+    OPEN_DESIGN_ROUTE, PEAK_EXECUTOR, RESET_AT_DATE_RE, RESET_AT_RE, RESET_IN_RE, RESET_ZONE_RE,
+    REVIEW_ROUTES, RUN_OUTPUT_SUFFIXES,
 )
 from delegate_lib.core import (
-    now,
-    in_peak,
-    find_optional,
+    find_optional, in_peak, now,
+)
+from delegate_lib.failures import (
+    claude_login, claude_login_help, claude_login_problem,
 )
 from delegate_lib.process import (
     duration_arg,
+)
+from delegate_lib.slots import (
+    get_active_slots, get_max_slots,
 )
 
 
@@ -312,3 +301,69 @@ def executor_route(role, open_design=False):
         return list(OPEN_DESIGN_ROUTE)
     fixed = list(EXECUTOR_ROUTES[role])
     return [PEAK_EXECUTOR] + fixed if in_peak() else fixed
+
+
+def availability(now_dt=None):
+    """What each profile can do now: CLI found, free slots, and a limit in force."""
+    now_dt = now_dt or now()
+    limits = provider_limits(now_dt)
+    quota = agy_quota(now_dt)
+    out = {}
+    for name, (executor, model, family) in MODELS.items():
+        pool = agy_pool(model) if executor == "agy" else None
+        live = quota.get(pool)
+        limit = limits.get(limit_key(executor, model))
+        if live is not None:
+            # What Antigravity reports now replaces what the log inferred.
+            limit = {"until": live["until"], "source": "quota"} if live["until"] else None
+        out[name] = {
+            "executor": executor, "model": model, "family": family, "pool": pool,
+            "found": bool(find_optional(executor)),
+            "slots_free": max(0, get_max_slots(executor) - len(get_active_slots(executor))),
+            "cooling_until": limit["until"].isoformat(timespec="seconds") if limit else None,
+            "reset_source": limit["source"] if limit else None,
+            "quota_remaining": live["remaining"] if live is not None else None,
+        }
+    return out
+
+
+def cmd_route(a):
+    avail = availability()
+    peak = in_peak()
+    route = order_route(executor_route(a.role, a.open_design), avail)
+    review_routes = {family: order_route(profiles, avail) for family, profiles in REVIEW_ROUTES.items()}
+    warnings = [w for w in (review_warning(p, avail) for p in route) if w]
+    if warnings and avail[CLAUDE_REVIEW]["found"]:
+        # Claude is the way out of that warning, so say now whether it can run.
+        state, detail = claude_login()
+        avail[CLAUDE_REVIEW]["login"] = detail if state == "ok" else state
+        reason = claude_login_problem(state, detail)
+        if reason:
+            warnings.append(claude_login_help(reason))
+    quota = quota_summary(avail)
+    if a.json:
+        print(json.dumps({"role": a.role, "route": route, "peak": peak, "review_routes": review_routes,
+                          "profiles": avail, "quota": quota, "warnings": warnings}, indent=2))
+        return
+    print("route: " + ",".join(route))
+    if peak and not a.open_design:
+        print(f"peak: {PEAK_EXECUTOR} first (DeepSeek peak hours)" if usable(PEAK_EXECUTOR, avail)
+              else f"peak: {PEAK_EXECUTOR} is not usable now (DeepSeek peak hours)")
+    if quota:
+        print("agy quota: " + ", ".join(
+            f"{pool} {state['remaining'] * 100:.0f}%" + (f" until {state['until']}" if state["until"] else "")
+            for pool, state in quota.items()))
+    for profile in route:
+        family = MODELS[profile][2]
+        print(f"review route after {profile} ({family}): " + ",".join(review_routes[family]))
+    groups: dict[tuple, list] = {}
+    for name, state in avail.items():
+        if state["cooling_until"]:
+            groups.setdefault((state["cooling_until"], state["reset_source"]), []).append(name)
+    for (until, source), names in sorted(groups.items()):
+        print(f"cooling: {', '.join(names)} until {until} ({source})")
+    missing = sorted({state["executor"] for state in avail.values() if not state["found"]})
+    if missing:
+        print("missing CLI: " + ", ".join(missing))
+    for warning in warnings:
+        print(f"warning: {warning}")

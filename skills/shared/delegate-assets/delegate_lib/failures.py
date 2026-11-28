@@ -2,13 +2,10 @@ import dataclasses, getpass, json, os, socket, subprocess
 from pathlib import Path
 
 from delegate_lib.config import (
-    LIMIT_RE,
-    AGY_DENIED_RE,
-    CLAUDE_REVIEW,
-    CLAUDE_LOGIN_RE,
+    AGY_DENIED_RE, CLAUDE_LOGIN_RE, CLAUDE_REVIEW, LIMIT_RE,
 )
 from delegate_lib.core import (
-    find_optional,
+    find_optional, usage_error,
 )
 
 
@@ -129,3 +126,10 @@ class FailureInput:
     review_wrote: bool
     review_output: object = None
     executor: object = None
+
+
+def check_claude_login():
+    """Refuse before launching when the review could only fail or bill an API."""
+    reason = claude_login_problem(*claude_login())
+    if reason:
+        usage_error(claude_login_help(reason))

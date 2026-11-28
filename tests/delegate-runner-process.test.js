@@ -357,24 +357,24 @@ running.mkdir(parents=True, exist_ok=True)
 slot = running / 'opencode-PROP.json'
 slot.write_text('{}')
 real = d.slot_owned
-d.slot_owned = injected
+d._clean_stale_slots.__globals__['slot_owned'] = d.slot_owned = injected
 check('slot_cleanup_local', RuntimeError, d._clean_stale_slots)
-d.slot_owned = real
+d._clean_stale_slots.__globals__['slot_owned'] = d.slot_owned = real
 
 real = d._clean_stale_remote
-d._clean_stale_remote = injected
+d._clean_stale_slots.__globals__['_clean_stale_remote'] = d._clean_stale_remote = injected
 check('slot_cleanup_remote', RuntimeError, d._clean_stale_slots)
-d._clean_stale_remote = real
+d._clean_stale_slots.__globals__['_clean_stale_remote'] = d._clean_stale_remote = real
 
 real_clean = d._clean_stale_slots
-d._clean_stale_slots = lambda: None
+d._get_active_slots.__globals__['_clean_stale_slots'] = d._clean_stale_slots = lambda: None
 active = running / 'opencode-ACTIVE.json'
 active.write_text('{}')
 real_loads = d.json.loads
 d.json.loads = injected
 check('active_slots', RuntimeError, d._get_active_slots)
 d.json.loads = real_loads
-d._clean_stale_slots = real_clean
+d._get_active_slots.__globals__['_clean_stale_slots'] = d._clean_stale_slots = real_clean
 
 real = ctypes.CDLL
 ctypes.CDLL = injected
