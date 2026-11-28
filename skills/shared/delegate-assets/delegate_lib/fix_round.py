@@ -313,5 +313,5 @@ def _run_fix_review(fix, request, run_step, review):
             fix.update(state="not_reviewed", error=rec["failure"])
         return
     fix.update(state="not_reviewed", error="follow-up review route exhausted: " + ", ".join(
-        f"{r['profile']} ({r['failure']})" for r in tried) if tried
+        f"{r['profile']} ({attempt_failure(r)})" for r in tried) if tried
         else "no reviewer outside the families of the authors")
