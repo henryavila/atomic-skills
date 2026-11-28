@@ -1309,7 +1309,8 @@ exec ${JSON.stringify(realGit)} "$@"
   it('names a repository exactly as the delegate runner does', () => {
     const delegatePy = join(REPO_ROOT, 'skills/shared/delegate-assets/delegate.py');
     const script = `
-import importlib.util, sys
+import importlib.util, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[2])))
 
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)

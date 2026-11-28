@@ -1003,7 +1003,7 @@ def run(*args, **kwargs):
  rec = original_run(*args, **kwargs)
  pathlib.Path(rec['stdout']).unlink()
  return rec
-d.execute_run = run
+d.pipeline_attempt.__globals__['execute_run'] = d.execute_run = run
 sys.argv = ['delegate', *json.loads(os.environ['PIPE_ARGS'])]
 try: d.main()
 except SystemExit as exc: assert exc.code == 1
@@ -1050,7 +1050,7 @@ except SystemExit as exc: assert exc.code == 1
       if (mode === 'interrupt') {
         res = pythonHarness(`
 def interrupted(*args, **kwargs): raise KeyboardInterrupt()
-d.execute_run = interrupted
+d.pipeline_attempt.__globals__['execute_run'] = d.execute_run = interrupted
 sys.argv = ['delegate', *json.loads(os.environ['PIPE_ARGS'])]
 try: d.main()
 except SystemExit as exc: assert exc.code == 1

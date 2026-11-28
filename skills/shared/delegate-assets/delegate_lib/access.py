@@ -53,7 +53,7 @@ def _claude_access(context):
 
 def _strict_access(context):
     # Strict removes grants from the default role policy; it never adds a
-    # CLI's factory bypass. Every branch below is therefore a subset of the
+    # CLI's factory bypass. Every branch helper is therefore a subset of the
     # same executor and role in the policy branch.
     if context.executor == "codex":
         return _strict_codex_access(context)
@@ -370,7 +370,7 @@ def _access_context(request):
 def access_policy(request):
     """Build the flags and the audit description for one executor and role.
 
-    One policy by role; each branch below quotes the CLI help or config
+    One policy by role; each branch helper quotes the CLI help or config
     reference line that justifies the flag used. A CLI that cannot express a
     grant records it under `limits` instead of dropping the sandbox.
 

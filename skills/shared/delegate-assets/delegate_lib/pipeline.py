@@ -1,0 +1,330 @@
+from pathlib import Path
+import dataclasses
+import json
+import sys
+import tempfile
+import time
+
+from delegate_lib.availability import (
+    availability, order_route, run_output_paths, usable,
+)
+from delegate_lib.config import (
+    ATTRIBUTION, CLAUDE_REVIEW, HOME, MODELS, PENDING,
+    REVIEW_PROFILES,
+)
+from delegate_lib.core import (
+    git, local_machine, now, set_attribution, tree_snapshot,
+)
+from delegate_lib.failures import (
+    check_claude_login,
+)
+from delegate_lib.fix_round import (
+    StepRequest, run_gate, runner_commit,
+)
+from delegate_lib.local_run import (
+    execute_run,
+)
+from delegate_lib.model_policy import (
+    check_agy_claude, check_claude_review, check_model_allowed, claude_last,
+)
+from delegate_lib.prompts import (
+    read_attachment, read_severity_rubric,
+)
+from delegate_lib.remote_protocol import (
+    safe_remote_name,
+)
+from delegate_lib.review_routes import (
+    canonical_route,
+)
+from delegate_lib.slots import (
+    SlotTimeoutError, check_paused, exception_reason,
+)
+
+
+@dataclasses.dataclass
+class VerdictInput:
+    """The facts a pipeline verdict records, grouped to keep the call short."""
+    task_id: str
+    c: dict
+    gate_host: str
+    reviewer: object
+    fix: object
+    host: object
+
+
+def pipeline_verdict(v):
+    """The verdict record a pipeline writes when it ends: what `record` writes,
+    with the gate as the runner observed it and the counts it computed."""
+    task_id, c, gate_host, reviewer, fix, host = v.task_id, v.c, v.gate_host, v.reviewer, v.fix, v.host
+    final = c["final"]
+    delivered = ("yes" if final == "clean" or (final == "delivered_with_findings" and not c["open_majors"])
+                 else "partial" if final in ("delivered_with_findings", "not_reviewed") else "no")
+    rec = {"kind": "verdict", "id": task_id, "at": now().isoformat(timespec="seconds"),
+           "written_by": "pipeline", "gate_host": gate_host, "delivered": delivered,
+           "review_by": reviewer, "review_rounds": c["rounds"],
+           "findings_major": c["counts"]["major"], "findings_medium": c["counts"]["medium"],
+           "findings_minor": c["counts"]["minor"], "orchestrator_rework": "none",
+           "deviation": c["deviation"], "note": f"{final} ({c['outcome']})", "final": final}
+    if fix and fix.get("reviewer") and fix["reviewer"] != reviewer:
+        rec["followup_review_by"] = fix["reviewer"]
+    rec = {key: value for key, value in rec.items() if value is not None}
+    rec["machine"] = host or local_machine()
+    rec.update(ATTRIBUTION)
+    return rec
+
+
+@dataclasses.dataclass
+class PipelineState:
+    """The state of one `pipeline` invocation, as its steps fill it in."""
+    a: object
+    task_id: str
+    task: str
+    role: str
+    cwd: str
+    project: str
+    out: Path
+    attempt_root: Path
+    base_commit: str
+    route: list
+    review_route: list
+    given: list
+    reordered: list
+    t0: float
+    gate_log: Path
+    commit_log: Path
+    attempts: list = dataclasses.field(default_factory=list)
+    outcome: object = None
+    error: str = ""
+    step: str = "executor"
+    executor_profile: object = None
+    reviewer_profile: object = None
+    executor_rec: object = None
+    review_rec: object = None
+    auto_committed: bool = False
+    pending_file: object = None
+    executor_error_after_commit: bool = False
+    gate_exit: object = None
+    gate_duration_s: int = 0
+    gate_timed_out: bool = False
+    gate_ran: bool = False
+    commit_result: str = "not_run"
+    commit_duration_s: int = 0
+    review: object = None
+    review_file: object = None
+    fix: object = None
+
+
+def pipeline_route_pair(a):
+    """The route and the review route as the operator wrote them."""
+    try:
+        route, review_route = canonical_route(a.route), canonical_route(a.review_route)
+        review_route = [REVIEW_PROFILES.get(p, p) for p in review_route]
+    except ValueError as exc:
+        message = str(exc)
+        sys.exit(message if message.startswith("delegate:") else f"delegate: {message}")
+    return route, review_route
+
+
+def check_pipeline_routes(a, role, route, review_route):
+    """Refuse a profile in either route before outputs, slots or runs."""
+    for profile in route:
+        check_model_allowed(role, *MODELS[profile][:2], profile)
+        check_claude_review(MODELS[profile][0], role, a.allow_claude_review, None)
+        check_agy_claude(*MODELS[profile][:2], role, None)
+    for profile in review_route:
+        check_model_allowed("review", *MODELS[profile][:2], profile)
+        # The author is one of the executors in the route; none of them is Claude.
+        check_claude_review(MODELS[profile][0], "review", a.allow_claude_review,
+                            MODELS[route[0]][2], a.host)
+        check_agy_claude(*MODELS[profile][:2], "review", MODELS[route[0]][2])
+    if CLAUDE_REVIEW in review_route:
+        check_claude_login()
+
+
+def order_pipeline_routes(route, review_route):
+    """The two routes with the profiles that can run now first."""
+    # Profiles under a provider limit, or whose CLI is missing, are tried last.
+    # Nothing is dropped, so a wrong guess costs one refused run, as before.
+    avail = availability()
+    given = route + review_route
+    route, review_route = order_route(route, avail), claude_last(order_route(review_route, avail))
+    reordered = ([p for p in given if not usable(p, avail) and p != CLAUDE_REVIEW]
+                 if [p for p in route + review_route if p != CLAUDE_REVIEW]
+                 != [p for p in given if p != CLAUDE_REVIEW] else [])
+    return route, review_route, given, reordered
+
+
+def build_pipeline_state(a):
+    """Validate the pipeline and create the outputs each attempt will own."""
+    if not a.confirmed:
+        sys.exit("delegate: --confirmed required")
+    t0 = time.monotonic()
+    task_id, task, role = a.id, a.task, a.role
+    cwd = str(Path(a.cwd).resolve())
+    set_attribution(cwd, a.milestone)
+    top = git(cwd, "rev-parse", "--show-toplevel") or cwd
+    project = a.project or Path(top).name
+    out = Path(a.out or HOME / "delegate" / "out" / project).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    route, review_route = pipeline_route_pair(a)
+    check_pipeline_routes(a, role, route, review_route)
+    # The review needs the rubric: refuse now rather than after the executor ran.
+    read_severity_rubric()
+    route, review_route, given, reordered = order_pipeline_routes(route, review_route)
+    for filename in a.review_attach:
+        read_attachment(filename)
+    # Each invocation and attempt owns its outputs, even when the same ID is reused.
+    attempt_root = Path(tempfile.mkdtemp(prefix=f"{task_id}-", dir=out))
+    base_commit = git(cwd, "rev-parse", "HEAD")
+    return PipelineState(a=a, task_id=task_id, task=task, role=role, cwd=cwd, project=project,
+                         out=out, attempt_root=attempt_root, base_commit=base_commit,
+                         route=route, review_route=review_route, given=given, reordered=reordered,
+                         t0=t0, gate_log=out / f"{task_id}.gate.log",
+                         commit_log=attempt_root / "commit.log")
+
+
+def pipeline_attempt(st, request):
+    """Run one attempt of the pipeline and return its record."""
+    profile, run_role, card = request.profile, request.role, request.card
+    author_family = request.author_family
+    attempt_number = len(st.attempts) + 1
+    if author_family is None and st.executor_profile:
+        author_family = MODELS[st.executor_profile][2]
+    step_out = st.attempt_root / f"{attempt_number}-{run_role}-{profile}"
+    default_stdout, default_stderr, _, _ = run_output_paths(
+        step_out, st.task_id, attempt_number, reserve=False)
+    # Include pending attempts as well: a pause/slot exhaustion/exception has paths.
+    rec = {"profile": profile, "role": run_role, "failure": "interrupted", "duration_s": 0,
+           "stdout": str(default_stdout),
+           "stderr": str(default_stderr)}
+    st.attempts.append(rec)
+    started = time.monotonic()
+    try:
+        rec.update(execute_run(
+            task_id=st.task_id, task=st.task, role=run_role, profile=profile,
+            cwd=st.cwd, card=card, out=str(step_out), project=st.project,
+            timeout=(st.a.review_timeout if st.a.review_timeout is not None else st.a.timeout)
+            if run_role == "review" else st.a.timeout,
+            wait_s=st.a.wait, confirmed=True, attempt=len(st.attempts),
+            diff_range=request.diff_range, attachments=request.attachments,
+            access_mode=st.a.access, host=st.a.host, idle_timeout=st.a.idle_timeout,
+            allow_claude_review=st.a.allow_claude_review, author_family=author_family,
+            diff_exclude=st.a.diff_exclude if run_role == "review" else None,
+        ))
+    except SlotTimeoutError as exc:
+        rec.update(exc.record)
+    except BaseException as exc:
+        rec["failure"] = exception_reason(exc)
+        for key in ("stdout", "stderr", "last_message"):
+            if key in rec and not Path(rec[key]).is_file():
+                rec[key] = None
+        rec["duration_s"] = round(time.monotonic() - started)
+        raise
+    return rec
+
+
+def executor_exhausted_error(attempts, route):
+    """Why no executor ran, from the attempts of the executor route."""
+    if all(rec["failure"] == "provider_limit" for rec in attempts):
+        return "every executor route hit provider_limit: " + ", ".join(route)
+    return "executor routes exhausted: " + ", ".join(
+        f"{rec['profile']} ({rec['failure']})" for rec in attempts)
+
+
+def run_pipeline_executor(st):
+    """Try the executor route until one runs; record why none did."""
+    check_paused()
+    for profile in st.route:
+        check_paused()
+        st.executor_rec = pipeline_attempt(st, StepRequest(profile, st.role, st.a.card))
+        if st.executor_rec["failure"] in ("provider_limit", "slot_timeout", "input_too_large"):
+            continue
+        st.executor_profile = profile
+        if st.executor_rec["failure"] == "error":
+            # An executor CLI can exit non-zero after the work is committed
+            # (a cancelled input request at the very end, for one). With new
+            # commits and a clean tree the gate and the reviewer judge it.
+            snapshot = tree_snapshot(st.cwd)
+            if snapshot[0] != st.base_commit and not snapshot[1]:
+                st.executor_error_after_commit = True
+            else:
+                st.outcome = "executor_failed"
+        elif st.executor_rec["failure"] != "none":
+            st.outcome = "executor_failed"
+        break
+    else:
+        st.outcome = "no_executor"
+        st.error = executor_exhausted_error(st.attempts, st.route)
+
+
+def run_pipeline_commit(st):
+    """Commit what the executor left, and refuse a run that changed nothing."""
+    st.step = "commit"
+    check_paused()
+    commit_t0 = time.monotonic()
+    st.commit_result = "executor_committed"
+    if st.executor_rec.get("dirty_after"):
+        st.commit_result = "failed"
+        runner_commit(st.cwd, f"{st.task_id}: {st.task} (committed by the delegate runner)", st.commit_log)
+        st.auto_committed = True
+        st.commit_result = "auto_committed"
+    current = tree_snapshot(st.cwd)
+    if current[0] == st.base_commit and not current[1]:
+        st.commit_result = "no_changes"
+        st.outcome = "no_changes"
+    st.commit_duration_s = round(time.monotonic() - commit_t0)
+
+
+def run_pipeline_gate(st):
+    """Run the host gate and record what it saw."""
+    st.step = "gate"
+    check_paused()
+    gate_state: dict = {}
+    try:
+        run_gate(st.a.gate, st.cwd, st.a.timeout, st.gate_log, gate_state)
+    finally:
+        st.gate_ran, st.gate_exit = gate_state.get("ran", False), gate_state.get("exit")
+        st.gate_timed_out = gate_state.get("timed_out", False)
+        st.gate_duration_s = gate_state.get("duration_s", 0)
+    if st.gate_timed_out:
+        st.error = "gate timed out"
+    if st.gate_exit != 0:
+        st.outcome = "gate_failed"
+
+
+def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
+    """Write the file `review-pending` reads to finish this review later."""
+    pending_file = PENDING / safe_remote_name(st.project) / f"{safe_remote_name(st.task_id)}.json"
+    pending_file.parent.mkdir(parents=True, exist_ok=True)
+    pending_file.write_text(json.dumps({
+        "id": st.task_id, "task": st.task, "project": st.project, "cwd": st.cwd,
+        "milestone": st.a.milestone,
+        "base": st.base_commit, "head": gated_head,
+        "executor_profile": st.executor_profile, "executor_family": executor_family,
+        "review_route": st.given[len(st.given) - len(st.review_route):],
+        "review_card": str(review_card_copy),
+        "attachments": [st.a.card, *st.a.review_attach],
+        "out": str(st.out), "access": st.a.access, "host": st.a.host,
+        "timeout": st.a.review_timeout if st.a.review_timeout is not None else st.a.timeout,
+        "idle_timeout": st.a.idle_timeout, "attempts": len(st.attempts),
+        "gate": st.a.gate, "gate_exit": st.gate_exit, "auto_committed": st.auto_committed,
+        # What the one fix round needs when the finished review has a major.
+        "card": st.a.card, "route": st.route, "executor_timeout": st.a.timeout,
+        "diff_exclude": st.a.diff_exclude,
+        "created": now().isoformat(timespec="seconds"),
+    }, ensure_ascii=False, indent=1))
+    return pending_file
+
+
+def review_exhausted_error(tried, skipped):
+    """Why no reviewer read the work, from the attempts of the review route."""
+    if not tried:
+        error = "no reviewer outside the executor family"
+    elif all(rec["failure"] == "provider_limit" for rec in tried):
+        error = "every reviewer route hit provider_limit: " + ", ".join(rec["profile"] for rec in tried)
+    else:
+        error = "reviewer routes exhausted: " + ", ".join(
+            f"{rec['profile']} ({rec['failure']})" for rec in tried)
+    if skipped:
+        error += "; skipped executor family: " + ", ".join(skipped)
+    return error

@@ -766,7 +766,7 @@ def killpg(pid, sig):
   assert probe.returncode != 0, 'signal sent outside slot lock'
   sent.append(sig)
  return original_killpg(pid, sig)
-d.get_active_slots = active
+d.cmd_kill.__globals__['get_active_slots'] = d.get_active_slots = active
 time.sleep = sleep
 time.monotonic = lambda: original_mono() + offset
 os.killpg = killpg

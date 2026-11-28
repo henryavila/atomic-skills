@@ -1,11 +1,19 @@
-import dataclasses, getpass, json, os, socket, subprocess
 from pathlib import Path
+import dataclasses
+import getpass
+import json
+import os
+import socket
+import subprocess
 
 from delegate_lib.config import (
-    AGY_DENIED_RE, CLAUDE_LOGIN_RE, CLAUDE_REVIEW, LIMIT_RE,
+    AGY_DENIED_RE, CLAUDE_LIMIT_RE, CLAUDE_LOGIN_RE, CLAUDE_REVIEW, LIMIT_RE,
 )
 from delegate_lib.core import (
     find_optional, usage_error,
+)
+from delegate_lib.findings import (
+    parse_review,
 )
 
 
@@ -133,3 +141,58 @@ def check_claude_login():
     reason = claude_login_problem(*claude_login())
     if reason:
         usage_error(claude_login_help(reason))
+
+
+def claude_limit(stdout):
+    """Claude Code reports a session limit on stdout with exit code 0, and an
+    exhausted balance on stdout with exit code 1."""
+    try:
+        text = stdout.read_text(errors="replace")
+    except OSError:
+        return False
+    # A finished review that quotes the banner is a review, not a limit.
+    return bool(CLAUDE_LIMIT_RE.search(text[:2048])) and not review_complete(text)
+
+
+def review_complete(text):
+    """A review answer is complete when it has its closing line (see parse_review)."""
+    return parse_review(text)["complete"]
+
+
+def review_severity_fields(review_output):
+    """What a finished review run records: who chose the severities, the counts
+    the runner computed, each finding with its answers, and whether the
+    reviewer's own closing number agreed with its lines."""
+    review = parse_review(Path(review_output).read_text(errors="replace"))
+    fields = {"severity_source": review["severity_source"], "severity_counts": review["counts"],
+              "findings": review["findings"], "findings_mismatch": review["findings_mismatch"]}
+    if review["findings_mismatch"]:
+        fields["findings_claimed"] = review["findings_claimed"]
+    return fields
+
+
+def classify_failure(input):
+    if input.timed_out:
+        return "timeout"
+    if input.code != 0 and has_provider_limit(input.stdout, input.stderr):
+        return "provider_limit"
+    if input.executor == "claude" and claude_limit(input.stdout):
+        return "provider_limit"
+    if input.review_wrote:
+        return "review_wrote"
+    if input.code != 0:
+        return "error"
+    if input.review_output is not None:
+        try:
+            review_text = input.review_output.read_text(errors="replace")
+        except FileNotFoundError:
+            review_text = ""
+        if not review_text.strip():
+            # Antigravity in print mode denies a tool it cannot ask about and
+            # loses the whole answer: that is the cause, not an empty review.
+            if input.executor == "agy" and agy_denied_permission(input.stderr):
+                return "permission_denied"
+            return "empty_output"
+        if not review_complete(review_text):
+            return "incomplete_review"
+    return "none"

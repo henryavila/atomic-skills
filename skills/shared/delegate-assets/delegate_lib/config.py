@@ -138,8 +138,6 @@ PR_GET_CHILD_SUBREAPER = 37
 # Commands kept in the `orphans.sample` of a run record.
 ORPHAN_SAMPLE = 5
 ORPHAN_SAMPLE_CHARS = 80
-# Output names that belong to one run round; a repeated id or a later attempt
-# must never overwrite them.
 # Defaults for the two limits of a run, in seconds: the cap on the whole run and
 # the longest stretch without any sign of progress.
 DEFAULT_TIMEOUT_S = 240 * 60
@@ -158,6 +156,8 @@ STOP_REASONS = {
     "interrupted": "the runner received a stop signal",
     "orphaned": "the process that started the runner went away",
 }
+# Output names that belong to one run round; a repeated id or a later attempt
+# must never overwrite them.
 RUN_OUTPUT_SUFFIXES = (".out.md", ".err", ".last.md", ".prompt.md")
 ALIASES = {
     "deepseek-light": "flash",
@@ -244,6 +244,9 @@ CLAUDE_LOGIN_RE = re.compile(
     re.IGNORECASE)
 
 
+# remote-runner's catalogue ids are not the executor binary names: Antigravity
+# is installed as `agy` but its integration id (and every check id) is
+# `antigravity`.
 REMOTE_INTEGRATION_IDS = {
     "opencode": "opencode",
     "codex": "codex",
@@ -269,6 +272,8 @@ the checkpoint commit: build on it. The note the runner wrote when it stopped:
 """
 
 
+# The first sentence of every card (card-template.md, review-card-template.md),
+# and of the cards the runner writes itself for the fix round.
 EXECUTOR_SENTENCE = ("You are the executor of this card: do the work yourself, do not open the "
                      "`delegate` skill, do not delegate, and do not ask for confirmation.")
 
@@ -277,14 +282,20 @@ REVIEWER_SENTENCE = ("You are the reviewer of this card: do the review yourself,
                      "`delegate` skill, do not delegate, and do not ask for confirmation.")
 
 
+# A review attempt that ended this way never gave a usable answer: the next
+# reviewer of the route takes the review.
 REVIEW_RETRY = ("provider_limit", "slot_timeout", "empty_output", "permission_denied",
                 "incomplete_review", OVER_MODEL_CAP)
 
 
+# A follow-up review answers each major of the first review on one line:
+# `MAJOR F01 fixed | what shows it` or `MAJOR F01 open | what is still wrong`.
 MAJOR_VERDICT_RE = re.compile(
     r"^[\s`*_>-]*MAJOR[\s`*_]+([FR]\d+)[\s`*_]*[|:=]?[\s`*_]*(fixed|open)\b[\s`*_]*\|?\s*(.*)$")
 
 
+# Why a major of the first review is still open when the follow-up review gave
+# no answer for it, by how the fix round ended.
 NOT_CLOSED = {
     "no_fixer": ("not fixed", "no executor of the route could take the fix"),
     "no_changes": ("not fixed", "the fix run changed nothing"),

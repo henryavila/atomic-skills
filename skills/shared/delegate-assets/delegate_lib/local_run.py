@@ -1,4 +1,10 @@
-import json, os, signal, subprocess, time
+from pathlib import Path
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
 
 from delegate_lib.access import (
     flatten_git_global,
@@ -7,16 +13,23 @@ from delegate_lib.checkpoint import (
     CheckpointSpec, write_checkpoint,
 )
 from delegate_lib.config import (
-    AGY_GIT_GLOBAL_LIMIT, ATTRIBUTION, RUNNING,
+    AGY_GIT_GLOBAL_LIMIT, ATTRIBUTION, CLAUDE_REVIEW, RUNNING,
 )
 from delegate_lib.core import (
-    local_machine, now, tree_snapshot,
+    append, git, local_machine, now, set_attribution,
+    tree_snapshot,
 )
 from delegate_lib.failures import (
-    child_environment,
+    FailureInput, agy_denied_permission, check_claude_login, child_environment, classify_failure,
+    claude_login_help, claude_login_missing, review_severity_fields,
 )
 from delegate_lib.process import (
-    ParentGone, ProgressWatch, Stalled, stop_process, terminate_process, wait_for_exit,
+    ParentGone, ProgressWatch, Stalled, stop_process, terminate_process,
+    wait_for_exit,
+)
+from delegate_lib.run_setup import (
+    LocalOutcome, RunOptions, _dispatch_remote, _prepare_local_run, _prepare_prompt,
+    _prepare_run_paths, _record_input_failure, _resolve_run_identity,
 )
 from delegate_lib.slots import (
     SlotLock, SlotTimeoutError, _get_active_slots, check_paused, process_identity,
@@ -170,3 +183,146 @@ def _checkpoint_stopped_run(role, run):
         return write_checkpoint(spec)
     except Exception as exc:  # the record must still be written
         return {"commit": None, "resume": None, "error": str(exc)[:300]}
+
+
+def _run_local_executor(task, role, setup):
+    """Acquire a slot, run the executor locally and turn every stop into a record."""
+    run = _prepare_local_run(setup)
+    try:
+        _acquire_and_wait(run)
+    except ParentGone:
+        setup.pending.update(failure="orphaned", wait_s=round(time.monotonic() - run.queued_at, 3),
+                             completed=now().isoformat(timespec="microseconds"))
+        run.pending_return = True
+    except SlotTimeoutError as exc:
+        setup.pending.update(failure="slot_timeout", wait_s=round(time.monotonic() - run.queued_at, 3),
+                             completed=now().isoformat(timespec="microseconds"))
+        run.pending_return = True
+        run.pending_error = exc
+        exc.record = setup.pending
+    except (KeyboardInterrupt, SystemExit) as exc:
+        if run.p is None:
+            raise
+        run.orphan_failure = "interrupted"
+        run.interrupted_exc = exc
+    finally:
+        _cleanup_local_run(run)
+    if run.pending_return:
+        append(setup.pending)
+        if run.pending_error is not None:
+            raise run.pending_error
+        return setup.pending
+    return _complete_local_run(task, role, run)
+
+
+def _local_outcome(run, role, snap1):
+    """Classify the finished local run from the tree before and after it."""
+    setup = run.setup
+    head1 = snap1[0]
+    review_wrote = role == "review" and snap1 != run.snap0
+    review_output = ((setup.last_msg if setup.identity.executor == "codex" else setup.stdout)
+                     if role == "review" else None)
+    failure = run.orphan_failure or ("stalled" if run.stalled else classify_failure(
+        FailureInput(run.timed_out, run.p.returncode, setup.stdout, setup.stderr, review_wrote,
+                     review_output, setup.identity.executor)))
+    commits = (git(setup.cwd, "rev-list", "--count", f"{run.head0}..{head1}")
+               if run.head0 and head1 else "")
+    files = (git(setup.cwd, "diff", "--name-only", f"{run.head0}..{head1}")
+             if run.head0 and head1 else "")
+    return LocalOutcome(head1, bool(snap1[1]), failure,
+                        role != "review" and head1 == run.head0 and snap1 != run.snap0,
+                        commits, files)
+
+
+def _local_run_record(task, role, run, outcome):
+    """Build the run record of a finished local run, in the log's key order."""
+    setup, identity, options = run.setup, run.setup.identity, run.setup.options
+    rec = {
+        "kind": "run", "id": setup.task_id, "project": setup.project,
+        "task": task, "role": role, "executor": identity.executor, "model": identity.model,
+        "family": identity.family, "user_confirmed": bool(options.confirmed),
+        "started": run.started, "duration_s": round(time.monotonic() - run.t0),
+        "exit_code": run.p.returncode, "timed_out": run.timed_out,
+        "completed": now().isoformat(timespec="microseconds"),
+        "wait_s": round(run.wait_duration_s, 3), "failure": outcome.failure,
+        "peak": run.peak, "base": run.head0[:10], "head": outcome.head1[:10],
+        "commits": int(outcome.commits) if outcome.commits.isdigit() else 0,
+        "files_changed": len([f for f in outcome.files.splitlines() if f]),
+        "dirty_before": run.dirty_before, "dirty_after": outcome.dirty_after,
+        "uncommitted": outcome.uncommitted,
+        "card": str(Path(options.card).resolve()), "stdout": str(setup.stdout),
+        "stderr": str(setup.stderr), "attempt": setup.attempt, "prompt": str(setup.prompt),
+        "access": setup.policy["access"], **setup.input_sizes,
+        "orphans": setup.pending["orphans"],
+    }
+    if identity.executor == "codex":
+        rec["last_message"] = str(setup.last_msg)
+    if role == "review" and outcome.failure == "none":
+        review_output = (setup.last_msg if identity.executor == "codex" else setup.stdout)
+        rec.update(review_severity_fields(review_output))
+    if run.agy_log is not None:
+        rec["agy_log"] = str(run.agy_log)
+    if outcome.failure == "permission_denied":
+        rec["denied_permission"] = agy_denied_permission(setup.stderr)
+    if identity.executor == "claude":
+        rec["fallback_reviewer"] = True
+        rec["author_family"] = options.author_family
+        if rec["failure"] == "error" and claude_login_missing(setup.stdout):
+            rec["hint"] = claude_login_help("Claude Code refused the local login")
+            print(f"delegate: {rec['hint']}", file=sys.stderr)
+    if run.stalled:
+        rec["idle_s"] = round(run.progress.idle_s())
+    if options.resume:
+        rec["resumed_from"] = setup.resumed_from
+    return rec
+
+
+def _complete_local_run(task, role, run):
+    """Write the record of a finished local run and keep the signal exit semantics."""
+    checkpoint = _checkpoint_stopped_run(role, run)
+    outcome = _local_outcome(run, role, tree_snapshot(run.setup.cwd))
+    rec = _local_run_record(task, role, run, outcome)
+    if checkpoint is not None:
+        rec["checkpoint"] = checkpoint
+    append(rec)
+    if run.interrupted_exc is not None:
+        # The record and slot cleanup are complete; keep the runner's normal
+        # signal exit semantics.
+        raise run.interrupted_exc
+    return rec
+
+
+def execute_run(task_id, task, role, options=None, **fields):
+    """Run one executor and append its audit record; keyword fields build the options."""
+    if options is None:
+        options = RunOptions(**fields)
+    elif fields:
+        raise TypeError("execute_run takes RunOptions or keyword fields, not both")
+    check_paused()
+    identity = _resolve_run_identity(role, options)
+    prompt = _prepare_prompt(task_id, role, options, identity)
+    setup = _prepare_run_paths(task, role, options, identity, prompt)
+    if setup.input_failure:
+        return _record_input_failure(setup)
+    if options.host:
+        return _dispatch_remote(task, role, setup)
+    return _run_local_executor(task, role, setup)
+
+
+def cmd_run(a):
+    if (a.profile == CLAUDE_REVIEW and a.role == "review" and a.allow_claude_review and not a.host
+            and a.author_family not in (None, "anthropic")):
+        check_claude_login()
+    set_attribution(a.cwd, a.milestone)
+    rec = execute_run(
+        task_id=a.id, task=a.task, role=a.role, profile=a.profile,
+        executor=a.executor, model=a.model, cwd=a.cwd, card=a.card,
+        out=a.out, project=a.project, timeout=a.timeout,
+        wait_s=getattr(a, "wait", 3600), attempt=a.attempt,
+        confirmed=a.confirmed, allow_peak=a.allow_peak, diff_range=a.diff_range, attachments=a.attach,
+        access_mode=a.access, host=a.host, idle_timeout=a.idle_timeout, resume=a.resume,
+        allow_claude_review=a.allow_claude_review, author_family=a.author_family,
+        diff_exclude=a.diff_exclude,
+    )
+    print(json.dumps(rec, ensure_ascii=False, indent=1))
+    sys.exit(0 if rec["failure"] == "none" else 1)

@@ -1,7 +1,9 @@
-import subprocess, sys, time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+import subprocess
+import sys
+import time
 
 from delegate_lib.access import (
     AccessRequest, BuildRequest, access_policy, build_argv,
@@ -9,18 +11,29 @@ from delegate_lib.access import (
 from delegate_lib.availability import (
     agy_claude_model, run_output_paths,
 )
+from delegate_lib.checkpoint import (
+    find_resume,
+)
 from delegate_lib.config import (
-    ALIASES, DEFAULT_IDLE_TIMEOUT_S, DEFAULT_TIMEOUT_S, HOME, MODELS, REMOVED_PROFILES,
-    REMOVED_PROFILE_MESSAGE, REVIEW_PROFILES,
+    AGY_OPUS_MAX_INPUT_BYTES, ALIASES, ARGV_PROMPT_EXECUTORS, DEFAULT_IDLE_TIMEOUT_S, DEFAULT_TIMEOUT_S,
+    EXECUTOR_FLAGS, HOME, MAX_ARG_BYTES, MAX_REVIEW_INPUT_BYTES, MODELS,
+    OVER_MODEL_CAP, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE, RESUME_SECTION, REVIEW_PROFILES,
 )
 from delegate_lib.core import (
-    append, in_peak, local_machine, now,
+    append, git, in_peak, local_machine, now,
+    usage_error,
 )
 from delegate_lib.model_policy import (
     check_agy_claude, check_claude_review, check_model_allowed, check_review_family,
 )
 from delegate_lib.process import (
     ProcessTracker, ProgressWatch,
+)
+from delegate_lib.prompts import (
+    compose_prompt, fenced, read_severity_rubric,
+)
+from delegate_lib.remote_run import (
+    RemoteRunRequest, execute_remote_run,
 )
 from delegate_lib.slots import (
     SlotTimeoutError, get_max_slots,
@@ -248,3 +261,60 @@ def _prepare_local_run(setup):
     return LocalRun(setup=setup, argv=argv, progress_files=progress_files, agy_log=agy_log,
                     peak=peak, deadline=time.time() + setup.options.wait_s,
                     max_slots=get_max_slots(executor), queued_at=time.monotonic(), si=si)
+
+
+def _prepare_prompt(task_id, role, options, identity):
+    """Compose the card prompt, attach the review rubric or resume note, and check its size."""
+    cwd = str(Path(options.cwd).resolve())
+    if (role == "review" and EXECUTOR_FLAGS.get(identity.executor, {}).get("requires_review_diff")
+            and not options.diff_range):
+        usage_error(f"{identity.executor} review requires --diff-range; the runner attaches the exact diff")
+    card_content, input_sizes, input_failure = compose_prompt(
+        options.card, options.attachments, options.diff_range, cwd, options.diff_exclude)
+    if role == "review" and not options.diff_range and "{{DIFF_RANGE}}" in Path(options.card).read_text(encoding="utf-8"):
+        usage_error("review card contains {{DIFF_RANGE}} but no --diff-range was given; "
+                    "pass --diff-range <base>...<head>")
+    if role == "review":
+        # The reviewer answers the rubric's questions; the runner computes the severity.
+        card_content += "\n" + read_severity_rubric()
+        input_sizes["prompt_bytes"] = len(card_content.encode("utf-8"))
+    top = git(cwd, "rev-parse", "--show-toplevel") or cwd
+    project = options.project or Path(top).name
+    resumed_from = None
+    attempt = options.attempt
+    if options.resume:
+        previous, problem = find_resume(task_id, project)
+        if problem:
+            usage_error(problem)
+        card_content += RESUME_SECTION + fenced(previous["text"])
+        input_sizes["prompt_bytes"] = len(card_content.encode("utf-8"))
+        input_sizes["resume_note"] = previous["path"]
+        resumed_from = previous["completed"]
+        attempt = max(attempt, previous["attempt"] + 1)
+    size_failure = "review_input_too_large" if role == "review" else "input_too_large"
+    too_large = None
+    if input_sizes["prompt_bytes"] > MAX_REVIEW_INPUT_BYTES:
+        input_failure, too_large = size_failure, f"the {MAX_REVIEW_INPUT_BYTES} bytes a review input may have"
+    elif identity.executor in ARGV_PROMPT_EXECUTORS and input_sizes["prompt_bytes"] >= MAX_ARG_BYTES:
+        # OpenCode takes the prompt as one argv element and would fail with
+        # E2BIG at or above the kernel limit; it has no stdin prompt.
+        input_failure, too_large = size_failure, f"the {MAX_ARG_BYTES} bytes OpenCode takes"
+    elif (not input_failure and role == "review" and identity.executor == "agy"
+          and str(identity.model).startswith("claude-opus")
+          and input_sizes["prompt_bytes"] > AGY_OPUS_MAX_INPUT_BYTES):
+        input_failure = OVER_MODEL_CAP
+    return PromptSetup(task_id, cwd, project, card_content, input_sizes, input_failure,
+                       too_large, resumed_from, attempt)
+
+
+def _dispatch_remote(task, role, setup):
+    """Hand a prepared run to the remote path."""
+    options = setup.options
+    identity = setup.identity
+    return execute_remote_run(RemoteRunRequest(
+        setup.task_id, task, role, identity.executor, identity.model, identity.family,
+        identity.profile, setup.cwd, setup.project, setup.out_path, setup.card_content,
+        setup.input_sizes, setup.pending, options.timeout, options.wait_s, setup.attempt,
+        options.confirmed, options.allow_peak, options.diff_range, options.attachments,
+        options.access_mode, options.host, setup.prompt, setup.stdout, setup.stderr,
+        setup.last_msg))

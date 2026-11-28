@@ -1,9 +1,15 @@
-import argparse, re, subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
+import argparse
+import re
+import subprocess
 
 from delegate_lib.core import (
     usage_error,
 )
+
+if TYPE_CHECKING:
+    from delegate import severity_rubric_path
 
 
 def fenced(content):
@@ -74,3 +80,18 @@ def compose_prompt(card, attachments, diff_range, cwd, diff_exclude=None):
     if diff_range and diff_exclude:
         sizes["diff_excluded"] = list(diff_exclude)
     return content, sizes, failure
+
+
+def read_severity_rubric():
+    """The rubric every review prompt ends with; a review is refused without it."""
+    path = severity_rubric_path()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        usage_error(f"the severity rubric is missing: {path}; a review needs it beside "
+                    "delegate.py (reinstall atomic-skills)")
+    except (OSError, UnicodeError) as exc:
+        usage_error(f"cannot read the severity rubric {path}: {exc}")
+    if not text.strip():
+        usage_error(f"the severity rubric is empty: {path}")
+    return text if text.endswith("\n") else text + "\n"

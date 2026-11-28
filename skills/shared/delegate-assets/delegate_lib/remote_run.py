@@ -1,13 +1,23 @@
-import hashlib, os, shutil, signal, subprocess, sys, time, tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+import hashlib
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
 
 from delegate_lib.config import (
     REMOTE_RESULT_PREFIX, REMOTE_RUN_MARKER, REMOTE_WORK_MARKER,
 )
 from delegate_lib.core import (
-    git, in_peak, now, tree_snapshot,
+    append, git, in_peak, now, tree_snapshot,
+)
+from delegate_lib.failures import (
+    FailureInput, agy_denied_permission, classify_failure, review_severity_fields,
 )
 from delegate_lib.process import (
     ParentGone,
@@ -17,6 +27,9 @@ from delegate_lib.remote_protocol import (
     remote_base_rel, remote_checks, remote_cli, remote_delegate_ref, remote_driver_script,
     remote_exec_script, remote_ready, remote_run_marker, remote_runner_cmd, remote_stop,
     remote_work_marker, resolve_remote_access,
+)
+from delegate_lib.slots import (
+    RemoteActiveSpec, exception_reason, new_remote_active, publish_remote_active, remove_remote_active,
 )
 
 
@@ -507,3 +520,188 @@ def _cleanup_temp(*paths):
             Path(path).unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def execute_remote_run(request):
+    """Run remotely and always leave a record, even for an unhandled error.
+
+    The run is listed in RUNNING_REMOTE from here until this function returns
+    or raises, whatever the path. It takes no local slot.
+    """
+    (task_id, task, role, executor, model, family, profile, cwd, project, out_path,
+     card_content, input_sizes, pending, timeout, wait_s, attempt, confirmed, allow_peak,
+     diff_range, attachments, access_mode, host, prompt, stdout, stderr, last_msg) = (
+        request.task_id, request.task, request.role, request.executor, request.model,
+        request.family, request.profile, request.cwd, request.project, request.out_path,
+        request.card_content, request.input_sizes, request.pending, request.timeout,
+        request.wait_s, request.attempt, request.confirmed, request.allow_peak,
+        request.diff_range, request.attachments, request.access_mode, request.host,
+        request.prompt, request.stdout, request.stderr, request.last_msg)
+    # Checks, sync and pull are each bounded by the timeout plus two minutes.
+    active_file, active = new_remote_active(RemoteActiveSpec(
+        executor, task_id, project, profile, role, host,
+        wait_s + 3 * (timeout + 120) + 600))
+    pending["active_token"] = active["token"]
+    try:
+        publish_remote_active(active_file, active)
+        try:
+            return _execute_remote_run(request)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException as exc:
+            if "completed" in pending:
+                raise
+            return _remote_record_failure(
+                pending, "remote_error", f"remote run failed: {exception_reason(exc)}",
+                host=host)
+    finally:
+        remove_remote_active(active_file)
+
+
+def _execute_remote_run(request):
+    """Run the executor on a remote host through the remote-runner CLI.
+
+    Code is shipped as a git bundle inside a dedicated staging repository that
+    holds no worktree files and is fetched into a per-task checkout. Results
+    return as a git bundle written in the remote staging directory and pulled
+    back before a local fast-forward fetch.
+    """
+    run = _prepare_remote(request)
+    if isinstance(run, dict):
+        return run
+    if not _send_remote(run):
+        return run.result
+    _read_remote_outcome(run)
+    return _remote_result(run)
+
+
+def _remote_failure(run, meta, merge, review_wrote, commit_failed):
+    """Pick the record's failure from the facts of the returned run."""
+    request = run.request
+    if run.orphan_failure:
+        return run.orphan_failure
+    if run.timed_out:
+        return "timeout"
+    if merge.diverged:
+        return "diverged"
+    if merge.fetch_error:
+        return "remote_error"
+    if review_wrote:
+        return "review_wrote"
+    if commit_failed:
+        return "remote_error"
+    review_output = None
+    if request.role == "review":
+        review_output = request.last_msg if request.executor == "codex" else request.stdout
+    return classify_failure(FailureInput(
+        False, int(meta.get("exit") or 0), request.stdout, request.stderr,
+        review_wrote, review_output, request.executor))
+
+
+def _remote_outcome(run, meta):
+    """Copy the result files, merge the bundle and classify what the run produced."""
+    request = run.request
+    received = meta.get("received") or run.sent
+    remote_dirty = meta.get("dirty") == "1"
+    commit_failed, commit_error = _remote_commit_error(run, meta)
+    _copy_result(run.local_res / "stdout", request.stdout)
+    _copy_result(run.local_res / "stderr", request.stderr)
+    if request.executor == "codex":
+        _copy_result(run.local_res / "last.md", request.last_msg)
+    review_wrote = request.role == "review" and (remote_dirty or received != run.sent)
+    merge = _merge_remote_result(run, meta)
+    run.fetch_s = time.monotonic() - run.fetch_t0
+    # The pulled result directory lives in the synced staging repository;
+    # remove it before snapshotting, or it would look like executor dirt.
+    _cleanup_remote_local(run.staging)
+    snap1 = tree_snapshot(request.cwd)
+    head1 = snap1[0]
+    review_output = None
+    if request.role == "review":
+        review_output = request.last_msg if request.executor == "codex" else request.stdout
+    commits = git(request.cwd, "rev-list", "--count", f"{run.sent}..{head1}") if run.sent and head1 else ""
+    files = git(request.cwd, "diff", "--name-only", f"{run.sent}..{head1}") if run.sent and head1 else ""
+    return RemoteOutcome(
+        received, int(meta.get("exit") or 0), remote_dirty, commit_failed, commit_error,
+        review_wrote, merge,
+        _remote_failure(run, meta, merge, review_wrote, commit_failed),
+        head1, bool(snap1[1]), bool(remote_dirty and request.role != "review"),
+        commits, files, review_output)
+
+
+def _remote_run_record(run, meta, outcome):
+    """Build the run record of a pulled remote run, in the log's key order."""
+    request = run.request
+    remote_base = meta.get("remote_base") or run.default_base
+    access = resolve_remote_access(run.policy["access"], remote_base)
+    access.setdefault("limits", []).append(
+        "leftover-process cleanup on the host is only what remote-runner kill guarantees")
+    if run.kill_result in ("failed", "no_id"):
+        access.setdefault("limits", []).append(
+            f"remote-runner kill did not confirm a stop ({run.kill_result}); "
+            f"check `remote-runner runs --host {request.host}` on the host")
+    rec = {
+        "kind": "run", "id": request.task_id, "project": request.project,
+        "task": request.task, "role": request.role, "executor": request.executor,
+        "model": request.model, "family": request.family,
+        "user_confirmed": bool(request.confirmed), "started": run.started,
+        "duration_s": round(run.run_s), "exit_code": outcome.remote_exit,
+        "timed_out": run.timed_out, "completed": now().isoformat(timespec="microseconds"),
+        "wait_s": round(run.run_s if run.remote_code == 74 else 0, 3),
+        "failure": outcome.failure, "peak": run.peak, "base": run.sent[:10],
+        "head": outcome.head1[:10],
+        "commits": int(outcome.commits) if outcome.commits.isdigit() else 0,
+        "files_changed": len([f for f in outcome.files.splitlines() if f]),
+        "dirty_before": False, "dirty_after": outcome.dirty_after,
+        "uncommitted": outcome.uncommitted,
+        "card": str(Path(request.pending["card"]).resolve()), "stdout": str(request.stdout),
+        "stderr": str(request.stderr), "attempt": request.attempt, "prompt": str(request.prompt),
+        "access": access, "host": request.host, "remote_dir": remote_base,
+        "sync": {"sent": run.sent, "received": outcome.received},
+        "orphans": {"found": 0, "killed": 0, "sample": []},
+        "send_s": round(run.send_s, 3), "run_s": round(run.run_s, 3),
+        "fetch_s": round(run.fetch_s, 3), **request.input_sizes,
+    }
+    if request.pending.get("active_token"):
+        rec["active_token"] = request.pending["active_token"]
+    if outcome.failure == "permission_denied":
+        rec["denied_permission"] = agy_denied_permission(request.stderr)
+    if outcome.merge.fetch_error:
+        rec["remote_error"] = outcome.merge.fetch_error
+    elif outcome.commit_error:
+        rec["remote_error"] = outcome.commit_error
+    elif outcome.merge.diverged_reason:
+        rec["remote_error"] = outcome.merge.diverged_reason
+    if run.kill_result:
+        rec["remote_kill"] = run.kill_result
+    if outcome.merge.diverged and outcome.merge.fetched_ref:
+        rec["remote_ref"] = outcome.merge.fetched_ref
+    if outcome.failure != "none":
+        kept = _remote_kept_record(
+            run, {"ref": outcome.merge.fetched_ref}
+            if outcome.merge.diverged and outcome.merge.fetched_ref else None)
+        if kept:
+            rec["remote_work_kept"] = kept
+    if request.executor == "codex":
+        rec["last_message"] = str(request.last_msg)
+    if request.role == "review" and outcome.failure == "none":
+        rec.update(review_severity_fields(outcome.review_output))
+    return rec
+
+
+def _remote_result(run):
+    """Pull the result, merge it and append the record; every exit cleans up."""
+    try:
+        early = _remote_early_stop(run)
+        if early is not None:
+            return early
+        if not _pull_remote_result(run):
+            return run.result
+        outcome = _remote_outcome(run, run.meta or {})
+        rec = _remote_run_record(run, run.meta or {}, outcome)
+        append(rec)
+        if run.interrupted_exc is not None:
+            raise run.interrupted_exc
+        return rec
+    finally:
+        _cleanup_remote_run(run)
