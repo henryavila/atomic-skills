@@ -31,6 +31,12 @@ import argparse, dataclasses, datetime as dt, errno, fcntl, getpass, hashlib, js
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, TypedDict
+
+# The runner ships inside an installed skill tree (and runs from the repository
+# in the tests): never write __pycache__ next to its sources. An installer
+# counts every file there, and an install may be read-only anyway.
+sys.dont_write_bytecode = True
+
 from delegate_lib.access import (
     AccessRequest, AccessContext, _claude_access, _strict_access, _strict_codex_access,
     _strict_opencode_access, _strict_agy_access, _policy_access, _policy_codex_access, _policy_opencode_access,
