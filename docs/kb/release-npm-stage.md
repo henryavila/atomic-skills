@@ -24,10 +24,22 @@ File: `.github/workflows/publish.yml`
 
 | Requirement | Detail |
 |-------------|--------|
-| Trigger | `on.release.types: [published]` |
+| Trigger | `on.release.types: [published]`, plus `workflow_dispatch` for a manual stage |
 | Permissions | `contents: read`, `id-token: write` |
 | Publish step | `npm stage publish` (via `npx npm@11… stage publish`) |
 | Forbidden happy path | Bare `npm publish`, `NODE_AUTH_TOKEN`, Bypass 2FA automation |
+
+## Starting the stage by hand
+
+`Publish to npm (stage)` also accepts `workflow_dispatch`: pick the branch whose
+`package.json` holds the version to stage and run it from the Actions tab. The
+form lists branches, not arbitrary commits; to dispatch a tag, use the API or
+`gh workflow run` with `--ref`. For 2.5.0, run `main` after this fix lands — the
+`v2.5.0` tag still carries the old workflow file. This is the recovery path when
+the `release` event ran an older workflow file — a Release re-runs the workflow
+of the tag's commit — or when the stage step failed after the Release was cut.
+The job refuses, before staging, when that version already answers on npm; bump
+`package.json` instead of re-staging it.
 
 ## Maintainer runbook (after GitHub Release)
 

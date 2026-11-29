@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **2.5.0 reaches npm.** The stage workflow now prepares the Python tools its
+  test step needs, and a maintainer can start it by hand for that version.
+
 ## [2.5.0] - 2026-11-28
 
 ### Added
