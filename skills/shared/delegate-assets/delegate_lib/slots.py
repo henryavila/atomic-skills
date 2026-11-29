@@ -3,7 +3,7 @@ from pathlib import Path
 
 from delegate_lib.config import (
     ATTRIBUTION, DEFAULT_MAX_SLOTS, LOG, MODELS, PAUSED, REMOTE_ACTIVE_FALLBACK_S, RUNNING,
-    RUNNING_REMOTE,
+    RUNNING_REMOTE, model_variant,
 )
 from delegate_lib.core import (
     append, now,
@@ -135,10 +135,13 @@ def record_lost_runner(path, slot, remote=False):
         duration = 0
     profile = slot.get("profile")
     model, family = (MODELS[profile][1:] if profile in MODELS else (None, None))
+    variant = model_variant(model, slot.get("role"))
     rec = {
         "kind": "run", "id": slot.get("id"), "project": slot.get("project"),
         "role": slot.get("role"), "profile": profile,
         "executor": path.name.split("-")[0], "model": model, "family": family,
+        # The record keeps the bare model name; the level is its own key.
+        **({"variant": variant} if variant else {}),
         "started": started, "completed": completed.isoformat(timespec="microseconds"),
         "duration_s": duration, "exit_code": None, "timed_out": False,
         "failure": "runner_lost",

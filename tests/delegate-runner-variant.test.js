@@ -1,5 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -12,6 +13,8 @@ import {
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
+  DELEGATE_PY,
+  PYTHON3,
   initGitRepo,
   makeFakeBin,
   readLogRecords,
@@ -81,6 +84,22 @@ describe('delegate.py fixed reasoning level for Muse Spark', () => {
     return argv[argv.indexOf('-m') + 1];
   }
 
+  // A runner killed outright leaves only its slot: record_lost_runner writes
+  // that run's record, and it names a known Muse model and role.
+  function lostRunnerRecord(slot) {
+    const prelude = `import importlib.util, pathlib, os, sys, json
+spec = importlib.util.spec_from_file_location('delegate', ${JSON.stringify(DELEGATE_PY)})
+sys.path.insert(0, str(pathlib.Path(spec.origin).parent))
+d = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(d)
+`;
+    const code = `d.record_lost_runner(pathlib.Path('lost-opencode.json'), ${JSON.stringify(slot)})\n`;
+    const res = spawnSync(PYTHON3, ['-B', '-c', prelude + code], {
+      env: { ...process.env, ...baseEnv }, encoding: 'utf8', timeout: 60000,
+    });
+    assert.equal(res.status, 0, res.stderr);
+  }
+
   it('launches a Muse implement run at high', () => {
     const res = runDelegate(implementArgs(), baseEnv);
     assert.equal(res.status, 0, res.stderr);
@@ -135,5 +154,25 @@ describe('delegate.py fixed reasoning level for Muse Spark', () => {
     assert.equal(rec.failure, 'input_too_large');
     assert.equal(rec.model, MUSE);
     assert.equal(rec.variant, 'high');
+  });
+
+  it('records the variant on a run whose runner was lost', () => {
+    lostRunnerRecord({
+      id: 'LOST-MUSE-REVIEW', project: 'proj', role: 'review', profile: 'muse-review',
+      started: '2026-11-29T10:00:00+00:00', machine: 'here',
+    });
+    lostRunnerRecord({
+      id: 'LOST-MUSE-IMPL', project: 'proj', role: 'implement', profile: 'muse',
+      started: '2026-11-29T10:00:00+00:00', machine: 'here',
+    });
+    const records = readLogRecords(atomicHome);
+    const review = records.find(rec => rec.id === 'LOST-MUSE-REVIEW');
+    const implement = records.find(rec => rec.id === 'LOST-MUSE-IMPL');
+    assert.equal(review.failure, 'runner_lost');
+    assert.equal(review.model, MUSE);
+    assert.equal(review.variant, 'xhigh');
+    assert.equal(implement.failure, 'runner_lost');
+    assert.equal(implement.model, MUSE);
+    assert.equal(implement.variant, 'high');
   });
 });
