@@ -1,0 +1,145 @@
+"""Where a workstream lives: the local registry key and the folder in the home worktree.
+
+Only the runner writes here. Every state change is one event file committed on
+the home branch with a pathspec that names the workstream folder and nothing
+else, so unrelated staged or modified files in the home worktree stay where
+they are.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from delegate_lib.config import HOME
+from delegate_lib.core import git, local_machine, now, repo_identity
+
+
+def repo_slug(cwd):
+    """Registry key of the repository `cwd` belongs to; None outside git."""
+    identity = repo_identity(cwd)
+    if not identity:
+        return None
+    return re.sub(r"[^A-Za-z0-9._-]", "_", identity)
+
+
+def registry_root(slug):
+    return HOME / "delegate" / "workstreams" / slug
+
+
+def registry_dir(slug, ws_id):
+    return registry_root(slug) / ws_id
+
+
+def registry_file(slug, ws_id):
+    return registry_dir(slug, ws_id) / "home.json"
+
+
+def read_registry(slug, ws_id):
+    """The registered home of one workstream, or None when it is not registered."""
+    path = registry_file(slug, ws_id)
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def write_registry(slug, ws_id, home):
+    target = registry_file(slug, ws_id)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    value = {"home": str(home), "created": now().isoformat()}
+    target.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return target
+
+
+def workstream_rel(ws_id):
+    return Path(".atomic-skills") / "workstreams" / ws_id
+
+
+def workstream_folder(home, ws_id):
+    return Path(home) / workstream_rel(ws_id)
+
+
+def event_folder(home, ws_id):
+    return workstream_folder(home, ws_id) / "events"
+
+
+def read_events(home, ws_id):
+    """Every readable event, sorted by file name, plus the names that were skipped."""
+    folder = event_folder(home, ws_id)
+    if not folder.is_dir():
+        return [], []
+    events, skipped = [], []
+    for path in sorted(folder.glob("*.json"), key=lambda item: item.name):
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except OSError:
+            skipped.append(path.name)
+            continue
+        except ValueError:
+            skipped.append(path.name)
+            continue
+        if not isinstance(value, dict) or not value.get("type"):
+            skipped.append(path.name)
+            continue
+        events.append(value)
+    return events, skipped
+
+
+def _git_run(home, args):
+    try:
+        return subprocess.run(["git", "-C", str(home), *args], capture_output=True, text=True)
+    except OSError as exc:  # git missing: report it like a git failure, not a traceback
+        return subprocess.CompletedProcess(args, 127, "", str(exc))
+
+
+def _last_line(result):
+    text = (result.stderr or result.stdout).strip()
+    return text.splitlines()[-1] if text else "git failed"
+
+
+def _commit_folder(home, folder, message):
+    rel = str(folder)
+    staged = _git_run(home, ["add", "--", rel])
+    if staged.returncode != 0:
+        print(_last_line(staged), file=sys.stderr)
+        sys.exit(1)
+    committed = _git_run(home, ["commit", "-q", "--no-verify", "-m", message, "--", rel])
+    if committed.returncode != 0:
+        print(_last_line(committed), file=sys.stderr)
+        sys.exit(1)
+
+
+def write_event(home, ws_id, event_type, data):
+    """Write one event file and commit exactly the workstream folder."""
+    when = now()
+    event_id = os.urandom(4).hex()
+    name = "%s-%s.json" % (when.strftime("%Y%m%dT%H%M%S%fZ"), event_id)
+    folder = event_folder(home, ws_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    event = {
+        "id": event_id,
+        "at": when.isoformat(),
+        "machine": local_machine(),
+        "session": os.environ.get("ATOMIC_SKILLS_SESSION") or None,
+        "type": event_type,
+        "data": data,
+    }
+    path = folder / name
+    path.write_text(json.dumps(event, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _commit_folder(home, workstream_rel(ws_id), "chore(workstream): %s %s" % (ws_id, event_type))
+    return path
+
+
+def unpushed_count(home, ws_id):
+    """Commits touching the folder that are not on the upstream; None without one."""
+    upstream = git(str(home), "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    if not upstream or "\n" in upstream:
+        return None
+    count = git(str(home), "rev-list", "--count", upstream + "..HEAD", "--",
+                str(workstream_rel(ws_id)))
+    return int(count) if count.isdigit() else 0

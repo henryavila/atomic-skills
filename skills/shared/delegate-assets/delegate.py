@@ -169,6 +169,9 @@ from delegate_lib.status import (
     provider_limit_state, collect_provider_limits, print_provider_limits, print_orphan_warning, cmd_status,
     cmd_kill, format_access, cmd_profiles,
 )
+from delegate_lib.ws_cli import (
+    add_workstream_parser,
+)
 from delegate_lib import prompts
 
 
@@ -444,6 +447,7 @@ def main():
     add_profiles_parser(sub)
     add_remote_clean_parser(sub)
     add_remote_gc_parser(sub)
+    add_workstream_parser(sub)
     install_signal_handlers()
     a = ap.parse_args()
     normalize_timeout_args(a)
