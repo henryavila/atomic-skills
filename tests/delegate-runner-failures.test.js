@@ -349,11 +349,14 @@ spec.loader.exec_module(d)
       ], baseEnv);
       assert.equal(res.status, 0, res.stderr);
       const argv = JSON.parse(readFileSync(argvFile, 'utf8'));
-      assert.equal(argv[argv.indexOf('-m') + 1], 'opencode-go/muse-spark-1.3-contributor');
+      const level = expectedRole === 'review' ? 'xhigh' : 'high';
+      assert.equal(argv[argv.indexOf('-m') + 1],
+        `opencode-go/muse-spark-1.3-contributor#${level}`);
       const [rec] = readLogRecords(atomicHome);
       assert.equal(rec.role, expectedRole);
       assert.equal(rec.executor, 'opencode');
       assert.equal(rec.model, 'opencode-go/muse-spark-1.3-contributor');
+      assert.equal(rec.variant, level);
       assert.equal(rec.family, 'meta');
       assert.equal(rec.failure, 'none');
     });
@@ -382,7 +385,7 @@ spec.loader.exec_module(d)
       ], { ...baseEnv, DELEGATE_OPENCODE_MODEL: override });
       assert.equal(res.status, 0, res.stderr);
       const argv = JSON.parse(readFileSync(argvFile, 'utf8'));
-      assert.equal(argv[argv.indexOf('-m') + 1], 'opencode-go/muse-spark-1.3-contributor');
+      assert.equal(argv[argv.indexOf('-m') + 1], 'opencode-go/muse-spark-1.3-contributor#high');
     });
   }
 

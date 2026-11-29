@@ -307,8 +307,8 @@ spec.loader.exec_module(d)
     assert.deepEqual(lines.filter((line) => !line.startsWith('  ')), [
       'flash | opencode | opencode-go/deepseek-v4.1-flash | deepseek | found',
       'flash-review | opencode | opencode-go/deepseek-v4.1-flash | deepseek | found',
-      'muse | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | WARNING: trains on request data (Meta)',
-      'muse-review | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | WARNING: trains on request data (Meta)',
+      'muse | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=high | WARNING: trains on request data (Meta)',
+      'muse-review | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=xhigh | WARNING: trains on request data (Meta)',
       'codex | codex | gpt-6.1-sol | openai | missing',
       'codex-review | codex | gpt-6.1-sol | openai | missing',
       'agy | agy | gemini-4-hydrogen-high | gemini | found',
@@ -352,8 +352,8 @@ spec.loader.exec_module(d)
       lines.includes('flash-review | opencode | opencode-go/deepseek-v4.1-flash | deepseek | refused'),
       res.stdout,
     );
-    assert.ok(lines.includes('muse | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | WARNING: trains on request data (Meta)'), res.stdout);
-    assert.ok(lines.includes('muse-review | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | WARNING: trains on request data (Meta)'), res.stdout);
+    assert.ok(lines.includes('muse | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=high | WARNING: trains on request data (Meta)'), res.stdout);
+    assert.ok(lines.includes('muse-review | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=xhigh | WARNING: trains on request data (Meta)'), res.stdout);
     assert.doesNotMatch(res.stdout, /hy4/);
   });
 
