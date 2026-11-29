@@ -1,7 +1,7 @@
 import os
 
 from delegate_lib.core import git
-from delegate_lib.slots import _get_active_slots
+from delegate_lib.slots import _get_active_slots, get_active_slots
 
 
 BRANCHES = "refs/heads/"
@@ -19,37 +19,51 @@ def _short(ref):
     return ref[len(BRANCHES):] if ref.startswith(BRANCHES) else ref
 
 
-def _busy_cwds():
-    """Absolute cwd of every local slot active now; never fails."""
+def _busy_cwds(slots_locked=False):
+    """Absolute cwd of every local slot active now; never fails.
+
+    Outside the slot lock the public reader takes it, so the stale-slot
+    cleaning it does (which may log a lost runner) runs under the same lock as
+    every other cleaner: two runs ending together cannot both log that runner.
+    `_acquire_and_wait` calls this while already holding SlotLock; flock is not
+    re-entrant in one process, so a second acquisition would deadlock and that
+    call keeps the private reader the lock already protects.
+    """
     try:
-        return [_absolute(data["cwd"]) for _, data in _get_active_slots() if data.get("cwd")]
+        active = _get_active_slots() if slots_locked else get_active_slots()
+        return [_absolute(data["cwd"]) for _, data in active if data.get("cwd")]
     except (OSError, ValueError, TypeError, AttributeError):
         return []
 
 
-def _worktrees(cwd):
-    paths = []
+def _worktree_entries(cwd):
+    """Path and short branch (None when detached) of every worktree, parsed once."""
+    entries, current = [], None
     for line in git(cwd, "worktree", "list", "--porcelain").splitlines():
         if line.startswith("worktree "):
-            paths.append(_absolute(line[len("worktree "):]))
-    return paths
+            current = {"path": _absolute(line[len("worktree "):]), "branch": None}
+            entries.append(current)
+        elif line.startswith("branch ") and current is not None:
+            current["branch"] = _short(line[len("branch "):])
+    return entries
+
+
+def _worktrees(cwd):
+    return [entry["path"] for entry in _worktree_entries(cwd)]
 
 
 def _worktree_branches(cwd):
     """Map of absolute worktree path to short branch name, from git's listing."""
-    mapping, current = {}, None
-    for line in git(cwd, "worktree", "list", "--porcelain").splitlines():
-        if line.startswith("worktree "):
-            current = _absolute(line[len("worktree "):])
-        elif line.startswith("branch ") and current:
-            mapping[current] = _short(line[len("branch "):])
-    return mapping
+    return {entry["path"]: entry["branch"] for entry in _worktree_entries(cwd)
+            if entry["branch"]}
 
 
-def outside_snapshot(cwd):
+def outside_snapshot(cwd, slots_locked=False):
     """Branches, worktrees and busy worktrees of the repository of `cwd`.
 
-    A git command that fails leaves its key empty; this never raises.
+    `slots_locked` says the caller already holds the slot lock (see
+    `_busy_cwds`). A git command that fails leaves its key empty; this never
+    raises.
     """
     branches = {}
     for line in git(cwd, "for-each-ref", "--format=%(refname) %(objectname)",
@@ -61,7 +75,7 @@ def outside_snapshot(cwd):
         "branch": git(cwd, "symbolic-ref", "-q", "HEAD"),
         "branches": branches,
         "worktrees": _worktrees(cwd),
-        "busy": _busy_cwds(),
+        "busy": _busy_cwds(slots_locked),
     }
 
 

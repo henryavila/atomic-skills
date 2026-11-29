@@ -90,7 +90,9 @@ def _acquire_and_wait(run):
                 if len(active) < run.max_slots:
                     check_paused()
                     run.snap0 = tree_snapshot(cwd)
-                    run.outside0 = outside_snapshot(cwd) if setup.role != "review" else {}
+                    # SlotLock is held here and flock is not re-entrant.
+                    run.outside0 = (outside_snapshot(cwd, slots_locked=True)
+                                    if setup.role != "review" else {})
                     run.head0 = run.snap0[0]
                     run.dirty_before = bool(run.snap0[1])
                     run.started = now().isoformat(timespec="microseconds")
