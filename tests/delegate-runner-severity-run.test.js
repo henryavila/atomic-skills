@@ -353,6 +353,8 @@ print(json.dumps([d.claude_limit(pathlib.Path(p)) for p in sys.argv[1:]]))`, fin
       assert.equal(prompt.split(CHECKS).length - 1, 1, 'the section appears once');
       assert.ok(prompt.indexOf(CHECKS) < prompt.indexOf(RUBRIC.trimEnd()),
         'the section goes immediately before the rubric');
+      assert.ok(prompt.trimEnd().endsWith(`${CHECKS}\n\n${RUBRIC.trimEnd()}`),
+        'nothing sits between the checks section and the rubric');
       assert.ok(prompt.trimEnd().endsWith(RUBRIC.trimEnd()));
     });
 
@@ -364,6 +366,8 @@ print(json.dumps([d.claude_limit(pathlib.Path(p)) for p in sys.argv[1:]]))`, fin
       const prompt = readFileSync(reviewRun.prompt, 'utf8');
       assert.equal(prompt.split(CHECKS).length - 1, 1, 'the section appears once');
       assert.ok(prompt.indexOf(CHECKS) < prompt.indexOf(RUBRIC.trimEnd()));
+      assert.ok(prompt.trimEnd().endsWith(`${CHECKS}\n\n${RUBRIC.trimEnd()}`),
+        'nothing sits between the checks section and the rubric');
       assert.ok(prompt.trimEnd().endsWith(RUBRIC.trimEnd()));
     });
 
