@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spent in the host queue does not, and a stalled run is stopped through
   `remote-runner kill` and recorded `stalled` with `idle_s`.
 
+### Changed
+
+- **A pipeline no longer spends an attempt on a cooling profile.** It reads
+  availability again before every executor and reviewer launch, so a profile
+  that started cooling during the pipeline is skipped, creates no `run` record
+  and is listed under `skipped_cooling`. A route whose remaining profiles are
+  all cooling ends as `no_executor` (executors) or `review_pending` (reviewers),
+  naming the earliest profile to come back.
+
 ### Fixed
 
 - **Every `--host` run record explains its time and any stop.** Refusals before
