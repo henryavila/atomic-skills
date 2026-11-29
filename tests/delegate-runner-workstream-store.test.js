@@ -426,6 +426,9 @@ describe('delegate.py workstream store', () => {
     const missing = ws(['status', '--workstream', 'WS1', '--json']);
     assert.equal(missing.status, 2);
     assert.match(missing.stderr, /not registered/);
+    const invalid = ws(['status', '--workstream', '../escape', '--json']);
+    assert.equal(invalid.status, 2);
+    assert.match(invalid.stderr, /invalid workstream id/);
     const empty = ws(['add', 'inbox', '--id', 'A1', '--title', 't', '--text', 'x']);
     assert.equal(empty.status, 2);
     assert.match(empty.stderr, /no open workstream/);

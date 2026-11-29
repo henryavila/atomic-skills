@@ -42,6 +42,8 @@ def open_candidates(slug):
 def resolve_workstream(slug, explicit):
     ws_id = explicit or os.environ.get("ATOMIC_SKILLS_WORKSTREAM")
     if ws_id:
+        if not _valid_id(ws_id):
+            usage_error("invalid workstream id: use 1 to 64 letters, digits, dots, underscores or hyphens")
         registry = read_registry(slug, ws_id)
         home = registry.get("home") if registry else None
         if not home:
