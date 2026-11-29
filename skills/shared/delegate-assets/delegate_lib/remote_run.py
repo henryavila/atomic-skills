@@ -223,7 +223,7 @@ def _prepare_remote(request):
     request.out_path.mkdir(parents=True, exist_ok=True)
     request.stdout.write_text("", encoding="utf-8")
     request.stderr.write_text("", encoding="utf-8")
-    started = now().isoformat(timespec="microseconds")
+    started = request.pending.get("started") or now().isoformat(timespec="microseconds")
     remote_out = tempfile.NamedTemporaryFile(prefix="delegate-remote-", suffix=".out", delete=False)
     remote_err = tempfile.NamedTemporaryFile(prefix="delegate-remote-", suffix=".err", delete=False)
     remote_out_name, remote_err_name = remote_out.name, remote_err.name
@@ -396,6 +396,14 @@ def _remote_idle_fields(run):
     if not run.stalled or run.progress is None:
         return {}
     return {"idle_s": round(run.progress.idle_s())}
+
+
+def _remote_duration_s(run):
+    """Seconds from the runner taking the run to now, or the executor time as a fallback."""
+    started_t0 = run.request.pending.get("_started_monotonic")
+    if started_t0 is None:
+        return round(run.run_s)
+    return max(0, round(time.monotonic() - started_t0))
 
 
 def _remote_early_stop(run):
@@ -577,6 +585,11 @@ def execute_remote_run(request):
         request.idle_timeout, request.wait_s, request.attempt, request.confirmed, request.allow_peak,
         request.diff_range, request.attachments, request.access_mode, request.host,
         request.prompt, request.stdout, request.stderr, request.last_msg)
+    # The runner starts handling the run here, before any host check or send:
+    # every record of this run, including a refusal, names that moment.
+    started = now()
+    pending["started"] = started.isoformat(timespec="microseconds")
+    pending["_started_monotonic"] = time.monotonic()
     # Checks, sync and pull are each bounded by the timeout plus two minutes.
     active_file, active = new_remote_active(RemoteActiveSpec(
         executor, task_id, project, profile, role, host,
@@ -687,7 +700,7 @@ def _remote_run_record(run, meta, outcome):
         "task": request.task, "role": request.role, "executor": request.executor,
         "model": request.model, "family": request.family,
         "user_confirmed": bool(request.confirmed), "started": run.started,
-        "duration_s": round(run.run_s), "exit_code": outcome.remote_exit,
+        "duration_s": _remote_duration_s(run), "exit_code": outcome.remote_exit,
         "timed_out": run.timed_out, "completed": now().isoformat(timespec="microseconds"),
         "wait_s": round(run.run_s if run.remote_code == 74 else 0, 3),
         "failure": outcome.failure, "peak": run.peak, "base": run.sent[:10],

@@ -1,4 +1,4 @@
-import hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile
+import hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -469,6 +469,9 @@ def _kill_limit(pending, kill_result):
 
 
 def _remote_record_failure(pending, failure, detail=None, **extra):
+    started_t0 = pending.pop("_started_monotonic", None)
+    if started_t0 is not None and "duration_s" not in extra:
+        extra["duration_s"] = max(0, round(time.monotonic() - started_t0))
     kill_result = extra.get("remote_kill") or pending.pop("_remote_kill", None)
     if kill_result:
         extra["remote_kill"] = kill_result
@@ -478,6 +481,8 @@ def _remote_record_failure(pending, failure, detail=None, **extra):
         extra["remote_work_kept"] = work
     for key in [key for key in pending if key.startswith("_")]:
         pending.pop(key)
+    if not pending.get("started"):
+        pending["started"] = now().isoformat(timespec="microseconds")
     pending.update(failure=failure, completed=now().isoformat(timespec="microseconds"), **extra)
     if detail:
         pending["remote_error"] = detail
