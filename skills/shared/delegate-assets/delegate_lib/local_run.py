@@ -39,12 +39,14 @@ from delegate_lib.slots import (
 def _publish_slot(run):
     """Write this run's slot file atomically under the caller's slot lock."""
     setup, identity = run.setup, run.setup.identity
+    method = review_method(identity.family, setup.role, setup.options.review_method)
     run.slot_file = RUNNING / f"{identity.executor}-{setup.task_id}-{run.p.pid}.json"
     run.slot_data = {
         "id": setup.task_id,
         "project": setup.project,
         "profile": identity.profile,
         "role": setup.role,
+        **({"review_method": method} if method else {}),
         "machine": local_machine(),
         **ATTRIBUTION,
         "pid": run.p.pid,

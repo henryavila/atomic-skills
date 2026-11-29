@@ -595,7 +595,7 @@ def execute_remote_run(request):
     # Checks, sync and pull are each bounded by the timeout plus two minutes.
     active_file, active = new_remote_active(RemoteActiveSpec(
         executor, task_id, project, profile, role, host,
-        wait_s + 3 * (timeout + 120) + 600))
+        wait_s + 3 * (timeout + 120) + 600, request.review_method))
     pending["active_token"] = active["token"]
     try:
         publish_remote_active(active_file, active)
