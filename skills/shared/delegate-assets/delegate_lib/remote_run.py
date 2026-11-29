@@ -14,8 +14,9 @@ from delegate_lib.config import (
     REMOTE_RESULT_PREFIX, REMOTE_RUN_MARKER, REMOTE_WORK_MARKER,
 )
 from delegate_lib.core import (
-    append, git, in_peak, now, tree_snapshot,
+    append, git, in_peak, now,
 )
+from delegate_lib.remote_disk import check_remote_disk
 from delegate_lib.failures import (
     FailureInput, agy_denied_permission, classify_failure, review_severity_fields,
 )
@@ -27,6 +28,9 @@ from delegate_lib.remote_protocol import (
     remote_base_rel, remote_checks, remote_cli, remote_delegate_ref, remote_driver_script,
     remote_exec_script, remote_ready, remote_run_marker, remote_runner_cmd, remote_stop,
     remote_work_marker, resolve_remote_access,
+)
+from delegate_lib.remote_staging import (
+    cleanup_remote_staging, remote_tree_snapshot, remote_staging_path, write_remote_staging_owner,
 )
 from delegate_lib.slots import (
     RemoteActiveSpec, exception_reason, new_remote_active, publish_remote_active, remove_remote_active,
@@ -146,9 +150,20 @@ def _stop_remote_process(run):
         _terminate_remote_process(run.process)
 
 
+def _check_remote_host(request):
+    measured_at = time.time()
+    checks = remote_checks(request.host)
+    fix = remote_ready(checks, request.host, request.executor)
+    if fix:
+        raise RemoteError("remote_not_ready", fix)
+    check_remote_disk(request.host, request.cwd, checks, request.pending,
+                      measured_at=measured_at)
+
+
 def _prepare_remote(request):
     """Check the host and build the staging repository, or return the refusal record."""
-    snap0 = tree_snapshot(request.cwd)
+    cleanup_remote_staging(request.cwd)
+    snap0 = remote_tree_snapshot(request.cwd)
     branch = git(request.cwd, "rev-parse", "--abbrev-ref", "HEAD")
     policy = remote_access_policy(request.executor, request.role,
                                   strict=request.access_mode == "strict")
@@ -166,12 +181,9 @@ def _prepare_remote(request):
             request.pending, "remote_not_ready",
             "remote-runner not found; install it or set DELEGATE_REMOTE_RUNNER")
     try:
-        checks = remote_checks(request.host)
+        _check_remote_host(request)
     except RemoteError as exc:
         return _remote_record_failure(request.pending, exc.failure, exc.detail)
-    fix = remote_ready(checks, request.host, request.executor)
-    if fix:
-        return _remote_record_failure(request.pending, "remote_not_ready", fix)
 
     peak = in_peak() and request.family == "deepseek"
     if peak:
@@ -185,7 +197,8 @@ def _prepare_remote(request):
     # Ship a dedicated repository that holds only the bundle and the run files.
     # Syncing the worktree would also send every untracked and ignored file,
     # including .env* (remote-runner's includeIgnored default).
-    staging = Path(request.cwd) / f".delegate-remote-stage-{digest}"
+    run_token = os.urandom(8).hex()
+    staging = remote_staging_path(request.cwd, digest, run_token)
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
     try:
@@ -195,6 +208,7 @@ def _prepare_remote(request):
         return _remote_record_failure(
             request.pending, "remote_error",
             f"cannot prepare the remote staging repository: {exc}")
+    write_remote_staging_owner(staging)
     stage = staging / ".git" / "delegate" / digest
     local_res = staging / f"{REMOTE_RESULT_PREFIX}{digest}"
     stage.mkdir(parents=True, exist_ok=True)
@@ -216,7 +230,7 @@ def _prepare_remote(request):
                      default_base=default_base, peak=peak, sent=sent, digest=digest,
                      staging=staging, stage=stage, local_res=local_res, bundle=bundle,
                      started=started, remote_out=remote_out_name, remote_err=remote_err_name,
-                     run_token=os.urandom(8).hex())
+                     run_token=run_token)
 
 
 def _stage_remote_payload(run):
@@ -614,7 +628,7 @@ def _remote_outcome(run, meta):
     # The pulled result directory lives in the synced staging repository;
     # remove it before snapshotting, or it would look like executor dirt.
     _cleanup_remote_local(run.staging)
-    snap1 = tree_snapshot(request.cwd)
+    snap1 = remote_tree_snapshot(request.cwd)
     head1 = snap1[0]
     review_output = None
     if request.role == "review":
@@ -662,6 +676,10 @@ def _remote_run_record(run, meta, outcome):
         "send_s": round(run.send_s, 3), "run_s": round(run.run_s, 3),
         "fetch_s": round(run.fetch_s, 3), **request.input_sizes,
     }
+    if request.pending.get("remote_gc"):
+        rec["remote_gc"] = request.pending["remote_gc"]
+    if request.pending.get("remote_free_mb") is not None:
+        rec["remote_free_mb"] = request.pending["remote_free_mb"]
     if request.pending.get("active_token"):
         rec["active_token"] = request.pending["active_token"]
     if outcome.failure == "permission_denied":

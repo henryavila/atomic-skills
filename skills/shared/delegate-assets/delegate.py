@@ -21,6 +21,7 @@ Subcommands:
   route     print the executor route and the review routes for a role, with the
             profiles that can run now first and the limits still in force.
   profiles  list configured profiles and whether each executor CLI is available.
+  remote-gc     free what old remote checkouts hold on a host (with --host).
   remote-clean  remove a remote task checkout, its kept copies and run files (with --host).
 
 The log is one JSONL file shared by every project and agent on this machine:
@@ -47,6 +48,7 @@ from delegate_lib.checkpoint import (
     output_tail, CheckpointSpec, write_checkpoint, find_resume,
 )
 from delegate_lib.config import (
+    REMOTE_GC_DEFAULT_AGE_S,
     HOME, LOG, RUNNING, RUNNING_REMOTE, REMOTE_ACTIVE_FALLBACK_S,
     PAUSED, PENDING, NO_CAPACITY, DEFAULT_PEAK_WINDOWS, CODEX_MODEL,
     FLASH_MODEL, MUSE_MODEL, OPENCODE_MODELS, OPENCODE_FAMILIES, TRAINS_ON_REQUESTS,
@@ -125,8 +127,11 @@ from delegate_lib.remote_protocol import (
     safe_remote_name, remote_task_dir, remote_base_rel, remote_delegate_ref, _shell_remote_var,
     remote_exec_script, RemoteDriverScript, _driver_header, _driver_run_id, _driver_checkout,
     _driver_execute, remote_driver_script, remote_run_marker, remote_work_marker, remote_kill,
-    remote_stop, _kill_limit, _remote_record_failure, _copy_result, cmd_remote_clean,
+    remote_stop, _kill_limit, _remote_record_failure, _copy_result,
 )
+from delegate_lib.remote_clean import cmd_remote_clean
+from delegate_lib.remote_gc import cmd_remote_gc
+from delegate_lib.process import age_arg
 from delegate_lib.remote_run import (
     execute_remote_run, _execute_remote_run, _remote_failure, _remote_outcome, _remote_run_record,
     _remote_result, RemoteRunRequest, MergeOutcome, RemoteOutcome, RemoteRun,
@@ -373,6 +378,28 @@ def add_remote_clean_parser(sub):
     p_clean.set_defaults(f=cmd_remote_clean)
 
 
+def add_remote_gc_parser(sub):
+    p_gc = sub.add_parser("remote-gc")
+    p_gc.add_argument("--host", required=True)
+    p_gc.add_argument("--project")
+    p_gc.add_argument("--older-than", type=age_arg, default=REMOTE_GC_DEFAULT_AGE_S,
+                      help="remove a checkout untouched for this long, default 7d "
+                           "(seconds, or a number with a unit: 7d, 300, 90m, 2h)")
+    p_gc.add_argument("--include-dirty", action="store_true",
+                      help="also remove an old checkout that still has uncommitted changes")
+    p_gc.add_argument("--dry-run", action="store_true",
+                      help="report the action each checkout would get; change nothing")
+    p_gc.add_argument("--cwd", default=".")
+    p_gc.add_argument("--wait", type=duration_arg, default=3600,
+                      help="how long to wait for capacity, default 60m "
+                           "(seconds, or a number with a unit: 300, 300s, 90m, 2h)")
+    p_gc.add_argument("--timeout", type=duration_arg, default=2 * 3600,
+                      help="cap on the host run, default 2h "
+                           "(seconds, or a number with a unit: 300, 300s, 90m, 2h)")
+    p_gc.set_defaults(f=cmd_remote_gc)
+
+
+
 def install_signal_handlers():
     def interrupted(signum, frame):
         raise SystemExit(128 + signum)
@@ -416,6 +443,7 @@ def main():
     add_route_parser(sub)
     add_profiles_parser(sub)
     add_remote_clean_parser(sub)
+    add_remote_gc_parser(sub)
     install_signal_handlers()
     a = ap.parse_args()
     normalize_timeout_args(a)

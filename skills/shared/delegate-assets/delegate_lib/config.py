@@ -15,6 +15,11 @@ REMOTE_ACTIVE_FALLBACK_S = 24 * 3600
 PAUSED = HOME / "delegate" / "PAUSED"
 # One file per pipeline whose review could not run yet: <project>/<id>.json.
 PENDING = HOME / "delegate" / "pending"
+REMOTE_MIN_FREE_GB_DEFAULT = 20
+REMOTE_GC_INTERVAL_DEFAULT = 24 * 3600
+REMOTE_GC_AUTO_CAP_S = 20 * 60
+REMOTE_GC_DEFAULT_AGE_S = 7 * 24 * 3600
+REMOTE_GC_STAMPS = HOME / "delegate" / "remote-gc"
 # A review attempt that ended this way says nothing about the work: the reviewer
 # never read it. A route that ends only in these is pending, not failed.
 NO_CAPACITY = ("provider_limit", "slot_timeout")
