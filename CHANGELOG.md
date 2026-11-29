@@ -7,8 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Delegate stops a stalled remote run.** `--idle-timeout` now applies to
+  `--host` runs: output streamed back from the host counts as progress, time
+  spent in the host queue does not, and a stalled run is stopped through
+  `remote-runner kill` and recorded `stalled` with `idle_s`.
+
+### Changed
+
+- **A pipeline no longer spends an attempt on a cooling profile.** It reads
+  availability again before every executor and reviewer launch, so a profile
+  that started cooling during the pipeline is skipped, creates no `run` record
+  and is listed under `skipped_cooling`. A route whose remaining profiles are
+  all cooling ends as `no_executor` (executors) or `review_pending` (reviewers),
+  naming the earliest profile to come back.
+
 ### Fixed
 
+- **Every `--host` run record explains its time and any stop.** Refusals before
+  the executor ran (`dirty_worktree`, `remote_not_ready`, `slot_timeout`, sync
+  errors) now carry `started` and a `duration_s` that covers the whole attempt,
+  every stop records its `remote_kill` result, and a `runner_lost` record keeps
+  the detection delay in `detected_after_s` with `executor_ended: "unknown"`
+  instead of presenting it as executor time.
 - **2.5.0 reaches npm.** The stage workflow now prepares the Python tools its
   test step needs, and a maintainer can start it by hand for that version.
 - **The npm stage workflow tells "not published" from "could not ask".** The

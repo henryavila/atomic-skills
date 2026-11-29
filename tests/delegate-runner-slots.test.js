@@ -1064,4 +1064,25 @@ assert rec['base'] == d.git(${JSON.stringify(repoDir)}, 'rev-parse', 'HEAD')[:10
 `, { DELEGATE_MAX_OPENCODE: '1' });
     assert.equal(res.status, 0, res.stderr);
   });
+
+  it('R12 a remote runner_lost record separates detection time from executor time', () => {
+    const res = pythonHarness(`
+started = (d.now() - d.dt.timedelta(seconds=5)).isoformat(timespec='microseconds')
+slot = {
+    'id': 'LOST-RMT', 'project': 'repo', 'profile': 'flash', 'role': 'implement',
+    'machine': 'devbox', 'started': started, 'token': 'feedfacefeedface',
+    'runner_pid': 999999, 'runner_start': 'darwin:1:1',
+}
+path = d.RUNNING_REMOTE / 'opencode-LOST-RMT-feedfacefeedface.json'
+d.record_lost_runner(path, slot, remote=True)
+rec = json.loads(d.LOG.read_text().splitlines()[-1])
+assert rec['failure'] == 'runner_lost', rec
+assert rec['started'] == started, rec
+assert isinstance(rec['completed'], str) and rec['completed'], rec
+assert rec['duration_s'] >= 4, rec
+assert rec['detected_after_s'] == rec['duration_s'], rec
+assert rec['executor_ended'] == 'unknown', rec
+`);
+    assert.equal(res.status, 0, res.stderr);
+  });
 });

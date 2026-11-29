@@ -73,6 +73,10 @@ describe('delegate.py remote host', () => {
       DELEGATE_PEAK_WINDOWS: '',
       // These tests drive the run itself; the daily collection has its own suite.
       DELEGATE_REMOTE_GC_INTERVAL: '0',
+      // A remote-runner that started this test must not name its own run as
+      // this fake run's id; the fake driver relies on its own record.
+      REMOTE_RUNNER_RUN_ID: undefined,
+      REMOTE_RUNNER_REMOTE_STATE: undefined,
       DELEGATE_REMOTE_RUNNER: remote.path,
       FAKE_REMOTE_ROOT: remote.root,
       FAKE_REMOTE_ARGV_LOG: remote.argvLog,
@@ -123,6 +127,23 @@ describe('delegate.py remote host', () => {
     };
     walk(dir);
     return found;
+  }
+
+  // Every --host record names when the runner began handling the run and how
+  // long it handled it, whatever path it took.
+  function assertRemoteTiming(rec) {
+    assert.equal(typeof rec.started, 'string', JSON.stringify(rec));
+    assert.ok(!Number.isNaN(Date.parse(rec.started)), JSON.stringify(rec));
+    assert.equal(typeof rec.completed, 'string', JSON.stringify(rec));
+    const elapsed = (Date.parse(rec.completed) - Date.parse(rec.started)) / 1000;
+    assert.ok(elapsed >= 0, JSON.stringify(rec));
+    assert.ok(Math.abs(rec.duration_s - elapsed) <= 1.5,
+      `duration_s ${rec.duration_s} must cover started→completed ${elapsed}: ${JSON.stringify(rec)}`);
+  }
+
+  function assertRemoteStop(rec) {
+    assert.ok(['ok', 'failed', 'no_id'].includes(rec.remote_kill),
+      `a stop must record what the host confirmed: ${JSON.stringify(rec)}`);
   }
 
   it('R01 runs agy against the antigravity integration id', () => {
@@ -290,6 +311,64 @@ describe('delegate.py remote host', () => {
     assert.equal(rec.timed_out, true);
     const killed = readFileSync(remote.killLog, 'utf8').trim();
     assert.match(killed, /^[0-9a-f-]{36}$/);
+  });
+
+  it('R08 stops a silent remote executor at the idle limit and records stalled', () => {
+    const before = Date.now();
+    const res = runDelegate(runArgs(['--idle-timeout', '0.5', '--timeout', '30']),
+      remoteEnv({ FAKE_SLEEP: '120', FAKE_STDOUT: 'started the work\n' }));
+    assert.equal(res.status, 1, res.stderr);
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(rec.failure, 'stalled', JSON.stringify(rec));
+    assert.equal(rec.timed_out, false);
+    assert.ok(rec.idle_s >= 0.5, JSON.stringify(rec));
+    assert.equal(rec.remote_kill, 'ok', JSON.stringify(rec));
+    assert.match(readFileSync(remote.killLog, 'utf8'), /^[0-9a-f-]{36}$/m);
+    assert.ok(Date.now() - before < 20000, 'the idle limit, not the time cap, ended the run');
+  });
+
+  it('R09 keeps a remote executor that prints past the idle limit', () => {
+    const res = runDelegate(runArgs(['--idle-timeout', '1']),
+      remoteEnv({ FAKE_TICKS: '20:0.25' }));
+    assert.equal(res.status, 0, res.stderr);
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(rec.failure, 'none', JSON.stringify(rec));
+    assert.equal(rec.idle_s, undefined);
+    assert.ok(rec.duration_s >= 4, `the run outlasted the idle limit: ${rec.duration_s}`);
+  });
+
+  it('R10 does not count time in the host queue against the idle limit', () => {
+    const started = Date.now();
+    const res = runDelegate(runArgs(['--idle-timeout', '0.5']),
+      remoteEnv({ FAKE_REMOTE_QUEUE_MS: '2000' }));
+    assert.equal(res.status, 0, res.stderr);
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(rec.failure, 'none', JSON.stringify(rec));
+    assert.equal(rec.idle_s, undefined);
+    assert.ok(rec.run_s >= 2, `run_s should include the queue: ${rec.run_s}`);
+    assert.ok(Date.now() - started < 20000);
+  });
+
+  it('R10 starts the idle clock only when the host reports the run active', () => {
+    const res = runDelegate(runArgs(['--idle-timeout', '0.5', '--timeout', '20']),
+      remoteEnv({ FAKE_REMOTE_QUEUE_MS: '2000', FAKE_TICKS: '4:0.25', FAKE_SLEEP: '120' }));
+    assert.equal(res.status, 1, res.stderr);
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(rec.failure, 'stalled', JSON.stringify(rec));
+    assert.equal(rec.timed_out, false);
+    assert.ok(rec.idle_s >= 0.5, JSON.stringify(rec));
+    assert.equal(rec.remote_kill, 'ok', JSON.stringify(rec));
+    assert.ok(rec.run_s >= 3, `queue, work and idle all count in run_s: ${rec.run_s}`);
+  });
+
+  it('R11 keeps today behaviour with --idle-timeout 0: only the time cap ends a hang', () => {
+    const res = runDelegate(runArgs(['--idle-timeout', '0', '--timeout', '2']),
+      remoteEnv({ FAKE_SLEEP: '120', FAKE_STDOUT: 'started the work\n' }));
+    assert.equal(res.status, 1, res.stderr);
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(rec.failure, 'timeout', JSON.stringify(rec));
+    assert.equal(rec.timed_out, true);
+    assert.equal(rec.idle_s, undefined);
   });
 
   it('R02 kills only the run identified by this run marker, never the first new id', async () => {
@@ -815,5 +894,162 @@ print(d.process_identity(${Number(pid)}))
     const records = readLogRecords(atomicHome);
     assert.deepEqual(records.map(r => r.failure), ['none', 'slot_timeout', 'runner_lost']);
     assert.equal(records[2].active_token, 'feedfacefeedface');
+  });
+
+  // --- every failure path still names its start, its duration and any stop ---
+
+  it('R12 records a start and a duration for a dirty_worktree refusal', () => {
+    writeFileSync(join(repoDir, 'dirty.txt'), 'x\n');
+    const res = runDelegate(runArgs(), remoteEnv());
+    assert.equal(res.status, 1, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.failure, 'dirty_worktree');
+    assertRemoteTiming(rec);
+    assert.equal(rec.remote_kill, undefined, 'nothing was sent, so nothing was stopped');
+  });
+
+  it('R12 records a start and a duration for a remote_not_ready refusal', () => {
+    const doctor = {
+      host: 'devbox', result: 'doctor-failed',
+      checks: [
+        { id: 'connection', status: 'ok', detail: 'ssh=devbox' },
+        { id: 'integration-opencode', status: 'fail', detail: 'missing; run remote-runner provision --apply' },
+        { id: 'integration-opencode-auth', status: 'skip', detail: 'cannot be checked' },
+      ],
+    };
+    const res = runDelegate(runArgs(), remoteEnv({
+      FAKE_REMOTE_DOCTOR_JSON: JSON.stringify(doctor),
+    }));
+    assert.equal(res.status, 1, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.failure, 'remote_not_ready');
+    assertRemoteTiming(rec);
+    assert.equal(rec.remote_kill, undefined, 'nothing was sent, so nothing was stopped');
+  });
+
+  it('R12 records a start and a duration for a slot_timeout from the host', () => {
+    const res = runDelegate(runArgs(), remoteEnv({ FAKE_REMOTE_BUSY: '1' }));
+    assert.equal(res.status, 1, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.failure, 'slot_timeout');
+    assertRemoteTiming(rec);
+    assert.equal(rec.remote_kill, undefined, 'the host refused before the command started');
+  });
+
+  it('R12 records the stop when --wait expires in the host queue', () => {
+    const res = runDelegate(runArgs(['--wait', '1', '--timeout', '30']),
+      remoteEnv({ FAKE_REMOTE_QUEUE_MS: '4000' }));
+    assert.equal(res.status, 1, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.failure, 'slot_timeout');
+    assertRemoteTiming(rec);
+    assertRemoteStop(rec);
+  });
+
+  it('R12 records a start and the full duration for a sync error', () => {
+    const res = runDelegate(runArgs(), remoteEnv({
+      FAKE_REMOTE_SYNC_FAIL: '1',
+      FAKE_REMOTE_SYNC_SLEEP_MS: '1200',
+    }));
+    assert.equal(res.status, 1, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.failure, 'remote_error');
+    assert.match(rec.remote_error, /sync failed by test/);
+    assertRemoteTiming(rec);
+    assert.ok(rec.duration_s >= 1,
+      `the duration covers the time before the executor: ${JSON.stringify(rec)}`);
+    assert.equal(rec.remote_kill, undefined, 'nothing was sent, so nothing was stopped');
+  });
+
+  it('R12 records a start, the full duration and the stop on timeout', () => {
+    const res = runDelegate(runArgs(['--timeout', '1']), remoteEnv({ FAKE_SLEEP: '30' }));
+    assert.equal(res.status, 1, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.failure, 'timeout');
+    assert.equal(rec.timed_out, true);
+    assertRemoteTiming(rec);
+    assertRemoteStop(rec);
+  });
+
+  it('R12 records a start, the full duration and the stop at the idle limit', () => {
+    const res = runDelegate(runArgs(['--idle-timeout', '0.5', '--timeout', '30']),
+      remoteEnv({ FAKE_SLEEP: '120', FAKE_STDOUT: 'started the work\n' }));
+    assert.equal(res.status, 1, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.failure, 'stalled');
+    assertRemoteTiming(rec);
+    assertRemoteStop(rec);
+  });
+
+  it('R12 records a start, the full duration and the stop when a signal stops the run', async () => {
+    const ready = join(root, 'ready');
+    const release = join(root, 'release');
+    const run = runDelegateAsync(runArgs(), remoteEnv({
+      FAKE_READY_FILE: ready, FAKE_WAIT_FILE: release, FAKE_WAIT_TIMEOUT: '120',
+    }));
+    try {
+      await waitFor(() => existsSync(ready), 60000, 'remote executor start');
+      run.child.kill('SIGTERM');
+      const res = await run.done;
+      assert.notEqual(res.status, 0, res.stderr);
+      const rec = readLogRecords(atomicHome).at(-1);
+      assert.equal(rec.failure, 'interrupted');
+      assertRemoteTiming(rec);
+      assertRemoteStop(rec);
+    } finally {
+      endRemoteRun(run, release);
+    }
+  });
+
+  it('R12 records a start, the full duration and the stop when the runner loses its parent', async () => {
+    const ready = join(root, 'ready');
+    const runnerPidFile = join(root, 'orphan-runner.pid');
+    const parentScript = `
+import pathlib, subprocess, sys, time
+runner = subprocess.Popen([
+    sys.executable, ${JSON.stringify(DELEGATE_PY)}, 'run', '--id', 'RMT-ORPHAN',
+    '--task', 'remote orphan', '--role', 'implement', '--profile', 'flash',
+    '--cwd', ${JSON.stringify(repoDir)}, '--card', ${JSON.stringify(cardPath)},
+    '--out', ${JSON.stringify(outDir)}, '--confirmed', '--host', 'devbox',
+], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+pathlib.Path(${JSON.stringify(runnerPidFile)}).write_text(str(runner.pid))
+time.sleep(60)
+`;
+    const parent = spawn(PYTHON3, ['-c', parentScript], {
+      env: { ...process.env, ...remoteEnv({ FAKE_READY_FILE: ready, FAKE_SLEEP: '60' }) },
+      detached: true, stdio: 'ignore',
+    });
+    let runnerPid;
+    try {
+      await waitFor(() => existsSync(ready) && existsSync(runnerPidFile),
+        60000, 'remote executor start');
+      runnerPid = Number(readFileSync(runnerPidFile, 'utf8'));
+      process.kill(parent.pid, 'SIGKILL');
+      await waitFor(() => {
+        try {
+          return readLogRecords(atomicHome).some(rec =>
+            rec.id === 'RMT-ORPHAN' && rec.failure === 'orphaned');
+        } catch {
+          return false;
+        }
+      }, 20000, 'orphaned remote record');
+      const rec = readLogRecords(atomicHome).find(item => item.id === 'RMT-ORPHAN');
+      assertRemoteTiming(rec);
+      assertRemoteStop(rec);
+    } finally {
+      try { process.kill(parent.pid, 'SIGKILL'); } catch { /* already gone */ }
+      if (runnerPid) {
+        try { process.kill(runnerPid, 'SIGKILL'); } catch { /* already gone */ }
+      }
+      const runsDir = join(remote.home, '.local/state/remote-runner/runs');
+      try {
+        for (const name of readdirSync(runsDir)) {
+          const pid = Number(readFileSync(join(runsDir, name), 'utf8').split('\n')[0]);
+          if (pid > 1) {
+            try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
+          }
+        }
+      } catch { /* the run never started */ }
+    }
   });
 });
