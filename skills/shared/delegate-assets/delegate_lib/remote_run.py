@@ -68,6 +68,7 @@ class RemoteRunRequest:
     stderr: Path
     last_msg: Path
     pipeline_step: Optional[int] = None
+    review_method: str = "first"
 
 
 @dataclass
@@ -697,7 +698,7 @@ def _remote_run_record(run, meta, outcome):
             f"remote-runner kill did not confirm a stop ({run.kill_result}); "
             f"check `remote-runner runs --host {request.host}` on the host")
     variant = model_variant(request.model, request.role)
-    method = review_method(request.family, request.role)
+    method = review_method(request.family, request.role, request.review_method)
     rec = {
         "kind": "run", "id": request.task_id, "project": request.project,
         "task": request.task, "role": request.role, "executor": request.executor,

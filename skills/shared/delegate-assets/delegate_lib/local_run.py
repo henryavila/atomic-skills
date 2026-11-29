@@ -238,7 +238,7 @@ def _local_run_record(task, role, run, outcome):
     """Build the run record of a finished local run, in the log's key order."""
     setup, identity, options = run.setup, run.setup.identity, run.setup.options
     variant = model_variant(identity.model, role)
-    method = review_method(identity.family, role)
+    method = review_method(identity.family, role, options.review_method)
     rec = {
         "kind": "run", "id": setup.task_id, "project": setup.project,
         "task": task, "role": role, "executor": identity.executor, "model": identity.model,

@@ -56,6 +56,9 @@ class RunOptions:
     wait_s: float = 3600
     attempt: int = 1
     pipeline_step: Optional[int] = None
+    # Which reviewed method this run uses; a pipeline's second pass asks for
+    # "second". Not a CLI flag of `run`.
+    review_method: str = "first"
     confirmed: bool = False
     allow_peak: bool = False
     diff_range: Optional[str] = None
@@ -210,7 +213,7 @@ def _prepare_run_paths(task, role, options, identity, prompt):
     orphans = {"found": 0, "killed": 0, "sample": [],
                "tracked": False, "polls": 0, "method": tracker.method}
     variant = model_variant(identity.model, role)
-    method = review_method(identity.family, role)
+    method = review_method(identity.family, role, options.review_method)
     # A refused input or a queue timeout has an audit record, but no child snapshot.
     pending = {
         "kind": "run", "id": task_id, "project": prompt.project, "task": task, "role": role,
@@ -311,7 +314,7 @@ def _prepare_prompt(task_id, role, options, identity):
     if (role == "review" and EXECUTOR_FLAGS.get(identity.executor, {}).get("requires_review_diff")
             and not options.diff_range):
         usage_error(f"{identity.executor} review requires --diff-range; the runner attaches the exact diff")
-    method = review_method(identity.family, role)
+    method = review_method(identity.family, role, options.review_method)
     card_content, input_sizes, input_failure = compose_prompt(
         options.card, options.attachments, options.diff_range, cwd, options.diff_exclude,
         before_diff=REVIEW_METHODS[identity.family][method] if method else "")
@@ -365,4 +368,4 @@ def _dispatch_remote(task, role, setup):
         options.wait_s, setup.attempt,
         options.confirmed, options.allow_peak, options.diff_range, options.attachments,
         options.access_mode, options.host, setup.prompt, setup.stdout, setup.stderr,
-        setup.last_msg, options.pipeline_step))
+        setup.last_msg, options.pipeline_step, options.review_method))

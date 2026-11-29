@@ -338,11 +338,12 @@ Pass 2: for each hypothesis open the code, follow it, and write `H<n> CONFIRMED 
 }}
 
 
-def review_method(family, role):
-    """The method a review by this family uses, or None when it has none."""
+def review_method(family, role, method="first"):
+    """The method a review by this family uses, or None when it has none. A
+    pipeline's second pass asks for `second`; every other review runs `first`."""
     if role != "review" or family not in REVIEW_METHODS:
         return None
-    return "first"
+    return method
 
 
 # The first sentence of every card (card-template.md, review-card-template.md),

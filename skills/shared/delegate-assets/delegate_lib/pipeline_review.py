@@ -7,7 +7,7 @@ from delegate_lib.availability import (
     availability,
 )
 from delegate_lib.config import (
-    CLAUDE_REVIEW, MODELS, NO_CAPACITY, OVER_MODEL_CAP, REVIEW_RETRY,
+    CLAUDE_REVIEW, MODELS, NO_CAPACITY, OVER_MODEL_CAP, REVIEW_METHODS, REVIEW_RETRY,
 )
 from delegate_lib.core import (
     append, git, tree_snapshot,
@@ -27,7 +27,7 @@ from delegate_lib.review_routes import (
     first_reviewer_back,
 )
 from delegate_lib.review_summary import (
-    conclude, final_lines, fix_record, fix_step_lines, review_findings,
+    conclude, final_lines, fix_record, fix_step_lines, merge_reviews, review_findings,
     review_pipeline_fields, reviewer_ran_line, reviews_summary,
 )
 from delegate_lib.severity_data import (
@@ -73,6 +73,7 @@ def run_pipeline_review(st):
         if st.review_rec["failure"] == "none":
             st.reviewer_profile = profile
             st.outcome = "reviewed"
+            review_second_pass(st, profile, review_card_copy, gated_snapshot)
         else:
             st.error = st.review_rec["failure"] + (
                 f": {st.review_rec['hint']}" if st.review_rec.get("hint") else "")
@@ -91,11 +92,47 @@ def run_pipeline_review(st):
     st.error = review_exhausted_error(tried, skipped_reviewers, st.skipped_cooling_review)
 
 
+def review_second_pass(st, profile, review_card_copy, gated_snapshot):
+    """Run the reviewer's other method once more and merge the two answers.
+
+    Only a family with a `second` text runs again. The second pass reads the
+    same card, diff range and attachments, and may not change the tree either.
+    A second pass that ends with any failure leaves the first answer alone and
+    only records `review_passes: 1` and the failure line."""
+    family = MODELS[profile][2]
+    if "second" not in REVIEW_METHODS.get(family, {}):
+        return
+    st.second_review_rec = pipeline_attempt(st, StepRequest(
+        profile, "review", str(review_card_copy),
+        diff_range=f"{st.base_commit}...{gated_snapshot[0]}",
+        attachments=[st.a.card, *st.a.review_attach],
+        review_method="second"))
+    if tree_snapshot(st.cwd) != gated_snapshot:
+        st.error = "review_wrote: tree changed after gate"
+        st.outcome = "no_reviewer"
+        return
+    if st.second_review_rec["failure"] != "none":
+        st.review_passes = 1
+        st.review_second_line = f"- second review pass: {attempt_failure(st.second_review_rec)}"
+        return
+    st.review_passes = 2
+    st.review_merged = st.attempt_root / "review-merged.md"
+    added, repeated = merge_reviews(
+        st.review_rec.get("last_message") or st.review_rec["stdout"],
+        st.second_review_rec.get("last_message") or st.second_review_rec["stdout"],
+        st.review_merged)
+    st.review_second_line = (f"- second review pass: {added} finding(s) added, "
+                             f"{repeated} left out as repeated")
+
+
 def pipeline_fix_round(st):
     """Read the finished review and run the one fix round when it has a major."""
     if st.outcome != "reviewed":
         return
-    st.review_file = st.review_rec.get("last_message") or st.review_rec["stdout"]
+    # The merged answer of the two passes, when there was a second one, is the
+    # review every later step reads.
+    st.review_file = (st.review_merged if st.review_merged and Path(st.review_merged).is_file()
+                      else st.review_rec.get("last_message") or st.review_rec["stdout"])
     st.review = review_findings(st.review_file)
     # Every decision after the review reads the counts computed from the
     # lines: only a computed major opens the one fix round.
@@ -195,6 +232,8 @@ def pipeline_summary(st, c, head):
         lines.append("- executor exited with an error after committing; the tree was clean, "
                      "so the gate and the review ran. Read its stderr before trusting the result.")
     lines += pipeline_attempt_lines(st.attempts, _reviewer_ran(st.review_rec))
+    if st.review_second_line:
+        lines.append(st.review_second_line)
     lines.append(pipeline_gate_line(st))
     fix_lines = fix_step_lines(st.fix, st.a.gate)
     lines += fix_lines
@@ -229,6 +268,7 @@ def pipeline_record(st, c, head, summary_file):
         "gate_exit": st.gate_exit, "gate_timed_out": st.gate_timed_out,
         "gate_duration_s": st.gate_duration_s,
         "auto_committed": st.auto_committed, "findings": findings, "review_rounds": c["rounds"],
+        **({"review_passes": st.review_passes} if st.review_passes is not None else {}),
         "duration_s": round(time.monotonic() - st.t0), "base": st.base_commit, "head": head,
         "failed_step": failed_step,
         "error": st.error, "attempts": st.attempts, "summary": str(summary_file),
