@@ -90,6 +90,18 @@ stdin_file = os.environ.get("FAKE_STDIN_FILE")
 if stdin_file:
     pathlib.Path(stdin_file).write_text(stdin_content)
 
+# A pipeline step's prompt arrives as stdin (codex, agy, claude) or as one
+# argv element (opencode). A rule whose text the prompt carries overrides the
+# fake's answer, so a test can answer by what the runner asked.
+prompt_rules = os.environ.get("FAKE_PROMPT_RULES")
+if prompt_rules:
+    prompt_seen = stdin_content + "\\n" + " ".join(sys.argv)
+    for rule in json.loads(prompt_rules):
+        if rule.get("contains") and rule["contains"] in prompt_seen:
+            for key, value in rule.get("env", {}).items():
+                os.environ[key] = str(value)
+            break
+
 git_global_file = os.environ.get("FAKE_GIT_GLOBAL_FILE")
 if git_global_file:
     listed = subprocess.run(["git", "config", "--global", "--list"], capture_output=True, text=True)
