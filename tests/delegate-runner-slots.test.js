@@ -1065,6 +1065,31 @@ assert rec['base'] == d.git(${JSON.stringify(repoDir)}, 'rev-parse', 'HEAD')[:10
     assert.equal(res.status, 0, res.stderr);
   });
 
+  it('R13 a published slot and active file name the method of their review pass', () => {
+    const res = pythonHarness(`
+class P: pid = os.getpid()
+setup = type('Setup', (), {})()
+setup.task_id = 'SLOT-METHOD'
+setup.project = 'repo'
+setup.role = 'review'
+setup.options = type('Options', (), {'review_method': 'second'})()
+setup.identity = type('Identity', (), {
+    'executor': 'opencode', 'profile': 'muse-review', 'family': 'meta'})()
+run = type('Run', (), {})()
+run.setup, run.p, run.slot_file, run.slot_data = setup, P(), None, None
+run.started = d.now().isoformat(timespec='microseconds')
+d.RUNNING.mkdir(parents=True)
+d._publish_slot(run)
+data = json.loads(run.slot_file.read_text())
+assert data['review_method'] == 'second', data
+path, active = d.new_remote_active(d.RemoteActiveSpec(
+    'opencode', 'SLOT-METHOD', 'repo', 'muse-review', 'review', 'devbox', 60, 'second'))
+assert active['review_method'] == 'second', active
+assert not path.exists(), 'new_remote_active writes nothing'
+`);
+    assert.equal(res.status, 0, res.stderr);
+  });
+
   it('R12 a remote runner_lost record separates detection time from executor time', () => {
     const res = pythonHarness(`
 started = (d.now() - d.dt.timedelta(seconds=5)).isoformat(timespec='microseconds')

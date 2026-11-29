@@ -266,6 +266,15 @@ spec.loader.exec_module(d)
     assert.equal('review_method' in records.find((r) => r.id === 'LOST-METHOD-IMPL'), false);
   });
 
+  it('records the second method on a lost second review pass', () => {
+    lostRunnerRecord({
+      id: 'LOST-SECOND', project: 'proj', role: 'review', profile: 'muse-review',
+      started: '2026-11-29T10:00:00+00:00', machine: 'here', review_method: 'second',
+    });
+    const records = readLogRecords(atomicHome);
+    assert.equal(records.find((r) => r.id === 'LOST-SECOND').review_method, 'second');
+  });
+
   it('records the method on a Muse review refused before the executor starts', () => {
     const hugeCard = join(root, 'huge-review-card.md');
     writeFileSync(hugeCard, '# Review VARIANT-BIG\n' + 'x'.repeat(140 * 1024) + '\n');
