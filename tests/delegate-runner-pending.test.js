@@ -26,6 +26,13 @@ import {
   readLogRecords,
 } from './helpers/delegate-runner-kit.js';
 
+const RUBRIC = readFileSync(join(REPO_ROOT, 'skills/shared/delegate-assets/severity-rubric.md'), 'utf8');
+// The section every review prompt carries immediately before the rubric; its
+// exact text is pinned in tests/delegate-runner-severity-run.test.js.
+const REVIEW_CHECKS = execFileSync(PYTHON3, ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); '
+  + 'from delegate_lib.config import REVIEW_CHECKS; sys.stdout.write(REVIEW_CHECKS)',
+  join(REPO_ROOT, 'skills/shared/delegate-assets')], { encoding: 'utf8' });
+
 describe('delegate.py pending reviews', () => {
   let root;
   let atomicHome;
@@ -181,6 +188,23 @@ describe('delegate.py pending reviews', () => {
     const stdin = readFileSync(join(seqDir, 'stdin_1.txt'), 'utf8');
     assert.match(stdin, /feature\.txt/);
     assert.match(stdin, /Implement feature X/);
+  });
+
+  it('gives the resumed review the checks section and the summary the reviewer ran line', () => {
+    leavePending();
+    const answer = 'RAN | npm run test:delegate | exit 0, 231 tests pass\n' + REVIEW;
+    const res = runDelegate(['review-pending', '--id', 'P1', '--confirmed'],
+      steps([LIMIT, { FAKE_STDOUT: answer, FAKE_LAST_MESSAGE: answer }]));
+    assert.equal(res.status, 0, res.stderr);
+    const reviewRun = readLogRecords(atomicHome)
+      .filter((rec) => rec.kind === 'run' && rec.role === 'review').at(-1);
+    assert.equal(reviewRun.failure, 'none');
+    assert.deepEqual(reviewRun.review_ran, ['npm run test:delegate']);
+    const prompt = readFileSync(reviewRun.prompt, 'utf8');
+    assert.equal(prompt.split(REVIEW_CHECKS).length - 1, 1, 'the section appears once');
+    assert.ok(prompt.trimEnd().endsWith(`${REVIEW_CHECKS}\n${RUBRIC.trimEnd()}`),
+      'nothing sits between the checks section and the rubric');
+    assert.match(summary(), /^- reviewer ran: 1 command$/m);
   });
 
   it('review-pending keeps the file when the reviewers are still out', () => {

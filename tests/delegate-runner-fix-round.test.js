@@ -1,5 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -13,6 +14,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   REPO_ROOT,
+  PYTHON3,
   git,
   initGitRepo,
   makeFakeBin,
@@ -25,6 +27,11 @@ import {
 // commits alone, and nothing follows it. The pipeline writes the verdict
 // itself. All executors below are disposable fake CLIs.
 const RUBRIC = readFileSync(join(REPO_ROOT, 'skills/shared/delegate-assets/severity-rubric.md'), 'utf8');
+// The section every review prompt carries immediately before the rubric; its
+// exact text is pinned in tests/delegate-runner-severity-run.test.js.
+const REVIEW_CHECKS = execFileSync(PYTHON3, ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); '
+  + 'from delegate_lib.config import REVIEW_CHECKS; sys.stdout.write(REVIEW_CHECKS)',
+  join(REPO_ROOT, 'skills/shared/delegate-assets')], { encoding: 'utf8' });
 
 const CLEAN = 'Read feature.txt and ran the tests; nothing wrong.\nFINDINGS 0\n';
 const MAJOR_LINE = 'F01 | feature.txt:1 | origin=diff | dup=none | card=none | kind=behaviour | reach=normal | proof=shown | the flag is ignored | ran the cli: no effect';
@@ -184,6 +191,16 @@ describe('delegate.py fix round and pipeline verdict', () => {
       assert.deepEqual(rec.fix_round.verdicts, { F01: 'fixed' });
       assert.deepEqual(rec.open_majors, []);
       assert.equal(summary().trimEnd().split('\n').at(-1), 'TOTAL major=0 medium=1 minor=0');
+    });
+
+    it('gives the follow-up review the checks section immediately before the rubric', () => {
+      const res = runDelegate(pipelineArgs(), steps([
+        { FAKE_COMMIT_FILE: 'feature.txt' }, review(WITH_MAJOR), { FAKE_COMMIT_FILE: 'fix.txt' }, review(FIXED)]));
+      assert.equal(res.status, 0, res.stderr);
+      const followUp = prompt(3);
+      assert.equal(followUp.split(REVIEW_CHECKS).length - 1, 1, 'the section appears once');
+      assert.ok(followUp.trimEnd().endsWith(`${REVIEW_CHECKS}\n${RUBRIC.trimEnd()}`),
+        'nothing sits between the checks section and the rubric');
     });
 
     it('records a major still open after the fix, shows it first, exits non-zero and opens no second round', () => {

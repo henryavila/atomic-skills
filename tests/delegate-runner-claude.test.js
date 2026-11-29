@@ -271,6 +271,22 @@ print(json.dumps(d.child_environment("codex", env, {"X": "1"}, "/worktree"), sor
     assert.equal('OLDPWD' in codex, false);
   });
 
+  it('a variable in the access policy env wins over the working directory handling', () => {
+    const parsed = pythonHarness(`
+import json
+env = {"PATH": "/bin", "PWD": "/launcher", "OLDPWD": "/before"}
+print(json.dumps(d.child_environment("claude", env, {"PWD": "/policy", "OLDPWD": "/policy-before"}, "/worktree"), sort_keys=True))
+print(json.dumps(d.child_environment("codex", env, {"PWD": "/policy", "OLDPWD": "/policy-before"}, "/worktree"), sort_keys=True))
+`);
+    assert.equal(parsed.status, 0, parsed.stderr);
+    const [claude, codex] = parsed.stdout.trim().split('\n').map((line) => JSON.parse(line));
+    for (const [executor, child] of [['claude', claude], ['codex', codex]]) {
+      assert.equal(child.PWD, '/policy', `${executor}: the policy env names PWD after the working directory`);
+      assert.equal(child.OLDPWD, '/policy-before',
+        `${executor}: the policy env may name OLDPWD after the pop`);
+    }
+  });
+
   it('a Claude that is not logged in fails with the command that fixes it', () => {
     const range = commitFeature();
     const text = 'Failed to authenticate: OAuth session expired and could not be refreshed\n';
