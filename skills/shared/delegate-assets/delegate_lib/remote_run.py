@@ -21,7 +21,7 @@ from delegate_lib.failures import (
     FailureInput, agy_denied_permission, classify_failure, review_severity_fields,
 )
 from delegate_lib.process import (
-    ParentGone,
+    ParentGone, ProgressWatch,
 )
 from delegate_lib.remote_protocol import (
     RemoteDriverScript, RemoteError, _copy_result, _remote_record_failure, remote_access_policy,
@@ -54,6 +54,7 @@ class RemoteRunRequest:
     input_sizes: dict
     pending: dict
     timeout: float
+    idle_timeout: float
     wait_s: float
     attempt: int
     confirmed: bool
@@ -116,7 +117,9 @@ class RemoteRun:
     remote_err: str
     run_token: str
     process: Optional[subprocess.Popen] = None
+    progress: Optional[ProgressWatch] = None
     timed_out: bool = False
+    stalled: bool = False
     local_slot_timeout: bool = False
     orphan_failure: Optional[str] = None
     interrupted_exc: Optional[BaseException] = None
@@ -280,6 +283,14 @@ def _sync_remote_payload(run):
         raise RemoteError("remote_error", detail)
 
 
+def _start_progress_watch(run):
+    """Watch the output streamed back once the host reports the run active."""
+    if run.progress is None and run.request.idle_timeout > 0:
+        run.progress = ProgressWatch(
+            None, (run.remote_out, run.remote_err), run.request.idle_timeout)
+    return run.progress
+
+
 def _start_remote_process(run):
     """Start the remote-runner child and wait for it, the queue or a stop."""
     request = run.request
@@ -314,7 +325,12 @@ def _start_remote_process(run):
         if now_s >= next_probe:
             if _discover_remote_id(run) and run.deadline is None:
                 run.deadline = time.monotonic() + request.timeout
+                _start_progress_watch(run)
             next_probe = time.monotonic() + 0.25
+        if run.progress is not None and run.progress.stalled():
+            run.stalled = True
+            _stop_remote_process(run)
+            break
         time.sleep(0.05)
     run.run_s = time.monotonic() - run_t0
 
@@ -375,6 +391,13 @@ def _remote_kept_record(run, extra=None):
     return kept
 
 
+def _remote_idle_fields(run):
+    """The record fields of a run the idle limit stopped, empty otherwise."""
+    if not run.stalled or run.progress is None:
+        return {}
+    return {"idle_s": round(run.progress.idle_s())}
+
+
 def _remote_early_stop(run):
     """Record a stopped or unsent run before any pull, or return None to continue."""
     request = run.request
@@ -424,14 +447,17 @@ def _pull_remote_result(run):
     if meta.get("token") != run.run_token:
         run.fetch_s = time.monotonic() - run.fetch_t0
         _cleanup_remote_local(run.staging)
-        if run.timed_out:
+        if run.timed_out or run.stalled:
+            failure = "stalled" if run.stalled else "timeout"
             extra = {"remote_work_kept": _remote_kept_record(run)} if _remote_kept_record(run) else {}
             if run.kill_result:
                 extra["remote_kill"] = run.kill_result
+            extra.update(_remote_idle_fields(run))
             run.result = _remote_record_failure(
-                request.pending, "timeout", wait_s=round(run.run_s, 3), timed_out=True,
-                send_s=round(run.send_s, 3), run_s=round(run.run_s, 3),
-                fetch_s=round(run.fetch_s, 3), exit_code=run.remote_code, **extra)
+                request.pending, failure, wait_s=round(run.run_s, 3),
+                timed_out=run.timed_out, send_s=round(run.send_s, 3),
+                run_s=round(run.run_s, 3), fetch_s=round(run.fetch_s, 3),
+                exit_code=run.remote_code, **extra)
             return False
         detail = run.last_line or (pull.stderr.strip().splitlines() or [""])[-1]
         run.result = _remote_record_failure(
@@ -543,12 +569,12 @@ def execute_remote_run(request):
     or raises, whatever the path. It takes no local slot.
     """
     (task_id, task, role, executor, model, family, profile, cwd, project, out_path,
-     card_content, input_sizes, pending, timeout, wait_s, attempt, confirmed, allow_peak,
+     card_content, input_sizes, pending, timeout, idle_timeout, wait_s, attempt, confirmed, allow_peak,
      diff_range, attachments, access_mode, host, prompt, stdout, stderr, last_msg) = (
         request.task_id, request.task, request.role, request.executor, request.model,
         request.family, request.profile, request.cwd, request.project, request.out_path,
         request.card_content, request.input_sizes, request.pending, request.timeout,
-        request.wait_s, request.attempt, request.confirmed, request.allow_peak,
+        request.idle_timeout, request.wait_s, request.attempt, request.confirmed, request.allow_peak,
         request.diff_range, request.attachments, request.access_mode, request.host,
         request.prompt, request.stdout, request.stderr, request.last_msg)
     # Checks, sync and pull are each bounded by the timeout plus two minutes.
@@ -594,6 +620,8 @@ def _remote_failure(run, meta, merge, review_wrote, commit_failed):
     request = run.request
     if run.orphan_failure:
         return run.orphan_failure
+    if run.stalled:
+        return "stalled"
     if run.timed_out:
         return "timeout"
     if merge.diverged:
@@ -692,6 +720,7 @@ def _remote_run_record(run, meta, outcome):
         rec["remote_error"] = outcome.merge.diverged_reason
     if run.kill_result:
         rec["remote_kill"] = run.kill_result
+    rec.update(_remote_idle_fields(run))
     if outcome.merge.diverged and outcome.merge.fetched_ref:
         rec["remote_ref"] = outcome.merge.fetched_ref
     if outcome.failure != "none":

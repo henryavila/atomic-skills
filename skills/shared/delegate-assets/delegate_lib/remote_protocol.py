@@ -243,6 +243,8 @@ tree="$R/tree"
 run="$R/run"
 res="$PWD/{REMOTE_RESULT_PREFIX}{driver.digest}"
 cleanup() {{
+  [ -n "${{stream_out:-}}" ] && kill "$stream_out" 2>/dev/null || true
+  [ -n "${{stream_err:-}}" ] && kill "$stream_err" 2>/dev/null || true
   [ -n "${{run:-}}" ] && rm -rf "$run"
   [ -n "${{stage:-}}" ] && rm -rf "$stage"
 }}
@@ -347,8 +349,23 @@ def _driver_execute(driver):
     review = driver.role == "review"
     return f"""export R
 cd "$tree" || exit 70
+# Follow the executor's capture files back while they are written: the local
+# runner reads those bytes as progress, the way a local run reads its own
+# capture files. The files themselves still hold the result; the followers are
+# killed before the result is copied, so an executor's detached child cannot
+# hold this run open.
+: > "$run/stdout"
+: > "$run/stderr"
+tail -n +1 -f "$run/stdout" >&1 &
+stream_out=$!
+tail -n +1 -f "$run/stderr" >&2 &
+stream_err=$!
 bash "$run/exec.sh" >"$run/stdout" 2>"$run/stderr"
 code=$?
+kill "$stream_out" "$stream_err" 2>/dev/null || true
+wait "$stream_out" "$stream_err" 2>/dev/null || true
+stream_out=""
+stream_err=""
 received=$(git -C "$tree" rev-parse HEAD)
 dirty=0
 if [ -n "$(git -C "$tree" status --porcelain)" ]; then dirty=1; fi
