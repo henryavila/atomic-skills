@@ -32,7 +32,7 @@ from delegate_lib.process import (
     ProcessTracker, ProgressWatch,
 )
 from delegate_lib.prompts import (
-    compose_prompt, fenced, read_severity_rubric,
+    DiffInput, compose_prompt, fenced, read_severity_rubric,
 )
 from delegate_lib.remote_run import (
     RemoteRunRequest, execute_remote_run,
@@ -316,7 +316,7 @@ def _prepare_prompt(task_id, role, options, identity):
         usage_error(f"{identity.executor} review requires --diff-range; the runner attaches the exact diff")
     method = review_method(identity.family, role, options.review_method)
     card_content, input_sizes, input_failure = compose_prompt(
-        options.card, options.attachments, options.diff_range, cwd, options.diff_exclude,
+        options.card, options.attachments, DiffInput(options.diff_range, options.diff_exclude), cwd,
         before_diff=REVIEW_METHODS[identity.family][method] if method else "")
     if role == "review" and not options.diff_range and "{{DIFF_RANGE}}" in Path(options.card).read_text(encoding="utf-8"):
         usage_error("review card contains {{DIFF_RANGE}} but no --diff-range was given; "
