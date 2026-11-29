@@ -19,8 +19,9 @@ from delegate_lib.fix_round import (
     FixRoundRequest, StepRequest, fix_round, observed_gate,
 )
 from delegate_lib.pipeline import (
-    VerdictInput, build_pipeline_state, pipeline_attempt, pipeline_pending_file, pipeline_verdict,
-    review_exhausted_error, run_pipeline_commit, run_pipeline_executor, run_pipeline_gate,
+    VerdictInput, build_pipeline_state, cooling_until, pipeline_attempt, pipeline_pending_file,
+    pipeline_verdict, review_exhausted_error, run_pipeline_commit, run_pipeline_executor,
+    run_pipeline_gate,
 )
 from delegate_lib.review_routes import (
     first_reviewer_back,
@@ -52,6 +53,12 @@ def run_pipeline_review(st):
         if MODELS[profile][2] == executor_family:
             skipped_reviewers.append(profile)
             continue
+        until = cooling_until(profile)
+        if until:
+            entry = {"profile": profile, "until": until}
+            st.skipped_cooling.append(entry)
+            st.skipped_cooling_review.append(entry)
+            continue
         st.review_rec = pipeline_attempt(st, StepRequest(
             profile, "review", str(review_card_copy),
             diff_range=f"{st.base_commit}...{gated_snapshot[0]}",
@@ -77,10 +84,11 @@ def run_pipeline_review(st):
     tried = [rec for rec in st.attempts if rec["role"] == "review"]
     # A reviewer refused for size will refuse again: it does not decide this.
     waiting = [rec for rec in tried if rec["failure"] != OVER_MODEL_CAP]
-    if waiting and all(rec["failure"] in NO_CAPACITY for rec in waiting):
+    if ((waiting or st.skipped_cooling_review)
+            and all(rec["failure"] in NO_CAPACITY for rec in waiting)):
         st.outcome = "review_pending"
         st.pending_file = pipeline_pending_file(st, review_card_copy, gated_snapshot[0], executor_family)
-    st.error = review_exhausted_error(tried, skipped_reviewers)
+    st.error = review_exhausted_error(tried, skipped_reviewers, st.skipped_cooling_review)
 
 
 def pipeline_fix_round(st):
@@ -145,7 +153,8 @@ def trim_pipeline_lines(st, lines, head_count, fix_lines):
     decisive = [i for i, rec in enumerate(st.attempts)
                 if rec is st.executor_rec or rec is st.review_rec]
     prefix = (head_count + bool(st.error) + bool(st.pending_file) + bool(st.reordered)
-              + (st.reviewer_profile == CLAUDE_REVIEW) + bool(st.executor_error_after_commit))
+              + bool(st.skipped_cooling) + (st.reviewer_profile == CLAUDE_REVIEW)
+              + bool(st.executor_error_after_commit))
     tail = 2 + len(fix_lines)
     keep = set(range(prefix)) | {prefix + i for i in decisive} | set(range(len(lines) - tail, len(lines)))
     for i in reversed(range(prefix, len(lines) - tail)):
@@ -176,6 +185,9 @@ def pipeline_summary(st, c, head):
                      f"({first_reviewer_back(MODELS[st.executor_profile][2], st.review_route, availability())}).")
     if st.reordered:
         lines.append("- tried last (provider limit or missing CLI): " + ", ".join(st.reordered))
+    if st.skipped_cooling:
+        lines.append("- skipped cooling: " + ", ".join(
+            f"{entry['profile']} until {entry['until']}" for entry in st.skipped_cooling))
     if st.reviewer_profile == CLAUDE_REVIEW:
         lines.append(f"- reviewed by the fallback reviewer {CLAUDE_REVIEW} "
                      f"({MODELS[CLAUDE_REVIEW][1]}), allowed by the operator")
@@ -238,6 +250,8 @@ def pipeline_record(st, c, head, summary_file):
         rec["fallback_reviewer"] = True
     if st.reordered:
         rec["reordered"] = st.reordered
+    if st.skipped_cooling:
+        rec["skipped_cooling"] = st.skipped_cooling
     if st.executor_error_after_commit:
         rec["executor_error_after_commit"] = True
     if st.a.host:

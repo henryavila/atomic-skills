@@ -93,6 +93,8 @@ class PipelineState:
     gate_log: Path
     commit_log: Path
     attempts: list = dataclasses.field(default_factory=list)
+    skipped_cooling: list = dataclasses.field(default_factory=list)
+    skipped_cooling_review: list = dataclasses.field(default_factory=list)
     outcome: object = None
     error: str = ""
     step: str = "executor"
@@ -226,12 +228,32 @@ def pipeline_attempt(st, request):
     return rec
 
 
-def executor_exhausted_error(attempts, route):
-    """Why no executor ran, from the attempts of the executor route."""
-    if all(rec["failure"] == "provider_limit" for rec in attempts):
-        return "every executor route hit provider_limit: " + ", ".join(route)
-    return "executor routes exhausted: " + ", ".join(
-        f"{rec['profile']} ({attempt_failure(rec)})" for rec in attempts)
+def first_cooling_back(skipped_cooling):
+    """The soonest a skipped profile returns, as (profile, until), or None."""
+    if not skipped_cooling:
+        return None
+    until, profile = min((entry["until"], entry["profile"]) for entry in skipped_cooling)
+    return profile, until
+
+
+def cooling_until(profile):
+    """When `profile` is cooling right now, or None when it can run."""
+    return availability()[profile]["cooling_until"]
+
+
+def executor_exhausted_error(attempts, route, skipped_cooling=()):
+    """Why no executor ran, from the attempts and the cooling profiles."""
+    if all(rec["failure"] == "provider_limit" for rec in attempts) and attempts:
+        error = "every executor route hit provider_limit: " + ", ".join(route)
+    elif not attempts:
+        error = "every executor route is cooling down"
+    else:
+        error = "executor routes exhausted: " + ", ".join(
+            f"{rec['profile']} ({attempt_failure(rec)})" for rec in attempts)
+    back = first_cooling_back(skipped_cooling)
+    if back:
+        error += f"; first back: {back[0]} at {back[1]}"
+    return error
 
 
 def run_pipeline_executor(st):
@@ -239,6 +261,10 @@ def run_pipeline_executor(st):
     check_paused()
     for profile in st.route:
         check_paused()
+        until = cooling_until(profile)
+        if until:
+            st.skipped_cooling.append({"profile": profile, "until": until})
+            continue
         st.executor_rec = pipeline_attempt(st, StepRequest(profile, st.role, st.a.card))
         if st.executor_rec["failure"] in ("provider_limit", "slot_timeout", "input_too_large",
                                           "cli_incompatible"):
@@ -258,7 +284,7 @@ def run_pipeline_executor(st):
         break
     else:
         st.outcome = "no_executor"
-        st.error = executor_exhausted_error(st.attempts, st.route)
+        st.error = executor_exhausted_error(st.attempts, st.route, st.skipped_cooling)
 
 
 def run_pipeline_commit(st):
@@ -320,10 +346,11 @@ def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
     return pending_file
 
 
-def review_exhausted_error(tried, skipped):
-    """Why no reviewer read the work, from the attempts of the review route."""
+def review_exhausted_error(tried, skipped, cooling=()):
+    """Why no reviewer read the work, from the attempts and the cooling reviewers."""
     if not tried:
-        error = "no reviewer outside the executor family"
+        error = ("every reviewer route is cooling down" if cooling
+                 else "no reviewer outside the executor family")
     elif all(rec["failure"] == "provider_limit" for rec in tried):
         error = "every reviewer route hit provider_limit: " + ", ".join(rec["profile"] for rec in tried)
     else:
@@ -331,4 +358,7 @@ def review_exhausted_error(tried, skipped):
             f"{rec['profile']} ({attempt_failure(rec)})" for rec in tried)
     if skipped:
         error += "; skipped executor family: " + ", ".join(skipped)
+    back = first_cooling_back(cooling)
+    if back:
+        error += f"; first back: {back[0]} at {back[1]}"
     return error

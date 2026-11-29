@@ -38,16 +38,11 @@ jobs:
       - run: npm test
 
       # A release run should never see its version on npm; a manual run refuses
-      # instead of staging a version that is already installable.
+      # instead of staging a version that is already installable. Only npm's
+      # E404 for the version means "not published": a failed or unclear answer
+      # fails the job after 3 attempts instead of staging a version twice.
       - name: Refuse a version already on npm
-        run: |
-          NAME="$(node -p 'require("./package.json").name')"
-          VERSION="$(node -p 'require("./package.json").version')"
-          if npx --yes npm@11.19.1 view "${NAME}@${VERSION}" version >/dev/null 2>&1; then
-            echo "::error::${NAME}@${VERSION} is already on npm; bump package.json before staging again."
-            exit 1
-          fi
-          echo "${NAME}@${VERSION} is not on npm yet."
+        run: node scripts/release/refuse-published-version.js
 
       # Stage only — do not allow direct `npm publish` on the Trusted Publisher.
       # Maintainer approves with 2FA on the npmjs.com UI (Staged packages) — not CLI.

@@ -1,4 +1,4 @@
-import hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile
+import hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -244,6 +244,8 @@ tree="$R/tree"
 run="$R/run"
 res="$PWD/{REMOTE_RESULT_PREFIX}{driver.digest}"
 cleanup() {{
+  [ -n "${{stream_out:-}}" ] && kill "$stream_out" 2>/dev/null || true
+  [ -n "${{stream_err:-}}" ] && kill "$stream_err" 2>/dev/null || true
   [ -n "${{run:-}}" ] && rm -rf "$run"
   [ -n "${{stage:-}}" ] && rm -rf "$stage"
 }}
@@ -348,8 +350,23 @@ def _driver_execute(driver):
     review = driver.role == "review"
     return f"""export R
 cd "$tree" || exit 70
+# Follow the executor's capture files back while they are written: the local
+# runner reads those bytes as progress, the way a local run reads its own
+# capture files. The files themselves still hold the result; the followers are
+# killed before the result is copied, so an executor's detached child cannot
+# hold this run open.
+: > "$run/stdout"
+: > "$run/stderr"
+tail -n +1 -f "$run/stdout" >&1 &
+stream_out=$!
+tail -n +1 -f "$run/stderr" >&2 &
+stream_err=$!
 bash "$run/exec.sh" >"$run/stdout" 2>"$run/stderr"
 code=$?
+kill "$stream_out" "$stream_err" 2>/dev/null || true
+wait "$stream_out" "$stream_err" 2>/dev/null || true
+stream_out=""
+stream_err=""
 received=$(git -C "$tree" rev-parse HEAD)
 dirty=0
 if [ -n "$(git -C "$tree" status --porcelain)" ]; then dirty=1; fi
@@ -453,6 +470,9 @@ def _kill_limit(pending, kill_result):
 
 
 def _remote_record_failure(pending, failure, detail=None, **extra):
+    started_t0 = pending.pop("_started_monotonic", None)
+    if started_t0 is not None and "duration_s" not in extra:
+        extra["duration_s"] = max(0, round(time.monotonic() - started_t0))
     kill_result = extra.get("remote_kill") or pending.pop("_remote_kill", None)
     if kill_result:
         extra["remote_kill"] = kill_result
@@ -462,6 +482,8 @@ def _remote_record_failure(pending, failure, detail=None, **extra):
         extra["remote_work_kept"] = work
     for key in [key for key in pending if key.startswith("_")]:
         pending.pop(key)
+    if not pending.get("started"):
+        pending["started"] = now().isoformat(timespec="microseconds")
     pending.update(failure=failure, completed=now().isoformat(timespec="microseconds"), **extra)
     if detail:
         pending["remote_error"] = detail

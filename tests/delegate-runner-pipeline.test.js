@@ -368,6 +368,126 @@ spec.loader.exec_module(d)
     assert.equal(pipeRec.executor_profile, 'codex');
   });
 
+  it('pipeline skips a profile that is already cooling instead of spending an attempt', () => {
+    const logDir = join(atomicHome, 'delegate');
+    mkdirSync(logDir, { recursive: true });
+    const errFile = join(root, 'cooling.err');
+    writeFileSync(errFile, 'ERROR: usage limit. Resets in 5h0m0s.\n');
+    const completed = new Date(Date.now() - 60000).toISOString().replace('Z', '+00:00');
+    writeFileSync(join(logDir, 'runs.jsonl'), JSON.stringify({
+      kind: 'run', id: 'OLD', role: 'implement', executor: 'codex', model: 'gpt-6.1-sol',
+      completed, started: completed, duration_s: 1, failure: 'provider_limit', stderr: errFile,
+    }) + '\n');
+    const env = steps([{ FAKE_EXIT: '1', FAKE_STDERR: 'Error: 5 hour usage limit reached\n' }]);
+    const res = runDelegate(pipelineArgs(['--route', 'flash,codex']),
+      { ...env, DELEGATE_CODEX_MODEL: undefined });
+    assert.equal(res.status, 1, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    const runs = recs.filter(r => r.kind === 'run' && r.id !== 'OLD');
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].executor, 'opencode');
+    assert.equal(runs[0].failure, 'provider_limit');
+    const pipeRec = recs.at(-1);
+    assert.equal(pipeRec.outcome, 'no_executor');
+    assert.deepEqual(pipeRec.skipped_cooling.map(s => s.profile), ['codex']);
+    assert.match(pipeRec.skipped_cooling[0].until, /\+00:00$/);
+    assert.match(pipeRec.error, /first back: codex at /);
+    assert.match(summary(), /skipped cooling: codex until /);
+    assert.equal(readFileSync(join(seqDir, 'count'), 'utf8'), '1');
+  });
+
+  it('pipeline skips a profile that cooled with an earlier attempt of the same route', () => {
+    const reviewOutput = 'All good.\nTOTAL major=0 medium=0 minor=0\n';
+    const env = steps([
+      { FAKE_EXIT: '1', FAKE_STDERR: 'Error: Individual quota reached. Resets in 2h0m0s.\n' },
+      { FAKE_COMMIT_FILE: 'feature.txt' },
+      { FAKE_STDOUT: reviewOutput, FAKE_LAST_MESSAGE: reviewOutput },
+    ]);
+    const res = runDelegate(pipelineArgs([
+      '--route', 'agy,agy-review,codex', '--review-route', 'flash-review',
+    ]), env);
+    assert.equal(res.status, 0, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    const pipeRec = recs.at(-1);
+    assert.deepEqual(pipeRec.attempts.map(r => r.profile), ['agy', 'codex', 'flash-review']);
+    assert.equal(pipeRec.executor_profile, 'codex');
+    assert.deepEqual(pipeRec.skipped_cooling.map(s => s.profile), ['agy-review']);
+    assert.match(summary(), /skipped cooling: agy-review until /);
+  });
+
+  it('pipeline runs a profile whose limit ended before its launch', () => {
+    const logDir = join(atomicHome, 'delegate');
+    mkdirSync(logDir, { recursive: true });
+    const old = new Date(Date.now() - 3601 * 1000).toISOString().replace('Z', '+00:00');
+    writeFileSync(join(logDir, 'runs.jsonl'), JSON.stringify({
+      kind: 'run', id: 'OLD', role: 'implement', executor: 'codex', model: 'gpt-6.1-sol',
+      completed: old, started: old, duration_s: 1, failure: 'provider_limit',
+    }) + '\n');
+    const reviewOutput = 'All good.\nTOTAL major=0 medium=0 minor=0\n';
+    const env = steps([
+      { FAKE_EXIT: '1', FAKE_STDERR: 'quota\n' },
+      { FAKE_COMMIT_FILE: 'feature.txt' },
+      { FAKE_STDOUT: reviewOutput, FAKE_LAST_MESSAGE: reviewOutput },
+    ]);
+    const res = runDelegate(pipelineArgs(['--route', 'flash,codex', '--review-route', 'agy-review']),
+      { ...env, DELEGATE_CODEX_MODEL: undefined, DELEGATE_COOLDOWN_CODEX: '1h' });
+    assert.equal(res.status, 0, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    const pipeRec = recs.at(-1);
+    assert.deepEqual(pipeRec.attempts.map(r => r.profile), ['flash', 'codex', 'agy-review']);
+    assert.equal(pipeRec.skipped_cooling, undefined);
+  });
+
+  it('pipeline skips a reviewer that cooled with the executor limit and the next reviews', () => {
+    const reviewOutput = 'All good.\nTOTAL major=0 medium=0 minor=0\n';
+    const env = steps([
+      { FAKE_EXIT: '1', FAKE_STDERR: 'Error: usage limit. Resets in 2h0m0s.\n' },
+      { FAKE_COMMIT_FILE: 'feature.txt' },
+      { FAKE_STDOUT: reviewOutput, FAKE_LAST_MESSAGE: reviewOutput },
+    ]);
+    const res = runDelegate(pipelineArgs(['--route', 'flash,codex',
+      '--review-route', 'flash-review,agy-review']), env);
+    assert.equal(res.status, 0, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    const pipeRec = recs.at(-1);
+    assert.deepEqual(pipeRec.attempts.filter(r => r.role === 'review').map(r => r.profile),
+      ['agy-review']);
+    assert.equal(pipeRec.reviewer_profile, 'agy-review');
+    assert.equal(pipeRec.outcome, 'reviewed');
+    assert.deepEqual(pipeRec.skipped_cooling.map(s => s.profile), ['flash-review']);
+    assert.match(summary(), /skipped cooling: flash-review until /);
+  });
+
+  it('pipeline ends review_pending when every reviewer is cooling and launches none', () => {
+    const logDir = join(atomicHome, 'delegate');
+    mkdirSync(logDir, { recursive: true });
+    const completed = new Date(Date.now() - 60000).toISOString().replace('Z', '+00:00');
+    const limit = (executor, model, errFile) => JSON.stringify({
+      kind: 'run', id: 'OLD', role: 'review', executor, model, completed, started: completed,
+      duration_s: 1, failure: 'provider_limit', stderr: errFile,
+    });
+    const codexErr = join(root, 'codex-cooling.err');
+    const agyErr = join(root, 'agy-cooling.err');
+    writeFileSync(codexErr, 'ERROR: usage limit. Resets in 2h0m0s.\n');
+    writeFileSync(agyErr, 'Error: quota reached. Resets in 2h0m0s.\n');
+    writeFileSync(join(logDir, 'runs.jsonl'), [
+      limit('codex', 'gpt-6.1-sol', codexErr),
+      limit('agy', 'gemini-4-hydrogen-xhigh', agyErr),
+    ].join('\n') + '\n');
+    const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }]);
+    const res = runDelegate(pipelineArgs(['--review-route', 'codex-review,agy-review']),
+      { ...env, DELEGATE_CODEX_MODEL: undefined });
+    assert.equal(res.status, 1, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    assert.deepEqual(recs.filter(r => r.kind === 'run' && r.id !== 'OLD' && r.role === 'review'), []);
+    const pipeRec = recs.at(-1);
+    assert.equal(pipeRec.outcome, 'review_pending');
+    assert.equal(pipeRec.reviewer_profile, null);
+    assert.deepEqual(pipeRec.skipped_cooling.map(s => s.profile), ['codex-review', 'agy-review']);
+    assert.match(summary(), /skipped cooling: codex-review until /);
+    assert.equal(readFileSync(join(seqDir, 'count'), 'utf8'), '1');
+  });
+
   it('pipeline goes on to gate and review when the executor exits with an error after committing', () => {
     const env = steps([
       { FAKE_COMMIT_FILE: 'feature.txt', FAKE_EXIT: '1', FAKE_STDERR: 'Error: Cancelled a request for input\n' },
@@ -419,18 +539,22 @@ spec.loader.exec_module(d)
     assert.match(summary(), /tried last \(provider limit or missing CLI\): codex, codex-review/);
   });
 
-  it('pipeline still tries a profile under a limit when it is the only one left', () => {
+  it('pipeline does not launch the only reviewer under a limit and ends review_pending', () => {
     const logDir = join(atomicHome, 'delegate');
     mkdirSync(logDir, { recursive: true });
     const completed = new Date(Date.now() - 60000).toISOString().replace('Z', '+00:00');
     writeFileSync(join(logDir, 'runs.jsonl'), JSON.stringify({ kind: 'run', id: 'OLD', role: 'review',
       executor: 'codex', model: 'gpt-6.1-sol', completed, started: completed, duration_s: 1,
       failure: 'provider_limit' }) + '\n');
-    const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]);
+    const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }]);
     const res = runDelegate(pipelineArgs(['--review-route', 'codex-review']), { ...env, DELEGATE_CODEX_MODEL: undefined });
-    assert.equal(res.status, 0, res.stderr);
-    const pipeRec = readLogRecords(atomicHome).at(-1);
-    assert.equal(pipeRec.reviewer_profile, 'codex-review');
+    assert.equal(res.status, 1, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    assert.deepEqual(recs.filter(r => r.kind === 'run' && r.id !== 'OLD' && r.role === 'review'), []);
+    const pipeRec = recs.at(-1);
+    assert.equal(pipeRec.outcome, 'review_pending');
+    assert.equal(pipeRec.reviewer_profile, null);
+    assert.deepEqual(pipeRec.skipped_cooling.map(s => s.profile), ['codex-review']);
     assert.equal(pipeRec.reordered, undefined);
   });
 
@@ -1115,7 +1239,7 @@ except SystemExit as exc: assert exc.code == 1
   });
   it('R2 R05 long route keeps winning executor and reviewer outputs', () => {
     const res = runDelegate(pipelineArgs(['--route', [...Array(35).fill('flash'), 'codex'].join(','), '--review-route', 'agy-review']),
-      steps([...Array.from({length:35}, () => ({FAKE_EXIT:1, FAKE_STDERR:'quota'})),
+      steps([{FAKE_EXIT:1, FAKE_STDERR:'quota'},
         {FAKE_COMMIT_FILE:'feature'}, {FAKE_STDOUT:'TOTAL major=0 medium=0 minor=0'}]));
     assert.equal(res.status, 0, res.stderr);
     const runs = readLogRecords(atomicHome).filter(r => r.kind === 'run');
@@ -1207,15 +1331,16 @@ except SystemExit as exc: assert exc.code == 1
     assert.match(summary(), /TOTAL major=0 medium=0 minor=70/);
   });
   it('D4 R05 R06 long routes preserve gate command and full attempt manifest', () => {
-    const res = runDelegate(pipelineArgs(['--route', Array(40).fill('flash').join(','), '--gate', 'printf gate-sentinel']),
-      { ...baseEnv, FAKE_EXIT: '1', FAKE_STDERR: 'quota' });
+    const res = runDelegate(pipelineArgs(['--route', Array(40).fill('flash').join(','),
+      '--gate', 'printf gate-sentinel', '--wait', '0']),
+    { ...baseEnv, DELEGATE_MAX_OPENCODE: '0' });
     assert.notEqual(res.status, 0);
     assert.ok(summary().trimEnd().split('\n').length < 60);
     assert.match(summary(), /printf gate-sentinel/);
     assert.match(summary(), /additional steps omitted; full step outputs:/);
     const pipeRec = readLogRecords(atomicHome).at(-1);
     assert.equal(pipeRec.attempts.length, 40);
-    for (const rec of pipeRec.attempts) assert.ok(readFileSync(rec.stderr, 'utf8').includes('quota'));
+    for (const rec of pipeRec.attempts) assert.equal(rec.failure, 'slot_timeout');
   });
   it('D4 R06 no_executor summary includes every quota attempt', () => {
     const res = runDelegate(pipelineArgs(['--route', 'flash,agy']), steps([

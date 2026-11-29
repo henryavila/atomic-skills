@@ -29,6 +29,20 @@ File: `.github/workflows/publish.yml`
 | Publish step | `npm stage publish` (via `npx npm@11… stage publish`) |
 | Forbidden happy path | Bare `npm publish`, `NODE_AUTH_TOKEN`, Bypass 2FA automation |
 
+### The version guard
+
+Before staging, the job asks npm whether that version exists, and has three
+outcomes. When `npm view @henryavila/atomic-skills@<version> version --json`
+answers with the version, the job fails with "already on npm" and nothing is
+staged. When it answers `E404` for the version — what npm says for a version
+that was never published, and also for a package name that does not exist — the
+job prints "is not on npm yet" and stages. Any other answer is *not* read as
+"unpublished": a network error, a registry 5xx or `npx` failing to fetch the
+pinned npm makes `scripts/release/refuse-published-version.js` try three times,
+with a two-second pause between attempts, then fail the job with "Could not ask
+the npm registry …", so an unreachable registry stops the workflow before
+staging instead of letting it stage a version that may already exist.
+
 ## Starting the stage by hand
 
 `Publish to npm (stage)` also accepts `workflow_dispatch`: pick the branch whose
@@ -38,8 +52,9 @@ form lists branches, not arbitrary commits; to dispatch a tag, use the API or
 `v2.5.0` tag still carries the old workflow file. This is the recovery path when
 the `release` event ran an older workflow file — a Release re-runs the workflow
 of the tag's commit — or when the stage step failed after the Release was cut.
-The job refuses, before staging, when that version already answers on npm; bump
-`package.json` instead of re-staging it.
+The job refuses, before staging, when that version already answers on npm (see
+[The version guard](#the-version-guard)); bump `package.json` instead of
+re-staging it.
 
 ## Maintainer runbook (after GitHub Release)
 

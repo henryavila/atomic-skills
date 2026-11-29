@@ -227,7 +227,7 @@ def add_run_parser(sub):
     r.add_argument("--out"); r.add_argument("--project"); r.add_argument("--timeout", type=duration_arg, default=DEFAULT_TIMEOUT_S,
                    help="cap on the whole run, default 240m (seconds, or a number with a unit: 300, 300s, 90m, 2h)")
     r.add_argument("--idle-timeout", type=duration_arg, default=DEFAULT_IDLE_TIMEOUT_S,
-                   help="stop a local run that shows no progress for this long, default 20m; "
+                   help="stop a run that shows no progress for this long, default 20m; "
                         "0 turns the idle limit off (seconds, or a number with a unit: 300, 300s, 90m, 2h)")
     r.add_argument("--allow-short-timeout", action="store_true",
                    help="accept a --timeout below 60 seconds")
@@ -269,7 +269,7 @@ def add_pipeline_parser(sub):
     pipe.add_argument("--review-timeout", type=duration_arg,
                       help="cap on each review run, default: --timeout (seconds, or a number with a unit: 300, 300s, 90m, 2h)")
     pipe.add_argument("--idle-timeout", type=duration_arg, default=DEFAULT_IDLE_TIMEOUT_S,
-                      help="stop a local run that shows no progress for this long, default 20m; "
+                      help="stop a run that shows no progress for this long, default 20m; "
                            "0 turns the idle limit off (seconds, or a number with a unit: 300, 300s, 90m, 2h)")
     pipe.add_argument("--allow-short-timeout", action="store_true",
                       help="accept a --timeout or --review-timeout below 60 seconds")

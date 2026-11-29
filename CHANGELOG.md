@@ -7,18 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Delegate stops a stalled remote run.** `--idle-timeout` now applies to
+  `--host` runs: output streamed back from the host counts as progress, time
+  spent in the host queue does not, and a stalled run is stopped through
+  `remote-runner kill` and recorded `stalled` with `idle_s`.
+
 ### Changed
 
+- **A pipeline no longer spends an attempt on a cooling profile.** It reads
+  availability again before every executor and reviewer launch, so a profile
+  that started cooling during the pipeline is skipped, creates no `run` record
+  and is listed under `skipped_cooling`. A route whose remaining profiles are
+  all cooling ends as `no_executor` (executors) or `review_pending` (reviewers),
+  naming the earliest profile to come back.
 - **Codex is the first reviewer of Flash work, and Muse Spark is the last.** On a
   measured diff with a race, Muse reported it in none of six reviews and Codex
-  in its one run, so `muse-review` moves behind every reviewer of another
-  family on the `deepseek` route. A reviewer under a provider limit still goes
-  last, so Muse can review when the others are out.
+  in its one run. Muse still reviews when the others are out of quota.
+- **Muse Spark always runs with a fixed reasoning level.** `xhigh` to review,
+  `high` for every other role; the run record shows it as `variant`.
+- **Every review prompt asks the reviewer to run the author's tests.** The
+  reviewer lists each command as a `RAN` line, and the record and the pipeline
+  summary show how many it ran, or that it ran none.
+- **Pipeline output files are named by step.** The first review is
+  `<ID>.step2.out.md`, no longer `<ID>.attempt2.out.md`, and its record carries
+  `pipeline_step`.
 
 ### Fixed
 
+- **A local executor starts in the `--cwd` directory.** It used to open in the
+  folder the runner was launched from when that was another worktree.
+- **Every `--host` run record explains its time and any stop.** Refusals before
+  the executor ran (`dirty_worktree`, `remote_not_ready`, `slot_timeout`, sync
+  errors) now carry `started` and a `duration_s` that covers the whole attempt,
+  every stop records its `remote_kill` result, and a `runner_lost` record keeps
+  the detection delay in `detected_after_s` with `executor_ended: "unknown"`
+  instead of presenting it as executor time.
 - **2.5.0 reaches npm.** The stage workflow now prepares the Python tools its
   test step needs, and a maintainer can start it by hand for that version.
+- **The npm stage workflow tells "not published" from "could not ask".** The
+  version guard now accepts only npm's `E404` as "not on npm"; it tries a
+  failed query three times and then fails the job, so a version is never
+  staged twice because the registry was unreachable.
 
 ## [2.5.0] - 2026-11-28
 
@@ -47,8 +78,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Delegate uses Muse Spark.** It implements during DeepSeek peak hours and
-  reviewed Flash work at that time. `profiles` warns that its provider trains
+- **Delegate uses Muse Spark.** It implements during DeepSeek peak hours and is
+  the first reviewer of Flash work. `profiles` warns that its provider trains
   on request data.
 - **Delegate computes the severity of each finding.** The reviewer answers six
   closed questions and the runner decides `major`, `medium` or `minor`, so

@@ -357,7 +357,8 @@ def _dispatch_remote(task, role, setup):
     return execute_remote_run(RemoteRunRequest(
         setup.task_id, task, role, identity.executor, identity.model, identity.family,
         identity.profile, setup.cwd, setup.project, setup.out_path, setup.card_content,
-        setup.input_sizes, setup.pending, options.timeout, options.wait_s, setup.attempt,
+        setup.input_sizes, setup.pending, options.timeout, options.idle_timeout,
+        options.wait_s, setup.attempt,
         options.confirmed, options.allow_peak, options.diff_range, options.attachments,
         options.access_mode, options.host, setup.prompt, setup.stdout, setup.stderr,
         setup.last_msg, options.pipeline_step))

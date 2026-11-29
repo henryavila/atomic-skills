@@ -155,6 +155,10 @@ def record_lost_runner(path, slot, remote=False):
         rec["note"] = ("the runner process died before writing a record; the work may still be "
                        f"running on {host}, and nothing was fetched back: check "
                        f"`remote-runner runs --host {host}` and the task's checkout there")
+        # `duration_s` is only how long the loss went unnoticed: the executor
+        # may still be working on the host, so it is not executor time.
+        rec["detected_after_s"] = duration
+        rec["executor_ended"] = "unknown"
     if token:
         rec["active_token"] = token
     if machine:

@@ -98,8 +98,10 @@ class ProgressWatch:
     Progress is any change in: the size of the captured stdout or stderr (and of
     Antigravity's own log, since it prints only at the end of a turn), the branch
     HEAD, or the working tree (the `git status` entries and the size and
-    modification time of each listed path). The check runs at a modest interval;
-    `idle_timeout` 0 keeps the bookkeeping for `status` and never stops the run.
+    modification time of each listed path). A run with no local tree to read (a
+    `--host` run) passes `cwd` None and watches only the files it names. The
+    check runs at a modest interval; `idle_timeout` 0 keeps the bookkeeping for
+    `status` and never stops the run.
     """
 
     def __init__(self, cwd, files, idle_timeout, slot_file=None, slot_data=None):
@@ -118,6 +120,8 @@ class ProgressWatch:
                 sizes.append(os.stat(path).st_size)
             except OSError:
                 sizes.append(-1)
+        if self.cwd is None:
+            return (tuple(sizes),)
         # --no-optional-locks: a plain `git status` refreshes the index under
         # index.lock, and the executor's own `git add` or `git commit` would
         # then fail now and then with "index.lock exists".
