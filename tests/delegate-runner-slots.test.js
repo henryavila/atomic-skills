@@ -1184,17 +1184,20 @@ assert rec['executor_ended'] == 'unknown', rec
   });
 
   it('DG-10 status prints no load warning when the core count is unknown', () => {
+    // `delegate.py` re-exports `cmd_status`, whose globals are those of the
+    // status module: patch there, or the two local runs never reach it.
     const res = pythonHarness(`
 import contextlib, io, types
-d.os.cpu_count = lambda: None
-d.active_runs = lambda: [
+g = d.cmd_status.__globals__
+g['os'].cpu_count = lambda: None
+g['active_runs'] = lambda: [
     {'id': 'D10-A', 'remote': False}, {'id': 'D10-B', 'remote': False}]
-d.print_run_status = lambda run: None
+g['print_run_status'] = lambda run: None
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
     d.cmd_status(types.SimpleNamespace(json=False))
 assert 'local runs on' not in out.getvalue(), out.getvalue()
-`);
+`, { DELEGATE_CPU_COUNT: '' });
     assert.equal(res.status, 0, res.stderr);
   });
 });
