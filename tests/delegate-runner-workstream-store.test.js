@@ -245,11 +245,17 @@ describe('delegate.py workstream store', () => {
       '# review body\n');
     const lastAdd = git(repoDir, 'show', '--name-only', '--format=', 'HEAD')
       .split('\n').filter(Boolean);
-    assert.ok(lastAdd.includes('.atomic-skills/workstreams/WS1/cards/O1.md') === false);
-    const cardCommit = git(repoDir, 'log', '--format=%H', '-1', '--',
-      '.atomic-skills/workstreams/WS1/cards/C1.md');
+    assert.deepEqual(lastAdd, [`.atomic-skills/workstreams/WS1/events/${eventNames('WS1').pop()}`]);
+    const c1EventName = eventNames('WS1').find((name) => {
+      const event = readEvent('WS1', name);
+      return event.type === 'item_created' && event.data.item.id === 'C1';
+    });
+    assert.ok(c1EventName, 'C1 item_created event exists');
+    const c1EventPath = `.atomic-skills/workstreams/WS1/events/${c1EventName}`;
+    const cardCommit = git(repoDir, 'log', '--format=%H', '-1', '--', c1EventPath);
     const cardNames = git(repoDir, 'show', '--name-only', '--format=', cardCommit)
       .split('\n').filter(Boolean);
+    assert.ok(cardNames.includes(c1EventPath), 'the C1 event is in the commit');
     assert.ok(cardNames.includes('.atomic-skills/workstreams/WS1/cards/C1.md'));
     assert.ok(cardNames.includes('.atomic-skills/workstreams/WS1/cards/C1.review.md'));
 
