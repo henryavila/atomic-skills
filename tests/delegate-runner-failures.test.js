@@ -30,6 +30,11 @@ import {
 const AGY_DENIED = 'jetski: no output produced — a tool required the "command" permission that headless mode '
   + 'cannot prompt for, so it was auto-denied. Add an allow-rule under permissions.allow in settings.json '
   + '(e.g. command(<target>)).\n';
+// The section every review prompt carries before the severity rubric; its exact
+// text is pinned in tests/delegate-runner-severity-run.test.js.
+const REVIEW_CHECKS = execFileSync(PYTHON3, ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); '
+  + 'from delegate_lib.config import REVIEW_CHECKS; sys.stdout.write(REVIEW_CHECKS)',
+  join(REPO_ROOT, 'skills/shared/delegate-assets')], { encoding: 'utf8' });
 
 describe('delegate.py runner', () => {
   let root;
@@ -304,8 +309,8 @@ spec.loader.exec_module(d)
         '--archived',
         '-m',
         'opencode-go/deepseek-v4.1-flash',
-        // Every review prompt ends with the severity rubric.
-        readFileSync(cardPath, 'utf8') + '\n'
+        // Every review prompt ends with the checks section and the severity rubric.
+        readFileSync(cardPath, 'utf8') + '\n' + REVIEW_CHECKS + '\n'
           + readFileSync(join(REPO_ROOT, 'skills/shared/delegate-assets/severity-rubric.md'), 'utf8'),
       ]);
       const [rec] = readLogRecords(atomicHome);
