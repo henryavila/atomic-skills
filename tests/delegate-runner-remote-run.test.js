@@ -73,6 +73,10 @@ describe('delegate.py remote host', () => {
       DELEGATE_PEAK_WINDOWS: '',
       // These tests drive the run itself; the daily collection has its own suite.
       DELEGATE_REMOTE_GC_INTERVAL: '0',
+      // A remote-runner that started this test must not name its own run as
+      // this fake run's id; the fake driver relies on its own record.
+      REMOTE_RUNNER_RUN_ID: undefined,
+      REMOTE_RUNNER_REMOTE_STATE: undefined,
       DELEGATE_REMOTE_RUNNER: remote.path,
       FAKE_REMOTE_ROOT: remote.root,
       FAKE_REMOTE_ARGV_LOG: remote.argvLog,
@@ -290,6 +294,52 @@ describe('delegate.py remote host', () => {
     assert.equal(rec.timed_out, true);
     const killed = readFileSync(remote.killLog, 'utf8').trim();
     assert.match(killed, /^[0-9a-f-]{36}$/);
+  });
+
+  it('R08 stops a silent remote executor at the idle limit and records stalled', () => {
+    const before = Date.now();
+    const res = runDelegate(runArgs(['--idle-timeout', '0.5', '--timeout', '30']),
+      remoteEnv({ FAKE_SLEEP: '120', FAKE_STDOUT: 'started the work\n' }));
+    assert.equal(res.status, 1, res.stderr);
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(rec.failure, 'stalled', JSON.stringify(rec));
+    assert.equal(rec.timed_out, false);
+    assert.ok(rec.idle_s >= 0.5, JSON.stringify(rec));
+    assert.equal(rec.remote_kill, 'ok', JSON.stringify(rec));
+    assert.match(readFileSync(remote.killLog, 'utf8'), /^[0-9a-f-]{36}$/m);
+    assert.ok(Date.now() - before < 20000, 'the idle limit, not the time cap, ended the run');
+  });
+
+  it('R09 keeps a remote executor that prints past the idle limit', () => {
+    const res = runDelegate(runArgs(['--idle-timeout', '1']),
+      remoteEnv({ FAKE_TICKS: '20:0.25' }));
+    assert.equal(res.status, 0, res.stderr);
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(rec.failure, 'none', JSON.stringify(rec));
+    assert.equal(rec.idle_s, undefined);
+    assert.ok(rec.duration_s >= 4, `the run outlasted the idle limit: ${rec.duration_s}`);
+  });
+
+  it('R10 does not count time in the host queue against the idle limit', () => {
+    const started = Date.now();
+    const res = runDelegate(runArgs(['--idle-timeout', '0.5']),
+      remoteEnv({ FAKE_REMOTE_QUEUE_MS: '2000' }));
+    assert.equal(res.status, 0, res.stderr);
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(rec.failure, 'none', JSON.stringify(rec));
+    assert.equal(rec.idle_s, undefined);
+    assert.ok(rec.run_s >= 2, `run_s should include the queue: ${rec.run_s}`);
+    assert.ok(Date.now() - started < 20000);
+  });
+
+  it('R11 keeps today behaviour with --idle-timeout 0: only the time cap ends a hang', () => {
+    const res = runDelegate(runArgs(['--idle-timeout', '0', '--timeout', '2']),
+      remoteEnv({ FAKE_SLEEP: '120', FAKE_STDOUT: 'started the work\n' }));
+    assert.equal(res.status, 1, res.stderr);
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(rec.failure, 'timeout', JSON.stringify(rec));
+    assert.equal(rec.timed_out, true);
+    assert.equal(rec.idle_s, undefined);
   });
 
   it('R02 kills only the run identified by this run marker, never the first new id', async () => {
