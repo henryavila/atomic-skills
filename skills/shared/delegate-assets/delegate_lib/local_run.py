@@ -13,7 +13,7 @@ from delegate_lib.checkpoint import (
     CheckpointSpec, write_checkpoint,
 )
 from delegate_lib.config import (
-    AGY_GIT_GLOBAL_LIMIT, ATTRIBUTION, CLAUDE_REVIEW, RUNNING, model_variant,
+    AGY_GIT_GLOBAL_LIMIT, ATTRIBUTION, CLAUDE_REVIEW, RUNNING, model_variant, review_method,
 )
 from delegate_lib.core import (
     append, git, local_machine, now, set_attribution,
@@ -238,10 +238,12 @@ def _local_run_record(task, role, run, outcome):
     """Build the run record of a finished local run, in the log's key order."""
     setup, identity, options = run.setup, run.setup.identity, run.setup.options
     variant = model_variant(identity.model, role)
+    method = review_method(identity.family, role)
     rec = {
         "kind": "run", "id": setup.task_id, "project": setup.project,
         "task": task, "role": role, "executor": identity.executor, "model": identity.model,
         **({"variant": variant} if variant else {}),
+        **({"review_method": method} if method else {}),
         "family": identity.family, "user_confirmed": bool(options.confirmed),
         "started": run.started, "duration_s": round(time.monotonic() - run.t0),
         "exit_code": run.p.returncode, "timed_out": run.timed_out,

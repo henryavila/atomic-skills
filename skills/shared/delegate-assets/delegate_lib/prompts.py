@@ -36,7 +36,7 @@ def diff_exclude_arg(text):
     return text
 
 
-def compose_prompt(card, attachments, diff_range, cwd, diff_exclude=None):
+def compose_prompt(card, attachments, diff_range, cwd, diff_exclude=None, before_diff=""):
     content = Path(card).read_text(encoding="utf-8")
     if diff_range:
         # Standalone runs get the same placeholder substitution as pipeline.
@@ -49,6 +49,11 @@ def compose_prompt(card, attachments, diff_range, cwd, diff_exclude=None):
         attached.append(path.name)
         attached_bytes += len(attachment.encode("utf-8"))
         content += f"\n## Attached: {path.name}\n" + fenced(attachment)
+    if before_diff:
+        # A review method sits after the attachments and before the diff; with
+        # no diff it ends the card, where the checks section and the rubric
+        # follow.
+        content += "\n" + before_diff
     diff_bytes = 0
     diff_decoded_replaced = False
     failure = None
