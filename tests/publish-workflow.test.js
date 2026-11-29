@@ -4,9 +4,19 @@
  */
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { readFileSync, existsSync } from 'node:fs';
+import {
+  readFileSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 import {
   executablePublishKinds,
   isStageOnly,
@@ -19,6 +29,56 @@ const TEST = join(ROOT, '.github/workflows/test.yml');
 /** @param {string} yaml */
 function pythonVersion(yaml) {
   return yaml.match(/python-version:\s*['"]?([\w.]+)['"]?/)?.[1];
+}
+
+function guardScript() {
+  const doc = parse(readFileSync(PUBLISH, 'utf8'));
+  const steps = doc.jobs.publish.steps;
+  const step = steps.find((candidate) => candidate.name === 'Refuse a version already on npm');
+  assert.ok(step, 'missing the "Refuse a version already on npm" step');
+  assert.equal(typeof step.run, 'string', 'the guard step must run a script');
+  return step.run;
+}
+
+/**
+ * Run the guard with a fake `npx` that answers the `npm view` query with
+ * `viewExit` (0 means the version is already published).
+ * @param {string} script
+ * @param {number} viewExit
+ */
+function runGuard(script, viewExit) {
+  const dir = mkdtempSync(join(tmpdir(), 'publish-guard-'));
+  const bin = join(dir, 'bin');
+  try {
+    mkdirSync(bin);
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({ name: '@scope/publish-guard', version: '9.9.9' }),
+    );
+    writeFileSync(
+      join(bin, 'npx'),
+      [
+        '#!/usr/bin/env bash',
+        'if [[ "$*" == *" view "* ]]; then',
+        '  exit "${FAKE_VIEW_EXIT:-1}"',
+        'fi',
+        'exit 1',
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    return spawnSync('bash', ['-c', script], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        FAKE_VIEW_EXIT: String(viewExit),
+      },
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 describe('publish.yml (npm stage)', () => {
@@ -65,5 +125,16 @@ describe('publish.yml (npm stage)', () => {
     assert.notEqual(stage, -1, 'expected the stage step');
     assert.ok(guard < stage, 'the guard must run before staging');
     assert.match(yaml, /already (?:on npm|published)/i);
+  });
+
+  it('fails when npm already answers for the version', () => {
+    const script = guardScript();
+
+    const unpublished = runGuard(script, 1);
+    assert.equal(unpublished.status, 0, 'an unpublished version must pass the guard');
+
+    const published = runGuard(script, 0);
+    assert.notEqual(published.status, 0, 'a version already on npm must be refused');
+    assert.match(`${published.stdout}${published.stderr}`, /already/i);
   });
 });
