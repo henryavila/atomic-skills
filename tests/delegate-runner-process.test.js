@@ -1465,4 +1465,12 @@ print('write-fails', watch.stalled())
     assert.match(skill, /codex.*SSH|SSH.*codex/);
   });
 
+  it('DG-9 text: the card names its worktree and forbids branching, new worktrees and foreign signals', () => {
+    const card = readFileSync(join(REPO_ROOT, 'skills/shared/delegate-assets/card-template.md'), 'utf8');
+    assert.doesNotMatch(card, /already in the right worktree/);
+    assert.match(card, /Your worktree is `<absolute path of the worktree>`: if `pwd` prints anything else, `cd` there before any other command\./);
+    assert.match(card, /Do not switch branches, and do not create a branch or a worktree\./);
+    assert.match(card, /Never send a signal \(`kill`, `pkill`, `killall`\) to a process you did not start yourself\./);
+  });
+
 });

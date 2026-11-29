@@ -2,9 +2,9 @@ You are the executor of this card: do the work yourself, do not open the `delega
 
 # Task <ID>: <the result, in one sentence>
 
-Base: `<branch>` at `<commit>`. You are already in the right worktree and branch; do not switch branches.
+Base: `<branch>` at `<commit>`. Your worktree is `<absolute path of the worktree>`: if `pwd` prints anything else, `cd` there before any other command. Do not switch branches, and do not create a branch or a worktree.
 
-Work **only** inside this worktree. Commit your work as you go; you have network access. Never `push`, never change remotes, never touch another worktree or the main checkout, and do not run `git stash`, `reset --hard`, `checkout --` or `clean`.
+Work **only** inside this worktree. Commit your work as you go; you have network access. Never `push`, never change remotes, never touch another worktree or the main checkout, and do not run `git stash`, `reset --hard`, `checkout --` or `clean`. Never send a signal (`kill`, `pkill`, `killall`) to a process you did not start yourself.
 
 Read first: the project's instruction file (CLAUDE.md / AGENTS.md) and its quality rules.
 
