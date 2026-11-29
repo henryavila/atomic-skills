@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Codex is the first reviewer of Flash work, and Muse Spark is the last.** On a
+  measured diff with a race, Muse reported it in none of six reviews and Codex
+  in its one run. Muse still reviews when the others are out of quota.
+- **Muse Spark always runs with a fixed reasoning level.** `xhigh` to review,
+  `high` for every other role; the run record shows it as `variant`.
+- **Every review prompt asks the reviewer to run the author's tests.** The
+  reviewer lists each command as a `RAN` line, and the record and the pipeline
+  summary show how many it ran, or that it ran none.
+- **Pipeline output files are named by step.** The first review is
+  `<ID>.step2.out.md`, no longer `<ID>.attempt2.out.md`, and its record carries
+  `pipeline_step`.
+
+### Fixed
+
+- **A local executor starts in the `--cwd` directory.** It used to open in the
+  folder the runner was launched from when that was another worktree.
+
 ## [2.6.0] - 2026-11-29
 
 ### Added
@@ -24,22 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and is listed under `skipped_cooling`. A route whose remaining profiles are
   all cooling ends as `no_executor` (executors) or `review_pending` (reviewers),
   naming the earliest profile to come back.
-- **Codex is the first reviewer of Flash work, and Muse Spark is the last.** On a
-  measured diff with a race, Muse reported it in none of six reviews and Codex
-  in its one run. Muse still reviews when the others are out of quota.
-- **Muse Spark always runs with a fixed reasoning level.** `xhigh` to review,
-  `high` for every other role; the run record shows it as `variant`.
-- **Every review prompt asks the reviewer to run the author's tests.** The
-  reviewer lists each command as a `RAN` line, and the record and the pipeline
-  summary show how many it ran, or that it ran none.
-- **Pipeline output files are named by step.** The first review is
-  `<ID>.step2.out.md`, no longer `<ID>.attempt2.out.md`, and its record carries
-  `pipeline_step`.
 
 ### Fixed
 
-- **A local executor starts in the `--cwd` directory.** It used to open in the
-  folder the runner was launched from when that was another worktree.
 - **Every `--host` run record explains its time and any stop.** Refusals before
   the executor ran (`dirty_worktree`, `remote_not_ready`, `slot_timeout`, sync
   errors) now carry `started` and a `duration_s` that covers the whole attempt,
