@@ -639,7 +639,8 @@ spec.loader.exec_module(d)
         repo: 'far-repo', milestone: null,
         started: '2026-11-18T10:02:00+00:00', runner_pid: bg.pid, runner_start: identity,
       }));
-      const env = { ...baseEnv, DELEGATE_NOW: '2026-11-18T10:05:00Z', DELEGATE_MAX_OPENCODE: '1' };
+      const env = { ...baseEnv, DELEGATE_NOW: '2026-11-18T10:05:00Z', DELEGATE_MAX_OPENCODE: '1',
+        DELEGATE_CPU_COUNT: '8' };
 
       const plain = runDelegate(['status'], env);
       assert.equal(plain.status, 0, plain.stderr);
@@ -663,6 +664,7 @@ spec.loader.exec_module(d)
           { id: 'T-FAR', project: 'far-proj', profile: 'flash', role: 'review', machine: 'ultron',
             repo: 'far-repo', milestone: null, remote: true, started: '2026-11-18T10:02:00+00:00', age_s: 180, idle_s: null, runner_gone: false },
         ],
+        load: { local_runs: 2, cores: 8 },
       });
 
       // The remote file is no slot: the one OpenCode slot is taken by T-OLD
@@ -680,9 +682,10 @@ spec.loader.exec_module(d)
 
   it('status --json says paused and lists nothing on an idle machine', () => {
     runDelegate(['pause'], baseEnv);
-    const json = runDelegate(['status', '--json'], baseEnv);
+    const json = runDelegate(['status', '--json'], { ...baseEnv, DELEGATE_CPU_COUNT: '8' });
     assert.equal(json.status, 0, json.stderr);
-    assert.deepEqual(JSON.parse(json.stdout), { paused: true, active: [] });
+    assert.deepEqual(JSON.parse(json.stdout),
+      { paused: true, active: [], load: { local_runs: 0, cores: 8 } });
   });
 
   it('drops a remote active file that names no live runner without logging it twice', () => {
