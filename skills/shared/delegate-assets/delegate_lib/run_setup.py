@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 import subprocess
@@ -142,6 +142,7 @@ class LocalRun:
     pending_return: bool = False
     pending_error: Optional[SlotTimeoutError] = None
     snap0: tuple = ()
+    outside0: dict = field(default_factory=dict)
     head0: str = ""
     dirty_before: bool = False
     started: str = ""
