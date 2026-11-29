@@ -269,6 +269,31 @@ spec.loader.exec_module(d)
     assert.ok(typeof pipeRec.duration_s === 'number');
   });
 
+  it('pipeline steps name their output files as steps, not as attempts', () => {
+    function walkFiles(dir) {
+      return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const path = join(dir, entry.name);
+        return entry.isDirectory() ? walkFiles(path) : [path];
+      });
+    }
+    const res = runDelegate(pipelineArgs(), steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]));
+    assert.equal(res.status, 0, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    const execRec = recs.find((r) => r.kind === 'run' && r.role === 'implement');
+    const reviewRec = recs.find((r) => r.kind === 'run' && r.role === 'review');
+    assert.equal(execRec.pipeline_step, 1);
+    assert.equal(execRec.attempt, 1);
+    assert.match(execRec.stdout, /R1\.step1\.out\.md$/);
+    assert.ok(existsSync(execRec.stdout));
+    assert.equal(reviewRec.pipeline_step, 2);
+    assert.equal(reviewRec.attempt, 1);
+    assert.match(reviewRec.stdout, /R1\.step2\.out\.md$/);
+    assert.ok(existsSync(reviewRec.stdout));
+    const names = walkFiles(outDir).map((path) => path.split('/').pop());
+    assert.ok(names.length > 0, 'the pipeline wrote no output file');
+    for (const name of names) assert.doesNotMatch(name, /attempt/, name);
+  });
+
   it('pipeline route fallback: first profile hits provider limit, second succeeds', () => {
     writeFileSync(
       join(seqDir, 'step_0.json'),
