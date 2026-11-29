@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Delegate stops a stalled remote run.** `--idle-timeout` now applies to
+  `--host` runs: output streamed back from the host counts as progress, time
+  spent in the host queue does not, and a stalled run is stopped through
+  `remote-runner kill` and recorded `stalled` with `idle_s`.
+
 ### Fixed
 
 - **2.5.0 reaches npm.** The stage workflow now prepares the Python tools its
