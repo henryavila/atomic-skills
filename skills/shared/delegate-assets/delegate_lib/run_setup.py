@@ -55,6 +55,7 @@ class RunOptions:
     timeout: float = DEFAULT_TIMEOUT_S
     wait_s: float = 3600
     attempt: int = 1
+    pipeline_step: Optional[int] = None
     confirmed: bool = False
     allow_peak: bool = False
     diff_range: Optional[str] = None
@@ -202,7 +203,8 @@ def _prepare_run_paths(task, role, options, identity, prompt):
     policy = access_policy(AccessRequest(
         identity.executor, role, prompt.cwd, out_path,
         strict=options.access_mode == "strict"))
-    stdout, stderr, last_msg, prompt_path = run_output_paths(out_path, task_id, prompt.attempt)
+    stdout, stderr, last_msg, prompt_path = run_output_paths(
+        out_path, task_id, prompt.attempt, step=options.pipeline_step)
     prompt_path.write_text(prompt.card_content, encoding="utf-8")
     tracker = ProcessTracker()
     orphans = {"found": 0, "killed": 0, "sample": [],
@@ -213,7 +215,9 @@ def _prepare_run_paths(task, role, options, identity, prompt):
         "kind": "run", "id": task_id, "project": prompt.project, "task": task, "role": role,
         "executor": identity.executor, "model": identity.model,
         **({"variant": variant} if variant else {}), "family": identity.family,
-        "attempt": prompt.attempt, "user_confirmed": bool(options.confirmed),
+        "attempt": prompt.attempt,
+        **({"pipeline_step": options.pipeline_step} if options.pipeline_step is not None else {}),
+        "user_confirmed": bool(options.confirmed),
         "duration_s": 0, "exit_code": None, "timed_out": False,
         "card": str(Path(options.card).resolve()), "prompt": str(prompt_path),
         "stdout": str(stdout), "stderr": str(stderr), "access": policy["access"],
@@ -356,4 +360,4 @@ def _dispatch_remote(task, role, setup):
         setup.input_sizes, setup.pending, options.timeout, options.wait_s, setup.attempt,
         options.confirmed, options.allow_peak, options.diff_range, options.attachments,
         options.access_mode, options.host, setup.prompt, setup.stdout, setup.stderr,
-        setup.last_msg))
+        setup.last_msg, options.pipeline_step))

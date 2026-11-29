@@ -66,6 +66,7 @@ class RemoteRunRequest:
     stdout: Path
     stderr: Path
     last_msg: Path
+    pipeline_step: Optional[int] = None
 
 
 @dataclass
@@ -671,7 +672,9 @@ def _remote_run_record(run, meta, outcome):
         "dirty_before": False, "dirty_after": outcome.dirty_after,
         "uncommitted": outcome.uncommitted,
         "card": str(Path(request.pending["card"]).resolve()), "stdout": str(request.stdout),
-        "stderr": str(request.stderr), "attempt": request.attempt, "prompt": str(request.prompt),
+        "stderr": str(request.stderr), "attempt": request.attempt,
+        **({"pipeline_step": request.pipeline_step} if request.pipeline_step is not None else {}),
+        "prompt": str(request.prompt),
         "access": access, "host": request.host, "remote_dir": remote_base,
         "sync": {"sent": run.sent, "received": outcome.received},
         "orphans": {"found": 0, "killed": 0, "sample": []},

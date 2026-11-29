@@ -184,15 +184,17 @@ def build_pipeline_state(a):
 
 
 def pipeline_attempt(st, request):
-    """Run one attempt of the pipeline and return its record."""
+    """Run one step of the pipeline and return its record."""
     profile, run_role, card = request.profile, request.role, request.card
     author_family = request.author_family
-    attempt_number = len(st.attempts) + 1
+    # A step is not an attempt: the number names the step, the run itself starts
+    # at attempt 1 and only a resumed or repeated step moves it.
+    step_number = len(st.attempts) + 1
     if author_family is None and st.executor_profile:
         author_family = MODELS[st.executor_profile][2]
-    step_out = st.attempt_root / f"{attempt_number}-{run_role}-{profile}"
+    step_out = st.attempt_root / f"{step_number}-{run_role}-{profile}"
     default_stdout, default_stderr, _, _ = run_output_paths(
-        step_out, st.task_id, attempt_number, reserve=False)
+        step_out, st.task_id, 1, reserve=False, step=step_number)
     # Include pending attempts as well: a pause/slot exhaustion/exception has paths.
     rec = {"profile": profile, "role": run_role, "failure": "interrupted", "duration_s": 0,
            "stdout": str(default_stdout),
@@ -205,7 +207,7 @@ def pipeline_attempt(st, request):
             cwd=st.cwd, card=card, out=str(step_out), project=st.project,
             timeout=(st.a.review_timeout if st.a.review_timeout is not None else st.a.timeout)
             if run_role == "review" else st.a.timeout,
-            wait_s=st.a.wait, confirmed=True, attempt=len(st.attempts),
+            wait_s=st.a.wait, confirmed=True, attempt=1, pipeline_step=step_number,
             diff_range=request.diff_range, attachments=request.attachments,
             access_mode=st.a.access, host=st.a.host, idle_timeout=st.a.idle_timeout,
             allow_claude_review=st.a.allow_claude_review, author_family=author_family,

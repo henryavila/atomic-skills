@@ -253,7 +253,9 @@ def _local_run_record(task, role, run, outcome):
         "dirty_before": run.dirty_before, "dirty_after": outcome.dirty_after,
         "uncommitted": outcome.uncommitted,
         "card": str(Path(options.card).resolve()), "stdout": str(setup.stdout),
-        "stderr": str(setup.stderr), "attempt": setup.attempt, "prompt": str(setup.prompt),
+        "stderr": str(setup.stderr), "attempt": setup.attempt,
+        **({"pipeline_step": options.pipeline_step} if options.pipeline_step is not None else {}),
+        "prompt": str(setup.prompt),
         "access": setup.policy["access"], **setup.input_sizes,
         "orphans": setup.pending["orphans"],
     }

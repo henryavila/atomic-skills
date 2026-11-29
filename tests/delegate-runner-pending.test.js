@@ -160,8 +160,13 @@ describe('delegate.py pending reviews', () => {
     const recs = readLogRecords(atomicHome).slice(before);
     assert.deepEqual(recs.map(r => r.kind), ['run', 'run', 'verdict', 'pipeline']);
     assert.equal(recs[0].failure, 'provider_limit');
+    assert.equal(recs[0].pipeline_step, 4);
     assert.equal(recs[1].failure, 'none');
     assert.equal(recs[1].role, 'review');
+    assert.equal(recs[1].pipeline_step, 5);
+    assert.equal(recs[1].attempt, 1);
+    assert.match(recs[1].stdout, /P1\.step5\.out\.md$/);
+    assert.ok(existsSync(recs[1].stdout));
     const pipeRec = recs[3];
     assert.equal(pipeRec.outcome, 'reviewed');
     assert.equal(pipeRec.resumed_from, 'review_pending');

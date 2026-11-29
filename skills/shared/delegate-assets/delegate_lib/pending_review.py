@@ -146,15 +146,19 @@ def pending_route(a, ctx):
 def pending_run_step(ctx, request):
     """Run one step of a pending review and return its record."""
     profile, role, card = request.profile, request.role, request.card
-    number = ctx.p["attempts"] + len(ctx.attempts) + 1
+    # The steps continue the numbering of the pipeline that left the review
+    # pending; the run itself starts at attempt 1, as every pipeline step does.
+    step_number = ctx.p["attempts"] + len(ctx.attempts) + 1
     rec = {"profile": profile, "role": role, "failure": "interrupted", "duration_s": 0}
     ctx.attempts.append(rec)
     try:
         rec.update(execute_run(
             task_id=ctx.task_id, task=ctx.task, role=role, profile=profile, cwd=ctx.cwd,
-            card=card, out=str(ctx.attempt_root / f"{number}-{role}-{profile}"), project=ctx.project,
+            card=card, out=str(ctx.attempt_root / f"{step_number}-{role}-{profile}"),
+            project=ctx.project,
             timeout=(ctx.a.review_timeout or ctx.p["timeout"]) if role == "review" else ctx.executor_timeout,
-            wait_s=ctx.a.wait, confirmed=True, attempt=number, diff_range=request.diff_range,
+            wait_s=ctx.a.wait, confirmed=True, attempt=1, pipeline_step=step_number,
+            diff_range=request.diff_range,
             attachments=request.attachments, access_mode=ctx.p["access"], host=ctx.p["host"],
             idle_timeout=ctx.p["idle_timeout"], allow_claude_review=ctx.a.allow_claude_review,
             author_family=request.author_family or ctx.executor_family,
