@@ -1072,6 +1072,7 @@ setup = type('Setup', (), {})()
 setup.task_id = 'SLOT-METHOD'
 setup.project = 'repo'
 setup.role = 'review'
+setup.cwd = str(d.RUNNING)
 setup.options = type('Options', (), {'review_method': 'second'})()
 setup.identity = type('Identity', (), {
     'executor': 'opencode', 'profile': 'muse-review', 'family': 'meta'})()
