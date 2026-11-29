@@ -682,6 +682,40 @@ spec.loader.exec_module(d)
     assert.equal(pipeRec.outcome, 'reviewed');
   });
 
+  // DG-5: the fixed deepseek route starts with codex-review and ends with
+  // muse-review, after a measured diff where Muse missed a race six times.
+  function defaultDeepseekReviewRoute() {
+    const res = runDelegate(['route', '--role', 'implement', '--json'], baseEnv);
+    assert.equal(res.status, 0, res.stderr);
+    return JSON.parse(res.stdout).review_routes.deepseek;
+  }
+
+  it('pipeline with a flash executor and the default review route asks codex-review first', () => {
+    const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]);
+    const res = runDelegate(pipelineArgs(['--review-route', defaultDeepseekReviewRoute().join(',')]), env);
+    assert.equal(res.status, 0, res.stderr);
+    const pipeRec = readLogRecords(atomicHome).at(-1);
+    assert.equal(pipeRec.outcome, 'reviewed');
+    assert.equal(pipeRec.reviewer_profile, 'codex-review');
+  });
+
+  it('pipeline puts a limited codex-review last and muse-review takes the review', () => {
+    const logDir = join(atomicHome, 'delegate');
+    mkdirSync(logDir, { recursive: true });
+    const completed = new Date(Date.now() - 60000).toISOString().replace('Z', '+00:00');
+    writeFileSync(join(logDir, 'runs.jsonl'), JSON.stringify({ kind: 'run', id: 'OLD', role: 'review',
+      executor: 'codex', model: 'gpt-6.1-sol', completed, started: completed, duration_s: 1,
+      failure: 'provider_limit' }) + '\n');
+    const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]);
+    const res = runDelegate(pipelineArgs(['--review-route', 'codex-review,muse-review']), env);
+    assert.equal(res.status, 0, res.stderr);
+    const pipeRec = readLogRecords(atomicHome).at(-1);
+    assert.equal(pipeRec.outcome, 'reviewed');
+    assert.equal(pipeRec.reviewer_profile, 'muse-review');
+    assert.deepEqual(pipeRec.reordered, ['codex-review']);
+    assert.match(summary(), /tried last \(provider limit or missing CLI\): codex-review/);
+  });
+
   // AS-D6 default reviewer routes when the executor is another family.
   for (const [label, route, reviewRoute, expectedReviewer, expectedExecutor] of [
     ['codex work prefers flash-review', 'codex', 'flash-review,agy-review', 'flash-review', 'opencode'],
