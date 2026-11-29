@@ -1085,4 +1085,116 @@ assert rec['executor_ended'] == 'unknown', rec
 `);
     assert.equal(res.status, 0, res.stderr);
   });
+
+  // --- DG-10: local runs against the cores of the machine ---
+
+  // One live process backs every local slot, and one --host active file when
+  // asked, so `status` sees runs no stale-slot cleaner may drop.
+  function liveRuns({ local = [], remote = [] }) {
+    const delegateDir = join(atomicHome, 'delegate');
+    mkdirSync(join(delegateDir, 'running'), { recursive: true });
+    const bg = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+    const identity = pythonHarness(`print(d.process_identity(${bg.pid}))`).stdout.trim();
+    assert.match(identity, /^(darwin|linux):/);
+    for (const id of local) {
+      writeFileSync(join(delegateDir, 'running', `opencode-${id}-${bg.pid}.json`), JSON.stringify({
+        id, project: 'test-proj', profile: 'flash', role: 'implement',
+        pid: bg.pid, pgid: bg.pid, process_start: identity,
+        started: '2026-11-18T10:00:00+00:00',
+      }));
+    }
+    if (remote.length) {
+      mkdirSync(join(delegateDir, 'running-remote'), { recursive: true });
+      for (const id of remote) {
+        writeFileSync(join(delegateDir, 'running-remote', `opencode-${id}-tok${id}.json`), JSON.stringify({
+          id, project: 'far-proj', profile: 'flash', role: 'review', machine: 'ultron',
+          started: '2026-11-18T10:00:00+00:00', runner_pid: bg.pid, runner_start: identity,
+          token: `tok${id}`, expires: '2099-01-01T00:00:00+00:00',
+        }));
+      }
+    }
+    return bg;
+  }
+
+  const loadWarning = (runs, cores) =>
+    `warning: ${runs} local runs on ${cores} cores; a slow test suite can hit the idle limit (--idle-timeout)`;
+
+  it('DG-10 status warns when the local runs outnumber the cores', () => {
+    const bg = liveRuns({ local: ['D10-A', 'D10-B'] });
+    try {
+      const res = runDelegate(['status'], { ...baseEnv, DELEGATE_CPU_COUNT: '1' });
+      assert.equal(res.status, 0, res.stderr);
+      assert.ok(res.stdout.split('\n').includes(loadWarning(2, 1)), res.stdout);
+    } finally {
+      try { process.kill(-bg.pid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+  });
+
+  it('DG-10 status keeps quiet when the local runs fit the cores', () => {
+    const bg = liveRuns({ local: ['D10-A', 'D10-B'] });
+    try {
+      const res = runDelegate(['status'], { ...baseEnv, DELEGATE_CPU_COUNT: '8' });
+      assert.equal(res.status, 0, res.stderr);
+      assert.doesNotMatch(res.stdout, /local runs on .* cores/);
+    } finally {
+      try { process.kill(-bg.pid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+  });
+
+  it('DG-10 status does not count a --host run against the local cores', () => {
+    const bg = liveRuns({ local: ['D10-A'], remote: ['D10-FAR'] });
+    try {
+      const res = runDelegate(['status'], { ...baseEnv, DELEGATE_CPU_COUNT: '1' });
+      assert.equal(res.status, 0, res.stderr);
+      assert.doesNotMatch(res.stdout, /local runs on .* cores/);
+      const json = runDelegate(['status', '--json'], { ...baseEnv, DELEGATE_CPU_COUNT: '1' });
+      assert.equal(json.status, 0, json.stderr);
+      assert.deepEqual(JSON.parse(json.stdout).load, { local_runs: 1, cores: 1 });
+    } finally {
+      try { process.kill(-bg.pid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+  });
+
+  it('DG-10 status --json carries the local run count and the cores after active', () => {
+    const bg = liveRuns({ local: ['D10-A', 'D10-B'] });
+    try {
+      const res = runDelegate(['status', '--json'], { ...baseEnv, DELEGATE_CPU_COUNT: '1' });
+      assert.equal(res.status, 0, res.stderr);
+      const payload = JSON.parse(res.stdout);
+      assert.deepEqual(payload.load, { local_runs: 2, cores: 1 });
+      assert.deepEqual(Object.keys(payload), ['paused', 'active', 'load']);
+    } finally {
+      try { process.kill(-bg.pid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+  });
+
+  it('DG-10 status ignores a DELEGATE_CPU_COUNT that is not a positive integer', () => {
+    const bg = liveRuns({ local: ['D10-A', 'D10-B'] });
+    try {
+      const probe = pythonHarness('import os; print(os.cpu_count())',
+        { DELEGATE_CPU_COUNT: 'abc' });
+      assert.equal(probe.status, 0, probe.stderr);
+      const real = probe.stdout.trim();
+      const res = runDelegate(['status', '--json'], { ...baseEnv, DELEGATE_CPU_COUNT: 'abc' });
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(JSON.parse(res.stdout).load.cores, real === 'None' ? null : Number(real));
+    } finally {
+      try { process.kill(-bg.pid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+  });
+
+  it('DG-10 status prints no load warning when the core count is unknown', () => {
+    const res = pythonHarness(`
+import contextlib, io, types
+d.os.cpu_count = lambda: None
+d.active_runs = lambda: [
+    {'id': 'D10-A', 'remote': False}, {'id': 'D10-B', 'remote': False}]
+d.print_run_status = lambda run: None
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    d.cmd_status(types.SimpleNamespace(json=False))
+assert 'local runs on' not in out.getvalue(), out.getvalue()
+`);
+    assert.equal(res.status, 0, res.stderr);
+  });
 });
