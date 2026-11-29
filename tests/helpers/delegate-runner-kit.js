@@ -99,6 +99,14 @@ if git_global_file:
         "list": listed.stdout,
     }))
 
+pwd_seen = os.environ.get("FAKE_PWD_OUTPUT")
+if pwd_seen:
+    # What the executor believes its working directory is: the inherited PWD
+    # and the directory the kernel reports.
+    real_pwd = subprocess.run(["pwd", "-P"], capture_output=True, text=True).stdout.strip()
+    sys.stdout.write(f"PWD={os.environ.get('PWD')}\\nPWD_REAL={real_pwd}\\n")
+    sys.stdout.flush()
+
 out_text = os.environ.get("FAKE_STDOUT", "")
 if out_text:
     sys.stdout.write(out_text)

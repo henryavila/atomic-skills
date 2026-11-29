@@ -256,16 +256,19 @@ import json
 env = {"PATH": "/bin", "HOME": "/h", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "x",
        "CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_OAUTH_TOKEN": "t",
        "ANTHROPIC_BASE_URL": "https://gateway", "ANTHROPIC_CUSTOM_HEADERS": "h",
-       "ANTHROPIC_API_KEY": "k", "ANTHROPIC_AUTH_TOKEN": "t", "CLAUDE_CONFIG_DIR": "/cfg"}
-print(json.dumps(d.child_environment("claude", env, {}), sort_keys=True))
-print(json.dumps(d.child_environment("codex", env, {"X": "1"}), sort_keys=True))
+       "ANTHROPIC_API_KEY": "k", "ANTHROPIC_AUTH_TOKEN": "t", "CLAUDE_CONFIG_DIR": "/cfg",
+       "PWD": "/launcher", "OLDPWD": "/before"}
+print(json.dumps(d.child_environment("claude", env, {}, "/worktree"), sort_keys=True))
+print(json.dumps(d.child_environment("codex", env, {"X": "1"}, "/worktree"), sort_keys=True))
 `);
     assert.equal(parsed.status, 0, parsed.stderr);
     const [claude, codex] = parsed.stdout.trim().split('\n').map(line => JSON.parse(line));
-    assert.deepEqual(claude, { PATH: '/bin', HOME: '/h', CLAUDE_CONFIG_DIR: '/cfg' });
-    // Other executors keep the whole environment.
+    assert.deepEqual(claude, { PATH: '/bin', HOME: '/h', CLAUDE_CONFIG_DIR: '/cfg', PWD: '/worktree' });
+    // Other executors keep the whole environment, with the same working directory.
     assert.equal(codex.ANTHROPIC_API_KEY, 'k');
     assert.equal(codex.X, '1');
+    assert.equal(codex.PWD, '/worktree');
+    assert.equal('OLDPWD' in codex, false);
   });
 
   it('a Claude that is not logged in fails with the command that fixes it', () => {
