@@ -166,11 +166,16 @@ def review_complete(text):
 
 def review_severity_fields(review_output):
     """What a finished review run records: who chose the severities, the counts
-    the runner computed, each finding with its answers, and whether the
-    reviewer's own closing number agreed with its lines."""
+    the runner computed, each finding with its answers, whether the reviewer's
+    own closing number agreed with its lines, and the commands it says it ran
+    (`review_ran`, null when it reported none; `review_ran_none` with the why
+    of a `RAN none` line). None of these is a failure."""
     review = parse_review(Path(review_output).read_text(errors="replace"))
     fields = {"severity_source": review["severity_source"], "severity_counts": review["counts"],
-              "findings": review["findings"], "findings_mismatch": review["findings_mismatch"]}
+              "findings": review["findings"], "findings_mismatch": review["findings_mismatch"],
+              "review_ran": review["ran"]}
+    if review["ran_none"]:
+        fields["review_ran_none"] = review["ran_none"]
     if review["findings_mismatch"]:
         fields["findings_claimed"] = review["findings_claimed"]
     return fields

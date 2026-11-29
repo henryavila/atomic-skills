@@ -44,6 +44,20 @@ def review_summary(review, review_file, lines, closing=None, reserve=0):
     lines.append(review["total_line"] if closing is None else closing)
 
 
+def reviewer_ran_line(rec):
+    """The summary line of the commands the review says it ran, or None when no
+    review ran. Three answers, none of them a failure: the commands, `none`
+    with the reason a `RAN none` line gives, or `not reported`."""
+    if not rec or rec.get("role") != "review" or rec.get("failure") != "none":
+        return None
+    ran = rec.get("review_ran")
+    if ran is None:
+        return "- reviewer ran: not reported"
+    if not ran:
+        return f"- reviewer ran: none ({rec.get('review_ran_none') or 'no reason given'})"
+    return f"- reviewer ran: {len(ran)} command{'' if len(ran) == 1 else 's'}"
+
+
 def review_pipeline_fields(review):
     """The computed counts a pipeline record carries for a finished review."""
     return {"severity_source": review["severity_source"],

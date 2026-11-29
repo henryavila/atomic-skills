@@ -17,8 +17,8 @@ from delegate_lib.checkpoint import (
 from delegate_lib.config import (
     AGY_OPUS_MAX_INPUT_BYTES, ALIASES, ARGV_PROMPT_EXECUTORS, DEFAULT_IDLE_TIMEOUT_S, DEFAULT_TIMEOUT_S,
     EXECUTOR_FLAGS, HOME, MAX_ARG_BYTES, MAX_REVIEW_INPUT_BYTES, MODELS,
-    OVER_MODEL_CAP, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE, RESUME_SECTION, REVIEW_PROFILES,
-    model_variant,
+    OVER_MODEL_CAP, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE, RESUME_SECTION, REVIEW_CHECKS,
+    REVIEW_PROFILES, model_variant,
 )
 from delegate_lib.core import (
     append, find_optional, git, in_peak, local_machine, now,
@@ -310,8 +310,11 @@ def _prepare_prompt(task_id, role, options, identity):
         usage_error("review card contains {{DIFF_RANGE}} but no --diff-range was given; "
                     "pass --diff-range <base>...<head>")
     if role == "review":
-        # The reviewer answers the rubric's questions; the runner computes the severity.
-        card_content += "\n" + read_severity_rubric()
+        # The reviewer answers the rubric's questions; the runner computes the
+        # severity. The checks section goes immediately before the rubric, in
+        # every review prompt: a `run`, a `pipeline` review (first and
+        # follow-up) and `review-pending` all compose their prompt here.
+        card_content += "\n" + REVIEW_CHECKS + "\n" + read_severity_rubric()
         input_sizes["prompt_bytes"] = len(card_content.encode("utf-8"))
     top = git(cwd, "rev-parse", "--show-toplevel") or cwd
     project = options.project or Path(top).name

@@ -297,6 +297,19 @@ the checkpoint commit: build on it. The note the runner wrote when it stopped:
 """
 
 
+# What every review prompt asks the reviewer to run, immediately before the
+# severity rubric: the tests the author's card names, and one `RAN` line per
+# command, so a clean review that ran nothing is visible in the record and the
+# summary. The text is fixed; review-card-template.md and the rule's text must
+# not drift apart by rewording.
+REVIEW_CHECKS = """## Checks you run
+
+Before you answer, run the tests the author's card names (its "How to check" lines, or the test command of the area it touches) and any command that proves or disproves a finding. Before the `FINDINGS` line write one line for each command you ran, in this format: `RAN | <command> | <exit code and the line that shows the result>`. If your sandbox cannot run commands, or the card names no test, write one line `RAN none | <why>` instead. Never state that a test, a function or a file did not change without finding it in the file at HEAD by its line number.
+"""
+# A command from a `RAN` line is kept up to this many characters.
+RAN_COMMAND_CHARS = 200
+
+
 # The first sentence of every card (card-template.md, review-card-template.md),
 # and of the cards the runner writes itself for the fix round.
 EXECUTOR_SENTENCE = ("You are the executor of this card: do the work yourself, do not open the "

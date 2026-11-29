@@ -27,7 +27,7 @@ from delegate_lib.review_routes import (
 )
 from delegate_lib.review_summary import (
     conclude, final_lines, fix_record, fix_step_lines, review_findings,
-    review_pipeline_fields, reviews_summary,
+    review_pipeline_fields, reviewer_ran_line, reviews_summary,
 )
 from delegate_lib.severity_data import (
     COUNTED,
@@ -106,15 +106,26 @@ def pipeline_fix_round(st):
                       error=exception_reason(exc))
 
 
-def pipeline_attempt_lines(attempts):
-    """One summary line per attempt, with the output files it left."""
+def pipeline_attempt_lines(attempts, ran=None):
+    """One summary line per attempt, with the output files it left. `ran` is
+    (record, line): that record's line is followed by the line of the checks
+    the review says it ran."""
     lines = []
     for rec in attempts:
         paths = " | ".join(f"{key}: {rec[key]}" for key in ("stdout", "stderr", "last_message")
                            if rec.get(key) and Path(rec[key]).is_file())
         lines.append(f"- {rec['role']}: {rec['profile']} | {rec['duration_s']}s | "
                      f"{attempt_failure(rec)} | {paths}")
+        if ran and rec is ran[0]:
+            lines.append(ran[1])
     return lines
+
+
+def _reviewer_ran(rec):
+    """(record, summary line) of the checks the winning review says it ran, or
+    None when it reported nothing to show."""
+    line = reviewer_ran_line(rec)
+    return (rec, line) if line else None
 
 
 def pipeline_gate_line(st):
@@ -171,7 +182,7 @@ def pipeline_summary(st, c, head):
     if st.executor_error_after_commit:
         lines.append("- executor exited with an error after committing; the tree was clean, "
                      "so the gate and the review ran. Read its stderr before trusting the result.")
-    lines += pipeline_attempt_lines(st.attempts)
+    lines += pipeline_attempt_lines(st.attempts, _reviewer_ran(st.review_rec))
     lines.append(pipeline_gate_line(st))
     fix_lines = fix_step_lines(st.fix, st.a.gate)
     lines += fix_lines

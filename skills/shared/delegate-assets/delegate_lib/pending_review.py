@@ -38,7 +38,7 @@ from delegate_lib.review_routes import (
 )
 from delegate_lib.review_summary import (
     conclude, final_lines, fix_record, fix_step_lines, review_findings,
-    review_pipeline_fields, reviews_summary,
+    review_pipeline_fields, reviewer_ran_line, reviews_summary,
 )
 from delegate_lib.severity_data import (
     COUNTED,
@@ -236,6 +236,10 @@ def pending_summary(ctx, c):
                            if rec.get(key) and Path(rec[key]).is_file())
         lines.append(f"- {rec['role']}: {rec['profile']} | {rec['duration_s']}s | "
                      f"{attempt_failure(rec)} | {paths}")
+        if rec is ctx.review_rec:
+            ran = reviewer_ran_line(rec)
+            if ran:
+                lines.append(ran)
     lines.append(f"- gate (before the wait): `{ctx.p['gate']}` | exit {ctx.p['gate_exit']}")
     lines += fix_step_lines(ctx.fix, ctx.p["gate"])
     lines = [" ".join(str(line).splitlines()) for line in lines]
