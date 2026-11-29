@@ -145,6 +145,37 @@ describe('delegate.py work outside the executor worktree', () => {
     assert.equal('outside_cwd' in rec, false);
   });
 
+  it('records outside_cwd immediately after uncommitted', () => {
+    const res = runDelegate(runArgs('OUT7', linkedDir), {
+      ...baseEnv,
+      FAKE_COMMIT_FILE: 'work.txt',
+      FAKE_GIT_CMDS: JSON.stringify([['branch', 'x']]),
+    });
+    assert.equal(res.status, 0, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    const keys = Object.keys(rec);
+    assert.equal('outside_cwd' in rec, true, res.stderr);
+    assert.equal(keys.indexOf('outside_cwd'), keys.indexOf('uncommitted') + 1);
+  });
+
+  it('a run with nothing outside keeps exactly the keys it had before DG-8', () => {
+    const res = runDelegate(runArgs('OUT8', linkedDir), {
+      ...baseEnv,
+      FAKE_COMMIT_FILE: 'work.txt',
+    });
+    assert.equal(res.status, 0, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.deepEqual(Object.keys(rec), [
+      'kind', 'id', 'project', 'task', 'role', 'executor', 'model', 'family',
+      'user_confirmed', 'started', 'duration_s', 'exit_code', 'timed_out',
+      'completed', 'wait_s', 'failure', 'peak', 'base', 'head', 'commits',
+      'files_changed', 'dirty_before', 'dirty_after', 'uncommitted', 'card',
+      'stdout', 'stderr', 'attempt', 'prompt', 'access', 'diff_bytes',
+      'diff_decoded_replaced', 'attached', 'attached_bytes', 'card_bytes',
+      'prompt_bytes', 'orphans', 'machine', 'repo', 'milestone',
+    ]);
+  });
+
   it('a review run that creates a branch has no outside_cwd key', () => {
     const res = runDelegate(runArgs('OUT5', linkedDir, 'review', 'flash-review'), {
       ...baseEnv,
