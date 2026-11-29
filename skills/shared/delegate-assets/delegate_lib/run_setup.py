@@ -299,7 +299,8 @@ def _prepare_local_run(setup):
 
 
 def _prepare_prompt(task_id, role, options, identity):
-    """Compose the card prompt, attach the review rubric or resume note, and check its size."""
+    """Compose the card prompt, attach the checks section and the review rubric
+    (or the resume note), and check its size."""
     cwd = str(Path(options.cwd).resolve())
     if (role == "review" and EXECUTOR_FLAGS.get(identity.executor, {}).get("requires_review_diff")
             and not options.diff_range):
