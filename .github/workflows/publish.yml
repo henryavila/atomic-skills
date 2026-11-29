@@ -3,6 +3,10 @@ name: Publish to npm (stage)
 on:
   release:
     types: [published]
+  # Stage the version in package.json of the chosen ref without cutting a
+  # Release. A `release` event runs the workflow of the tag's commit, so a fix
+  # to this file cannot be re-run for a tag that already has a Release.
+  workflow_dispatch:
 
 # OIDC Trusted Publishing — no long-lived npm token / NODE_AUTH_TOKEN.
 # Preferred model: stage from CI, maintainer approves with 2FA on npm UI.
@@ -23,8 +27,27 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
 
+      # Same Python toolchain as the `test` job: the coverage tests load
+      # Python subprocesses and the gate installs qa/.venv in setup.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
       - run: npm ci
+      - run: bash scripts/qa.sh setup
       - run: npm test
+
+      # A release run should never see its version on npm; a manual run refuses
+      # instead of staging a version that is already installable.
+      - name: Refuse a version already on npm
+        run: |
+          NAME="$(node -p 'require("./package.json").name')"
+          VERSION="$(node -p 'require("./package.json").version')"
+          if npx --yes npm@11.19.1 view "${NAME}@${VERSION}" version >/dev/null 2>&1; then
+            echo "::error::${NAME}@${VERSION} is already on npm; bump package.json before staging again."
+            exit 1
+          fi
+          echo "${NAME}@${VERSION} is not on npm yet."
 
       # Stage only — do not allow direct `npm publish` on the Trusted Publisher.
       # Maintainer approves with 2FA on the npmjs.com UI (Staged packages) — not CLI.
