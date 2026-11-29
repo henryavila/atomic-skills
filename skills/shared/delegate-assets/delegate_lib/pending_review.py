@@ -149,7 +149,8 @@ def pending_run_step(ctx, request):
     # The steps continue the numbering of the pipeline that left the review
     # pending; the run itself starts at attempt 1, as every pipeline step does.
     step_number = ctx.p["attempts"] + len(ctx.attempts) + 1
-    rec = {"profile": profile, "role": role, "failure": "interrupted", "duration_s": 0}
+    rec = {"profile": profile, "role": role, "pipeline_step": step_number,
+           "failure": "interrupted", "duration_s": 0}
     ctx.attempts.append(rec)
     try:
         rec.update(execute_run(

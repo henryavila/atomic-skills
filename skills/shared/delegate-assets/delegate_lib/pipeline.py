@@ -196,7 +196,8 @@ def pipeline_attempt(st, request):
     default_stdout, default_stderr, _, _ = run_output_paths(
         step_out, st.task_id, 1, reserve=False, step=step_number)
     # Include pending attempts as well: a pause/slot exhaustion/exception has paths.
-    rec = {"profile": profile, "role": run_role, "failure": "interrupted", "duration_s": 0,
+    rec = {"profile": profile, "role": run_role, "pipeline_step": step_number,
+           "failure": "interrupted", "duration_s": 0,
            "stdout": str(default_stdout),
            "stderr": str(default_stderr)}
     st.attempts.append(rec)
