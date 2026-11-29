@@ -172,6 +172,13 @@ if commit_rel:
     subprocess.run(["git", "add", str(p)], check=True)
     subprocess.run(["git", "commit", "-m", "fake commit"], check=True)
 
+# Arbitrary git commands (argv lists) for the fake executor, in order. The
+# work-outside tests use this to create branches and worktrees elsewhere.
+git_cmds = os.environ.get("FAKE_GIT_CMDS")
+if git_cmds:
+    for command in json.loads(git_cmds):
+        subprocess.run(["git", *command], check=True)
+
 if os.environ.get("FAKE_PAUSE"):
     pathlib.Path(os.environ["ATOMIC_SKILLS_HOME"], "delegate", "PAUSED").touch()
 
