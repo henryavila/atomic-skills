@@ -1,3 +1,5 @@
+import re
+
 from delegate_lib.severity_data import (
     ANOTHER_FINDING, ANSWER_RE, A_QUOTE, COUNTED, FINDINGS_RE,
     FINDING_ID_RE, FINDING_LINE_RE, QUOTE_MARKS, RAN_LINE_RE, SEVERITY_RUBRIC, TOTAL_RE,
@@ -215,6 +217,37 @@ def parse_ran(lines):
         if command:
             commands.append(command[:RAN_COMMAND_CHARS])
     return commands, why
+
+
+def finding_lines(text):
+    """(id, raw line) of each finding line of an answer, in order, read with the
+    same pattern parse_review uses (never a second reading of the format)."""
+    found = []
+    for line in text.splitlines():
+        match = FINDING_LINE_RE.match(line)
+        if match:
+            found.append((match.group(1), line))
+    return found
+
+
+def ran_lines(text):
+    """The raw `RAN` lines of an answer, in order."""
+    return [line for line in text.splitlines() if RAN_LINE_RE.match(line)]
+
+
+def renumber_finding_line(line, new_id):
+    """A finding line with `new_id` in place of the id it carries, its leading
+    decoration kept."""
+    match = FINDING_LINE_RE.match(line)
+    if not match:
+        return line
+    return line[:match.start(1)] + new_id + line[match.end(1):]
+
+
+def rename_dup(line, old_id, new_id):
+    """A finding line whose `dup=` answer names `old_id` now naming `new_id`."""
+    return re.sub(r"(?<!\w)(dup\s*=\s*)" + re.escape(old_id) + r"(?!\w)",
+                  lambda match: match.group(1) + new_id, line)
 
 
 def parse_review(text):

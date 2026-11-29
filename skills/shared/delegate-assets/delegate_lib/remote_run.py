@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from delegate_lib.config import (
-    REMOTE_RESULT_PREFIX, REMOTE_RUN_MARKER, REMOTE_WORK_MARKER, model_variant,
+    REMOTE_RESULT_PREFIX, REMOTE_RUN_MARKER, REMOTE_WORK_MARKER, model_variant, review_method,
 )
 from delegate_lib.core import (
     append, git, in_peak, now,
@@ -68,6 +68,7 @@ class RemoteRunRequest:
     stderr: Path
     last_msg: Path
     pipeline_step: Optional[int] = None
+    review_method: str = "first"
 
 
 @dataclass
@@ -594,7 +595,7 @@ def execute_remote_run(request):
     # Checks, sync and pull are each bounded by the timeout plus two minutes.
     active_file, active = new_remote_active(RemoteActiveSpec(
         executor, task_id, project, profile, role, host,
-        wait_s + 3 * (timeout + 120) + 600))
+        wait_s + 3 * (timeout + 120) + 600, request.review_method))
     pending["active_token"] = active["token"]
     try:
         publish_remote_active(active_file, active)
@@ -697,10 +698,12 @@ def _remote_run_record(run, meta, outcome):
             f"remote-runner kill did not confirm a stop ({run.kill_result}); "
             f"check `remote-runner runs --host {request.host}` on the host")
     variant = model_variant(request.model, request.role)
+    method = review_method(request.family, request.role, request.review_method)
     rec = {
         "kind": "run", "id": request.task_id, "project": request.project,
         "task": request.task, "role": request.role, "executor": request.executor,
         "model": request.model, **({"variant": variant} if variant else {}),
+        **({"review_method": method} if method else {}),
         "family": request.family,
         "user_confirmed": bool(request.confirmed), "started": run.started,
         "duration_s": _remote_duration_s(run), "exit_code": outcome.remote_exit,

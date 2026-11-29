@@ -18,7 +18,7 @@ from delegate_lib.config import (
     AGY_OPUS_MAX_INPUT_BYTES, ALIASES, ARGV_PROMPT_EXECUTORS, DEFAULT_IDLE_TIMEOUT_S, DEFAULT_TIMEOUT_S,
     EXECUTOR_FLAGS, HOME, MAX_ARG_BYTES, MAX_REVIEW_INPUT_BYTES, MODELS,
     OVER_MODEL_CAP, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE, RESUME_SECTION, REVIEW_CHECKS,
-    REVIEW_PROFILES, model_variant,
+    REVIEW_METHODS, REVIEW_PROFILES, model_variant, review_method,
 )
 from delegate_lib.core import (
     append, find_optional, git, in_peak, local_machine, now,
@@ -32,7 +32,7 @@ from delegate_lib.process import (
     ProcessTracker, ProgressWatch,
 )
 from delegate_lib.prompts import (
-    compose_prompt, fenced, read_severity_rubric,
+    DiffInput, compose_prompt, fenced, read_severity_rubric,
 )
 from delegate_lib.remote_run import (
     RemoteRunRequest, execute_remote_run,
@@ -56,6 +56,9 @@ class RunOptions:
     wait_s: float = 3600
     attempt: int = 1
     pipeline_step: Optional[int] = None
+    # Which reviewed method this run uses; a pipeline's second pass asks for
+    # "second". Not a CLI flag of `run`.
+    review_method: str = "first"
     confirmed: bool = False
     allow_peak: bool = False
     diff_range: Optional[str] = None
@@ -211,11 +214,13 @@ def _prepare_run_paths(task, role, options, identity, prompt):
     orphans = {"found": 0, "killed": 0, "sample": [],
                "tracked": False, "polls": 0, "method": tracker.method}
     variant = model_variant(identity.model, role)
+    method = review_method(identity.family, role, options.review_method)
     # A refused input or a queue timeout has an audit record, but no child snapshot.
     pending = {
         "kind": "run", "id": task_id, "project": prompt.project, "task": task, "role": role,
         "executor": identity.executor, "model": identity.model,
-        **({"variant": variant} if variant else {}), "family": identity.family,
+        **({"variant": variant} if variant else {}),
+        **({"review_method": method} if method else {}), "family": identity.family,
         "attempt": prompt.attempt,
         **({"pipeline_step": options.pipeline_step} if options.pipeline_step is not None else {}),
         "user_confirmed": bool(options.confirmed),
@@ -310,8 +315,10 @@ def _prepare_prompt(task_id, role, options, identity):
     if (role == "review" and EXECUTOR_FLAGS.get(identity.executor, {}).get("requires_review_diff")
             and not options.diff_range):
         usage_error(f"{identity.executor} review requires --diff-range; the runner attaches the exact diff")
+    method = review_method(identity.family, role, options.review_method)
     card_content, input_sizes, input_failure = compose_prompt(
-        options.card, options.attachments, options.diff_range, cwd, options.diff_exclude)
+        options.card, options.attachments, DiffInput(options.diff_range, options.diff_exclude), cwd,
+        before_diff=REVIEW_METHODS[identity.family][method] if method else "")
     if role == "review" and not options.diff_range and "{{DIFF_RANGE}}" in Path(options.card).read_text(encoding="utf-8"):
         usage_error("review card contains {{DIFF_RANGE}} but no --diff-range was given; "
                     "pass --diff-range <base>...<head>")
@@ -362,4 +369,4 @@ def _dispatch_remote(task, role, setup):
         options.wait_s, setup.attempt,
         options.confirmed, options.allow_peak, options.diff_range, options.attachments,
         options.access_mode, options.host, setup.prompt, setup.stdout, setup.stderr,
-        setup.last_msg, options.pipeline_step))
+        setup.last_msg, options.pipeline_step, options.review_method))

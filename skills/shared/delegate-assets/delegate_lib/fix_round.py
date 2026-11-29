@@ -138,6 +138,8 @@ class StepRequest:
     diff_range: object = None
     attachments: object = None
     author_family: object = None
+    # A pipeline's second review pass asks for the family's other method.
+    review_method: str = "first"
 
 
 @dataclasses.dataclass
@@ -176,8 +178,8 @@ def fix_round(fix, run_step, request):
     what it left, the host gate runs again, and one follow-up review reads only
     the fix commits. Nothing follows it, whatever that review says. `fix` is
     filled in as the round goes, so a stop signal still leaves what was done.
-    `run_step(StepRequest(profile, role, card, diff_range, attachments, author_family))`
-    launches one run of the pipeline."""
+    `run_step(StepRequest(profile, role, card, diff_range, attachments, author_family,
+    review_method))` launches one run of the pipeline."""
     fix_card = _fix_round_start(fix, request)
     rec = _fix_route(fix, request, run_step, fix_card)
     if rec is None:

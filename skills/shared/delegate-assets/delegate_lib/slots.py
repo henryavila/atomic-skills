@@ -3,7 +3,7 @@ from pathlib import Path
 
 from delegate_lib.config import (
     ATTRIBUTION, DEFAULT_MAX_SLOTS, LOG, MODELS, PAUSED, REMOTE_ACTIVE_FALLBACK_S, RUNNING,
-    RUNNING_REMOTE, model_variant,
+    RUNNING_REMOTE, model_variant, review_method,
 )
 from delegate_lib.core import (
     append, now,
@@ -136,12 +136,14 @@ def record_lost_runner(path, slot, remote=False):
     profile = slot.get("profile")
     model, family = (MODELS[profile][1:] if profile in MODELS else (None, None))
     variant = model_variant(model, slot.get("role"))
+    method = review_method(family, slot.get("role"), slot.get("review_method", "first"))
     rec = {
         "kind": "run", "id": slot.get("id"), "project": slot.get("project"),
         "role": slot.get("role"), "profile": profile,
         "executor": path.name.split("-")[0], "model": model, "family": family,
         # The record keeps the bare model name; the level is its own key.
         **({"variant": variant} if variant else {}),
+        **({"review_method": method} if method else {}),
         "started": started, "completed": completed.isoformat(timespec="microseconds"),
         "duration_s": duration, "exit_code": None, "timed_out": False,
         "failure": "runner_lost",
@@ -204,6 +206,7 @@ class RemoteActiveSpec:
     role: str
     host: str
     limit_s: float
+    review_method: str = "first"
 
 
 def new_remote_active(request=None, *legacy, **fields):
@@ -225,6 +228,7 @@ def new_remote_active(request=None, *legacy, **fields):
     data = {
         "id": request.task_id, "project": request.project, "profile": request.profile,
         "role": request.role, "machine": request.host, **ATTRIBUTION,
+        **({"review_method": request.review_method} if request.role == "review" else {}),
         "started": started.isoformat(timespec="microseconds"),
         "runner_pid": os.getpid(), "runner_start": process_identity(os.getpid()),
         "token": token,

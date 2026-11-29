@@ -313,6 +313,39 @@ Before you answer, run the tests the author's card names (its "How to check" lin
 RAN_COMMAND_CHARS = 200
 
 
+# A review method, by the family of the reviewer. Measured on 2026-11-29 over 9
+# diffs with 27 defects another reviewer had found: Muse Spark (family `meta`)
+# found 2 with the plain review card and 7 when the prompt imposed a method,
+# with no false finding on two clean diffs. The text is the measured wording;
+# do not reword it. No other family gets it.
+REVIEW_METHODS = {"meta": {
+    "first": """## Method — follow it in this order and write each step in the report
+
+1. INVENTORY: every function, handler, command or script block the diff adds or changes, one per line with `file:line`, and its callers (open the files; do not rely on the diff alone).
+2. CONTRACT: for each item, the sentence of the card it implements, quoted.
+3. HOSTILE CASES: for each item, at least three concrete cases taken from: a dependency fails or returns its unusual value; two calls interleave or an event arrives late; another path changed the state between the read and the write; input at the boundary (empty, missing, other type, stale version); the resource is unavailable; two paths reach the same effect and only one enforces the rule.
+4. TRACE: walk each case through the code line by line, quoting `file:line`, and mark it `BREAKS` or `HOLDS`.
+5. TESTS: for each test the diff adds, name the wrong implementation that would still pass it, or write `none`.
+6. Only then the findings: one per case marked `BREAKS` and one per test of step 5 that proves nothing.
+""",
+    # Stored now for the next card; no run uses it yet.
+    "second": """## Two passes — write both in the report
+
+Pass 1, without judging yet: at least 10 numbered hypotheses, `H<n> | <file>:<line> | <what could be wrong here>`, spread over different places of the diff: a wrong result in a path the tests skip; state left inconsistent; a rule of the card not enforced on one of the paths that reach the same effect; a late or reordered event; an error swallowed; a test that proves nothing; a text that says what the code does not do.
+
+Pass 2: for each hypothesis open the code, follow it, and write `H<n> CONFIRMED | <evidence with file:line>` or `H<n> REFUTED | <the line that prevents it>`. Every confirmed hypothesis becomes a finding. A hypothesis is refuted only by a line of code, never by the author's intent.
+""",
+}}
+
+
+def review_method(family, role, method="first"):
+    """The method a review by this family uses, or None when it has none. A
+    pipeline's second pass asks for `second`; every other review runs `first`."""
+    if role != "review" or family not in REVIEW_METHODS:
+        return None
+    return method
+
+
 # The first sentence of every card (card-template.md, review-card-template.md),
 # and of the cards the runner writes itself for the fix round.
 EXECUTOR_SENTENCE = ("You are the executor of this card: do the work yourself, do not open the "

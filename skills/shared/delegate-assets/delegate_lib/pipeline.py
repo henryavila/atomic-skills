@@ -113,6 +113,10 @@ class PipelineState:
     commit_duration_s: int = 0
     review: object = None
     review_file: object = None
+    review_merged: object = None
+    second_review_rec: object = None
+    review_passes: object = None
+    review_second_line: str = ""
     fix: object = None
 
 
@@ -215,6 +219,7 @@ def pipeline_attempt(st, request):
             access_mode=st.a.access, host=st.a.host, idle_timeout=st.a.idle_timeout,
             allow_claude_review=st.a.allow_claude_review, author_family=author_family,
             diff_exclude=st.a.diff_exclude if run_role == "review" else None,
+            review_method=request.review_method,
         ))
     except SlotTimeoutError as exc:
         rec.update(exc.record)
