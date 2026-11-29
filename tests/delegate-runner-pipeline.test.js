@@ -294,6 +294,34 @@ spec.loader.exec_module(d)
     for (const name of names) assert.doesNotMatch(name, /attempt/, name);
   });
 
+  it('pipeline keeps pipeline_step on a step refused for an oversized prompt', () => {
+    writeFileSync(cardPath, 'c'.repeat(140000));
+    const res = runDelegate(pipelineArgs(), baseEnv);
+    assert.equal(res.status, 1, res.stderr);
+    const runs = readLogRecords(atomicHome).filter((r) => r.kind === 'run');
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].failure, 'input_too_large');
+    assert.equal(runs[0].pipeline_step, 1);
+  });
+
+  it('pipeline keeps pipeline_step on a step refused for an incompatible CLI', () => {
+    const res = runDelegate(pipelineArgs(), { ...baseEnv, FAKE_OPENCODE_VERSION: '1.19.6' });
+    assert.equal(res.status, 1, res.stderr);
+    const runs = readLogRecords(atomicHome).filter((r) => r.kind === 'run');
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].failure, 'cli_incompatible');
+    assert.equal(runs[0].pipeline_step, 1);
+  });
+
+  it('pipeline keeps pipeline_step on a step that never got a slot', () => {
+    const res = runDelegate(pipelineArgs(['--wait', '0']), { ...baseEnv, DELEGATE_MAX_OPENCODE: '0' });
+    assert.equal(res.status, 1, res.stderr);
+    const runs = readLogRecords(atomicHome).filter((r) => r.kind === 'run');
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].failure, 'slot_timeout');
+    assert.equal(runs[0].pipeline_step, 1);
+  });
+
   it('pipeline route fallback: first profile hits provider limit, second succeeds', () => {
     writeFileSync(
       join(seqDir, 'step_0.json'),
