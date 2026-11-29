@@ -20,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pipeline output files are named by step.** The first review is
   `<ID>.step2.out.md`, no longer `<ID>.attempt2.out.md`, and its record carries
   `pipeline_step`.
+- **A Muse Spark review follows a written method, and a pipeline runs it twice.**
+  The prompt makes Muse list what changed, trace hostile cases and only then
+  report; in a pipeline a second pass uses another method and the findings are
+  merged. Over 27 known defects this took Muse from 2 found to 10.
+- **A run records what changed in the repository outside its `--cwd`.** New or
+  moved branches and new worktrees go in `outside_cwd`; a run that left its own
+  worktree untouched and wrote elsewhere fails with `wrote_outside_cwd`.
+- **The card template names the worktree path.** It also forbids creating a
+  branch or a worktree and signalling a process the executor did not start.
+- **`status` warns when more local runs are active than the machine has cores.**
 
 ### Fixed
 
