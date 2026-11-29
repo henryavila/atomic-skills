@@ -66,7 +66,7 @@ def claude_login():
     try:
         res = subprocess.run([cli, "--setting-sources", "", "auth", "status"], capture_output=True,
                              text=True, timeout=30, stdin=subprocess.DEVNULL,
-                             env=child_environment("claude", os.environ, {}))
+                             env=child_environment("claude", os.environ, {}, os.getcwd()))
         data = json.loads(res.stdout)
     except (OSError, subprocess.SubprocessError, ValueError):
         return "unknown", "the login state could not be read"
@@ -89,17 +89,22 @@ def claude_login_problem(state, detail):
     return None
 
 
-def child_environment(executor, environ, policy_env):
-    """The environment of the executor process.
+def child_environment(executor, environ, policy_env, cwd):
+    """The environment of the executor process, whose working directory is `cwd`.
 
     The Claude reviewer runs on the CLI's own login and never through an API.
     Every variable that could carry a key, a token, another endpoint or the
     state of the Claude Code session the runner was started from is removed.
+    PWD names the directory the child starts in, never the one the runner was
+    launched from: a CLI that opens its session in $PWD would otherwise work in
+    the launcher's folder. OLDPWD would name that folder too.
     """
     env = dict(environ)
     if executor == "claude":
         env = {k: v for k, v in env.items()
                if k == "CLAUDE_CONFIG_DIR" or not k.startswith(("CLAUDE", "ANTHROPIC_"))}
+    env["PWD"] = cwd
+    env.pop("OLDPWD", None)
     env.update(policy_env)
     return env
 

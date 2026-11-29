@@ -84,7 +84,7 @@ def _acquire_and_wait(run):
                     run.started = now().isoformat(timespec="microseconds")
                     run.t0 = time.monotonic()
                     run.wait_duration_s = run.t0 - run.queued_at
-                    child_env = child_environment(executor, os.environ, setup.policy["env"])
+                    child_env = child_environment(executor, os.environ, setup.policy["env"], cwd)
                     run.p = subprocess.Popen(
                         run.argv, cwd=cwd, stdout=so, stderr=se,
                         stdin=run.si if run.si is not None else subprocess.DEVNULL,
