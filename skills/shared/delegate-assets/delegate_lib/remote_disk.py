@@ -72,10 +72,14 @@ def remote_gc_due(host, interval_s):
         return True
 
 
-def check_remote_disk(host, cwd, checks, pending):
+def check_remote_disk(host, cwd, checks, pending, measured_at=None):
     # The host's free space is read from the same report, and a run is not sent
     # to a host that is short of disk: the collection below runs once, the
     # report is read again, and only a host that is still below is refused.
+    # `measured_at` is when the caller started reading that report; it tells a
+    # caller that needs the floor whether another collection has happened since.
+    if measured_at is None:
+        measured_at = time.time()
     floor_mb = remote_min_free_mb()
     interval_s = remote_gc_interval_s()
     free_mb = remote_free_mb(checks)
@@ -84,7 +88,7 @@ def check_remote_disk(host, cwd, checks, pending):
     reason = _remote_gc_reason(host, floor_mb, interval_s, free_mb)
     freed_mb = 0
     if reason:
-        freed_mb, updated_free_mb = _collect_remote_disk(host, cwd, pending, reason)
+        freed_mb, updated_free_mb = _collect_remote_disk(host, cwd, pending, reason, measured_at)
         if updated_free_mb is not None:
             free_mb = updated_free_mb
             pending["remote_free_mb"] = free_mb
@@ -98,7 +102,7 @@ def check_remote_disk(host, cwd, checks, pending):
             f"remote-gc freed {freed_mb} MB")
 
 
-def _collect_remote_disk(host, cwd, pending, reason):
+def _collect_remote_disk(host, cwd, pending, reason, measured_at):
     stamp = remote_gc_stamp(host)
     try:
         claim_path = stamp.parent / ".claims" / stamp.name
@@ -111,9 +115,11 @@ def _collect_remote_disk(host, cwd, pending, reason):
             except BlockingIOError:
                 return 0, None
             # A caller may have decided collection was due before the winner
-            # wrote its stamp, then acquired the lock after it finished.
-            if reason == "interval" and not remote_gc_due(host, remote_gc_interval_s()):
-                return 0, None
+            # wrote its stamp, then acquired the lock after it finished. Decide
+            # again from fresh facts before collecting.
+            needed, fresh_free_mb = _collection_needed(host, reason, measured_at)
+            if not needed:
+                return 0, fresh_free_mb
             stamp.write_text(now().isoformat(timespec="seconds") + "\n", encoding="utf-8")
             return _run_remote_gc(host, cwd, pending, reason)
     except OSError as exc:
@@ -133,6 +139,30 @@ def _run_remote_gc(host, cwd, pending, reason):
         checks = remote_checks(host)
         return freed_mb, remote_free_mb(checks)
     return freed_mb, None
+
+
+def _collection_needed(host, reason, measured_at):
+    """Whether the claim still has a collection to make, plus any fresh reading.
+
+    The interval is decided from the stamp. The floor is decided from the
+    caller's own reading unless another caller collected after it; only then is
+    the host read again, so the path with no competitor makes no extra call.
+    """
+    if reason == "interval":
+        return remote_gc_due(host, remote_gc_interval_s()), None
+    if not _collected_since(host, measured_at):
+        return True, None
+    free_mb = remote_free_mb(remote_checks(host))
+    floor_mb = remote_min_free_mb()
+    return free_mb is None or free_mb < floor_mb, free_mb
+
+
+def _collected_since(host, measured_at):
+    """Whether another caller wrote the collection stamp after `measured_at`."""
+    try:
+        return remote_gc_stamp(host).stat().st_mtime > measured_at
+    except OSError:
+        return False
 
 
 def _remote_gc_reason(host, floor_mb, interval_s, free_mb):

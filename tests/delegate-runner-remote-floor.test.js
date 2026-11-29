@@ -311,4 +311,112 @@ else:
     assert.match(res.stderr, /DELEGATE_REMOTE_GC_INTERVAL must be a duration/);
   });
 
+  // Two floor callers can disagree: one wins the claim and collects while the
+  // other already read the disk below the floor. The loser must decide again
+  // from a new reading, not collect on the winner's behalf.
+
+  function runScenario(aboveFloorGb, body) {
+    const code = `import os, sys, threading
+sys.path.insert(0, ${JSON.stringify(dirname(DELEGATE_PY))})
+from delegate_lib import remote_disk as d
+os.environ["DELEGATE_REMOTE_MIN_FREE_GB"] = "20"
+os.environ["DELEGATE_REMOTE_GC_INTERVAL"] = "0"
+gb = 1024 * 1024
+after_gb = ${aboveFloorGb}
+state = {"kb": 1 * gb}
+collections = []
+reads = {}
+read_at_collect = {}
+first_done = threading.Event()
+both_read = threading.Barrier(2)
+results = {}
+real_reason = d._remote_gc_reason
+
+def checks():
+    name = threading.current_thread().name
+    reads[name] = reads.get(name, 0) + 1
+    return {"remote-disk-1": {"detail": str(state["kb"]) + " kB free under /"}}
+
+def reason(*args):
+    result = real_reason(*args)
+    both_read.wait(10)
+    if threading.current_thread().name == "second":
+        assert first_done.wait(10), "the winner never finished"
+    return result
+
+def collect(host, cwd):
+    collections.append(1)
+    read_at_collect[threading.current_thread().name] = reads.get(threading.current_thread().name, 0)
+    state["kb"] = after_gb * gb
+    return 7, "", None
+
+def call(name):
+    pending = {}
+    try:
+        d.check_remote_disk("race", ".", checks(), pending)
+    except BaseException as exc:
+        results[name] = ("error", exc)
+    else:
+        results[name] = ("ok", pending)
+    finally:
+        if name == "first":
+            first_done.set()
+
+d._remote_gc_reason = reason
+d.remote_gc_automatic = collect
+d.remote_checks = lambda host: checks()
+first = threading.Thread(target=call, args=("first",), name="first")
+second = threading.Thread(target=call, args=("second",), name="second")
+first.start(); second.start()
+first.join(20); second.join(20)
+assert not first.is_alive() and not second.is_alive(), "a caller hung"
+${body}
+`;
+    return spawnSync(PYTHON3, ['-B', '-c', code], {
+      encoding: 'utf8', env: { ...process.env, ...baseEnv }, timeout: 60000,
+    });
+  }
+
+  it('F08 a floor caller that arrives after the winner collects nothing when the host is above the floor', () => {
+    const res = runScenario(64, `
+assert len(collections) == 1, collections
+assert results["first"][0] == "ok", results["first"]
+assert results["second"][0] == "ok", results["second"]
+pending = results["second"][1]
+assert pending["remote_free_mb"] == 64 * 1024, pending
+assert "remote_gc" not in pending, pending
+assert reads["second"] == 2, reads
+`);
+    assert.equal(res.status, 0, res.stderr);
+  });
+
+  it('F09 a floor caller that arrives after the winner collects again when the host is still below the floor', () => {
+    const res = runScenario(10, `
+assert len(collections) == 2, collections
+assert read_at_collect["second"] == 2, read_at_collect
+for name in ("first", "second"):
+    kind, outcome = results[name]
+    assert kind == "error", results
+    assert outcome.failure == "remote_not_ready", outcome
+    assert "below the 20 GB floor" in str(outcome), outcome
+`);
+    assert.equal(res.status, 0, res.stderr);
+  });
+
+  it('F10 a single floor caller reads the disk once before collecting', () => {
+    const marker = join(root, 'gc-ran');
+    const res = runDelegate(runArgs(), env({
+      FAKE_REMOTE_DISK_KB: String(1 * gbKb),
+      FAKE_REMOTE_DISK_AFTER_KB: String(64 * gbKb),
+      FAKE_REMOTE_GC_MARKER: marker,
+      DELEGATE_REMOTE_GC_INTERVAL: '0',
+    }));
+    assert.equal(res.status, 0, res.stderr);
+    const calls = readFileSync(remote.argvLog, 'utf8').trim().split('\n').map(JSON.parse);
+    const gcAt = calls.findIndex(args => args.includes('remote-gc.sh'));
+    assert.ok(gcAt >= 0, 'the collection ran');
+    const doctors = calls.slice(0, gcAt).filter(args => args.includes('doctor'));
+    assert.equal(doctors.length, 1, `one reading before the collection: ${JSON.stringify(calls)}`);
+  });
+
 });

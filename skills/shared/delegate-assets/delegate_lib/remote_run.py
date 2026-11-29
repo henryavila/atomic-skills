@@ -151,11 +151,13 @@ def _stop_remote_process(run):
 
 
 def _check_remote_host(request):
+    measured_at = time.time()
     checks = remote_checks(request.host)
     fix = remote_ready(checks, request.host, request.executor)
     if fix:
         raise RemoteError("remote_not_ready", fix)
-    check_remote_disk(request.host, request.cwd, checks, request.pending)
+    check_remote_disk(request.host, request.cwd, checks, request.pending,
+                      measured_at=measured_at)
 
 
 def _prepare_remote(request):
