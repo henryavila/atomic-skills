@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Every `--host` run record explains its time and any stop.** Refusals before
+  the executor ran (`dirty_worktree`, `remote_not_ready`, `slot_timeout`, sync
+  errors) now carry `started` and a `duration_s` that covers the whole attempt,
+  every stop records its `remote_kill` result, and a `runner_lost` record keeps
+  the detection delay in `detected_after_s` with `executor_ended: "unknown"`
+  instead of presenting it as executor time.
 - **2.5.0 reaches npm.** The stage workflow now prepares the Python tools its
   test step needs, and a maintainer can start it by hand for that version.
 
