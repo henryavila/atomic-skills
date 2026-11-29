@@ -140,7 +140,7 @@ describe('delegate.py Antigravity quota groups', () => {
     assert.deepEqual(out.route, ['flash', 'codex', 'agy-argon']);
     assert.deepEqual(route({}, ['--open-design']).route, ['codex', 'agy-argon', 'agy']);
     assert.deepEqual(out.review_routes, {
-      deepseek: ['muse-review', 'codex-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review'],
+      deepseek: ['codex-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review', 'muse-review'],
       meta: ['codex-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review', 'flash-review'],
       openai: ['flash-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review'],
       gemini: ['codex-review', 'flash-review', 'agy-sonnet-review'],
@@ -202,7 +202,7 @@ describe('delegate.py Antigravity quota groups', () => {
     assert.equal(out.profiles['agy-argon'].cooling_until, null);
     assert.equal(out.profiles['agy-sonnet-review'].cooling_until, null);
     assert.deepEqual(out.review_routes.deepseek,
-      ['muse-review', 'codex-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review']);
+      ['codex-review', 'agy-sonnet-review', 'agy-argon-review', 'muse-review', 'agy-review']);
     assert.equal(out.quota.gemini.remaining, 0);
     assert.equal(out.quota['claude-gpt'].remaining, 1);
   });

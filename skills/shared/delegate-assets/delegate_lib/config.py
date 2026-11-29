@@ -217,8 +217,11 @@ OPEN_DESIGN_ROUTE = ["codex", "agy-argon", "agy"]
 PEAK_EXECUTOR = "muse"
 # Reviewers by the family that wrote the code; never that family itself. Opus is
 # in no fixed route: it is named for a small item, with the operator's yes.
+# Muse reviews Flash work last, after every reviewer of another family: on a
+# measured diff with a race it reported nothing in six reviews, while Codex
+# reported the race in one. A clean review from Muse is not evidence.
 REVIEW_ROUTES = {
-    "deepseek": ["muse-review", "codex-review", "agy-sonnet-review", "agy-argon-review", "agy-review"],
+    "deepseek": ["codex-review", "agy-sonnet-review", "agy-argon-review", "agy-review", "muse-review"],
     # Muse writes code during peak hours, when a Flash review costs double.
     "meta": ["codex-review", "agy-sonnet-review", "agy-argon-review", "agy-review", "flash-review"],
     "openai": ["flash-review", "agy-sonnet-review", "agy-argon-review", "agy-review"],

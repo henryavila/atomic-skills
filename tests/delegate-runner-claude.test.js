@@ -388,7 +388,7 @@ print(json.dumps(d.child_environment("codex", env, {"X": "1"}, "/worktree"), sor
     const out = JSON.parse(runDelegate(['route', '--role', 'implement', '--json'], env()).stdout);
     assert.equal(out.profiles['claude-review'].found, true);
     assert.deepEqual(out.review_routes.deepseek,
-      ['muse-review', 'codex-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review']);
+      ['codex-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review', 'muse-review']);
     assert.match(out.warnings[0], /claude-review can review with the operator's yes \(--allow-claude-review\)/);
     const profiles = runDelegate(['profiles'], env());
     assert.match(profiles.stdout, /^claude-review \| claude \| claude-sonnet-5-5 \| anthropic \| found \| login=claude\.ai \(max\)$/m);

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Codex is the first reviewer of Flash work, and Muse Spark is the last.** On a
+  measured diff with a race, Muse reported it in none of six reviews and Codex
+  in its one run, so `muse-review` moves behind every reviewer of another
+  family on the `deepseek` route. A reviewer under a provider limit still goes
+  last, so Muse can review when the others are out.
+
 ### Fixed
 
 - **2.5.0 reaches npm.** The stage workflow now prepares the Python tools its
@@ -39,8 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Delegate uses Muse Spark.** It implements during DeepSeek peak hours and is
-  the first reviewer of Flash work. `profiles` warns that its provider trains
+- **Delegate uses Muse Spark.** It implements during DeepSeek peak hours and
+  reviewed Flash work at that time. `profiles` warns that its provider trains
   on request data.
 - **Delegate computes the severity of each finding.** The reviewer answers six
   closed questions and the runner decides `major`, `medium` or `minor`, so
