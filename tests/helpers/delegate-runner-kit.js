@@ -339,6 +339,12 @@ function readRunRecord(id) {
 }
 
 if (cmd === 'sync') {
+  const sleepMs = Number(process.env.FAKE_REMOTE_SYNC_SLEEP_MS || 0);
+  if (sleepMs > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, sleepMs);
+  if (process.env.FAKE_REMOTE_SYNC_FAIL === '1') {
+    process.stderr.write('remote-runner: sync failed by test\\n');
+    process.exit(70);
+  }
   syncProject(operands[0] || process.cwd());
   process.exit(0);
 }
