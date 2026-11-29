@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from delegate_lib.config import (
-    REMOTE_RESULT_PREFIX, REMOTE_RUN_MARKER, REMOTE_WORK_MARKER,
+    REMOTE_RESULT_PREFIX, REMOTE_RUN_MARKER, REMOTE_WORK_MARKER, model_variant,
 )
 from delegate_lib.core import (
     append, git, in_peak, now,
@@ -654,10 +654,12 @@ def _remote_run_record(run, meta, outcome):
         access.setdefault("limits", []).append(
             f"remote-runner kill did not confirm a stop ({run.kill_result}); "
             f"check `remote-runner runs --host {request.host}` on the host")
+    variant = model_variant(request.model, request.role)
     rec = {
         "kind": "run", "id": request.task_id, "project": request.project,
         "task": request.task, "role": request.role, "executor": request.executor,
-        "model": request.model, "family": request.family,
+        "model": request.model, **({"variant": variant} if variant else {}),
+        "family": request.family,
         "user_confirmed": bool(request.confirmed), "started": run.started,
         "duration_s": round(run.run_s), "exit_code": outcome.remote_exit,
         "timed_out": run.timed_out, "completed": now().isoformat(timespec="microseconds"),

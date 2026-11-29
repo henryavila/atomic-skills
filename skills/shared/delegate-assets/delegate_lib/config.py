@@ -43,6 +43,26 @@ OPENCODE_FAMILIES = {FLASH_MODEL: "deepseek", MUSE_MODEL: "meta"}
 # while the OpenCode console allows paid endpoints that train on it.
 TRAINS_ON_REQUESTS = {MUSE_MODEL: "Meta"}
 OPENCODE_MODEL = os.environ.get("DELEGATE_OPENCODE_MODEL") or FLASH_MODEL
+# Muse never runs below `high`: the operator fixed the level on 2026-11-29. A
+# review runs at `xhigh`, every other role at `high`. OpenCode takes the level
+# as a model variant (`-m <provider/model>#<variant>`); no environment variable
+# and no option changes it.
+MUSE_REASONING = {"review": "xhigh", "*": "high"}
+
+
+def model_variant(model, role):
+    """The reasoning level of this run, or None when its model has none."""
+    if model != MUSE_MODEL:
+        return None
+    return MUSE_REASONING.get(role, MUSE_REASONING["*"])
+
+
+def model_with_variant(model, role):
+    """The value OpenCode receives after -m: a Muse model carries its level."""
+    variant = model_variant(model, role)
+    return f"{model}#{variant}" if variant else model
+
+
 LIMIT_RE = re.compile(r"usage limit|rate limit|quota|too many requests|\b429\b", re.IGNORECASE)
 # Antigravity's stderr line when print mode denied a tool it could not ask about.
 AGY_DENIED_RE = re.compile(r"required the \W*([\w-]+)\W* permission that headless mode cannot prompt for"

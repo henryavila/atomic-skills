@@ -18,6 +18,7 @@ from delegate_lib.config import (
     AGY_OPUS_MAX_INPUT_BYTES, ALIASES, ARGV_PROMPT_EXECUTORS, DEFAULT_IDLE_TIMEOUT_S, DEFAULT_TIMEOUT_S,
     EXECUTOR_FLAGS, HOME, MAX_ARG_BYTES, MAX_REVIEW_INPUT_BYTES, MODELS,
     OVER_MODEL_CAP, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE, RESUME_SECTION, REVIEW_PROFILES,
+    model_variant,
 )
 from delegate_lib.core import (
     append, find_optional, git, in_peak, local_machine, now,
@@ -180,6 +181,9 @@ def _resolve_run_identity(role, options):
         family = "anthropic" if agy_claude_model(executor, model) else None
     if not executor or not model:
         sys.exit("delegate: give --profile, or both --executor and --model")
+    if executor == "opencode" and options.model and "#" in options.model:
+        usage_error("OpenCode takes no reasoning level in --model: the level of Muse is fixed "
+                    "(xhigh to review, high otherwise); pass the bare model name")
     check_model_allowed(role, executor, model, profile)
     check_claude_review(executor, role, options.allow_claude_review, options.author_family,
                         options.host)
@@ -203,10 +207,12 @@ def _prepare_run_paths(task, role, options, identity, prompt):
     tracker = ProcessTracker()
     orphans = {"found": 0, "killed": 0, "sample": [],
                "tracked": False, "polls": 0, "method": tracker.method}
+    variant = model_variant(identity.model, role)
     # A refused input or a queue timeout has an audit record, but no child snapshot.
     pending = {
         "kind": "run", "id": task_id, "project": prompt.project, "task": task, "role": role,
-        "executor": identity.executor, "model": identity.model, "family": identity.family,
+        "executor": identity.executor, "model": identity.model,
+        **({"variant": variant} if variant else {}), "family": identity.family,
         "attempt": prompt.attempt, "user_confirmed": bool(options.confirmed),
         "duration_s": 0, "exit_code": None, "timed_out": False,
         "card": str(Path(options.card).resolve()), "prompt": str(prompt_path),

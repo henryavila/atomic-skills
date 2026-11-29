@@ -14,8 +14,8 @@ from delegate_lib.availability import (
     agy_claude_model,
 )
 from delegate_lib.config import (
-    FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, PAUSED,
-    TRAINS_ON_REQUESTS,
+    FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, MUSE_MODEL, PAUSED,
+    TRAINS_ON_REQUESTS, model_variant,
 )
 from delegate_lib.core import (
     find_optional, local_machine, now,
@@ -240,6 +240,14 @@ def format_access(access):
             f"extra_read={reads} | limits={limits}")
 
 
+def profile_level(name, model):
+    """The fixed reasoning level a Muse profile line shows, or '' for another model."""
+    if model != MUSE_MODEL:
+        return ""
+    role = "review" if name == "muse-review" else "implement"
+    return f" | level={model_variant(model, role)}"
+
+
 def cmd_profiles(a):
     host = getattr(a, "host", None)
     checks, host_error = ({}, None)
@@ -284,7 +292,8 @@ def cmd_profiles(a):
                 remote_state = f" | host={host} {ready}"
         trains = (f" | WARNING: trains on request data ({TRAINS_ON_REQUESTS[model]})"
                   if model in TRAINS_ON_REQUESTS else "")
-        print(f"{name} | {executor} | {model} | {family} | {status}{trains}{remote_state}")
+        print(f"{name} | {executor} | {model} | {family} | {status}"
+              f"{profile_level(name, model)}{trains}{remote_state}")
         cwd = str(Path.cwd())
         for label, role in (("implement, fix, mechanical, test", "implement"), ("review", "review")):
             if (executor == "claude" or agy_claude_model(executor, model)) and role != "review":
