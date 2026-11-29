@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of presenting it as executor time.
 - **2.5.0 reaches npm.** The stage workflow now prepares the Python tools its
   test step needs, and a maintainer can start it by hand for that version.
+- **The npm stage workflow tells "not published" from "could not ask".** The
+  version guard now accepts only npm's `E404` as "not on npm"; it tries a
+  failed query three times and then fails the job, so a version is never
+  staged twice because the registry was unreachable.
 
 ## [2.5.0] - 2026-11-28
 
