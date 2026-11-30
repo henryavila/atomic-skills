@@ -1764,6 +1764,82 @@ print("ok")
     assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
   });
 
+  it('reads every penalty box form launchd prints from the fixtures', () => {
+    const fixtureDir = join(REPO_ROOT, 'tests/fixtures/progress-launchctl');
+    const script = `
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("progress_panel", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+folder = Path(sys.argv[2])
+cases = {
+    "job-running.txt": False,
+    "job-penalty-flat.txt": True,
+    "job-penalty-properties.txt": True,
+    "job-penalty-bare.txt": True,
+}
+for name, expected in cases.items():
+    info = module.parse_launchctl_print((folder / name).read_text())
+    assert info["penalty_box"] is expected, (name, info)
+flat = module.parse_launchctl_print((folder / "job-penalty-flat.txt").read_text())
+assert flat["state"] == "spawn scheduled", flat
+assert flat["job_state"] == "spawn failed", flat
+assert flat["last_exit_code"] == "78: EX_CONFIG", flat
+assert module.job_failed(flat) and not module.job_running(flat)
+print("ok")
+`;
+    const res = spawnSync(PYTHON3, ['-c', script, PANEL_MODULE, fixtureDir], {
+      encoding: 'utf8',
+      env,
+      cwd: root,
+      timeout: 30000,
+    });
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+  });
+
+  it('chooses the watch interpreter and probes once per install', () => {
+    const script = `
+import importlib.util, plistlib, sys, types
+spec = importlib.util.spec_from_file_location("progress", sys.argv[1])
+progress = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(progress)
+import progress_panel
+probes = []
+def counting_probe(python, script=None):
+    probes.append(python)
+    return True
+real_choose = progress_panel.choose_interpreter
+def choose(environ=None, executable=None, fallback=None, can_run=None):
+    return real_choose(environ=environ, executable=executable,
+                       fallback=fallback or sys.executable, can_run=can_run)
+progress_panel.interpreter_can_run = counting_probe
+progress_panel.choose_interpreter = choose
+progress_panel.sys = types.SimpleNamespace(
+    executable="/Volumes/example/python3",
+    platform=sys.platform,
+    stderr=sys.stderr,
+)
+args = types.SimpleNamespace(port="7899", aideck=sys.argv[2])
+code = progress.cmd_panel_install(args)
+assert code == 0, code
+assert probes == [sys.executable], probes
+with open(sys.argv[3], "rb") as handle:
+    watch = plistlib.load(handle)
+assert watch["ProgramArguments"][0] == sys.executable, watch["ProgramArguments"]
+print("ok")
+`;
+    const cleanEnv = { ...env };
+    delete cleanEnv.PROGRESS_PYTHON;
+    const res = spawnSync(PYTHON3, ['-c', script, PROGRESS_PY, aideck, watchPlist()], {
+      encoding: 'utf8',
+      env: cleanEnv,
+      cwd: root,
+      timeout: 30000,
+    });
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+  });
+
   it('prints that nothing is installed on a second uninstall', () => {
     let res = run(['panel', 'uninstall']);
     assert.equal(res.status, 0);

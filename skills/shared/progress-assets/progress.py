@@ -29,10 +29,10 @@ _ASSETS_DIR = str(Path(__file__).resolve().parent)
 if _ASSETS_DIR not in sys.path:
     sys.path.insert(0, _ASSETS_DIR)
 from progress_panel import (
-    PANEL_WATCH_COLLECT, PANEL_WATCH_INTERVAL, PanelError, choose_interpreter,
-    http_answers, job_failed, job_running, job_summary, panel_bootstrap,
+    PANEL_WATCH_COLLECT, PANEL_WATCH_INTERVAL, PanelError, http_answers,
+    install_interpreter, job_failed, job_running, job_summary, panel_bootstrap,
     panel_bootout, panel_label_info, panel_label_loaded, panel_platform_error,
-    path_in_volumes, start_limit, wait_until_running, write_collected,
+    start_limit, wait_until_running, write_collected,
 )
 
 SCHEMA_VERSION = 1
@@ -1845,8 +1845,7 @@ def render_plist(label, program_arguments, progress_dir, logs_dir):
     return plistlib.dumps(value, fmt=plistlib.FMT_XML, sort_keys=True)
 
 
-def panel_watch_arguments():
-    python = choose_interpreter()
+def panel_watch_arguments(python):
     arguments = [
         python,
         str(Path(__file__).resolve()),
@@ -1881,7 +1880,7 @@ def panel_service_arguments(aideck, port):
     ]
 
 
-def panel_desired_files(aideck, port):
+def panel_desired_files(aideck, port, python):
     manifest = panel_manifest_path()
     watch_plist = panel_plist_path(PANEL_WATCH_LABEL)
     service_plist = panel_plist_path(PANEL_SERVICE_LABEL)
@@ -1889,7 +1888,7 @@ def panel_desired_files(aideck, port):
         str(manifest): render_manifest().encode("utf-8"),
         str(watch_plist): render_plist(
             PANEL_WATCH_LABEL,
-            panel_watch_arguments(),
+            panel_watch_arguments(python),
             panel_progress_dir(),
             panel_logs_dir(),
         ),
@@ -1999,8 +1998,8 @@ def panel_install_target(args):
     return port, aideck
 
 
-def panel_install_plan(aideck, port, state):
-    desired, plists = panel_desired_files(aideck, port)
+def panel_install_plan(aideck, port, state, python):
+    desired, plists = panel_desired_files(aideck, port, python)
     refusal = panel_symlink_refusal() or panel_refusal(desired, state)
     plan = {"port": port, "aideck": aideck, "state": state, "desired": desired,
             "hashes": {path: sha256_bytes(data) for path, data in desired.items()},
@@ -2217,19 +2216,13 @@ def cmd_panel_install(args):
     if target is None:
         return 1
     port, aideck = target
-    python = choose_interpreter()
-    if path_in_volumes(python):
-        print(
-            "progress panel: watch interpreter %s is under /Volumes/; "
-            "set PROGRESS_PYTHON to an interpreter outside it" % python,
-            file=sys.stderr,
-        )
+    python = install_interpreter()
     try:
         state = load_valid_panel_state()
     except PanelError as exc:
         print("progress panel: %s" % exc, file=sys.stderr)
         return 1
-    plan, refusal = panel_install_plan(aideck, port, state)
+    plan, refusal = panel_install_plan(aideck, port, state, python)
     refusal = refusal or panel_data_refusal(plan)
     if refusal:
         print("progress panel: %s" % refusal, file=sys.stderr)

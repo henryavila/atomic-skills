@@ -56,7 +56,33 @@ def run_launchctl(args, timeout=15):
         raise PanelError("cannot run %s: %s" % (command[0], exc))
 
 
+def penalty_box_property(value):
+    """True when a `properties =` value carries the running penalty box flag.
+
+    Newer launchd prints the job flags flat (`properties = keepalive |
+    runatload | penalty box`); older versions print a dictionary
+    (`properties = { penalty box = 1 }`), whose inner line the loop reads on
+    its own.
+    """
+    text = value.strip().strip("{}").strip()
+    for item in text.split("|"):
+        name, sep, setting = item.partition("=")
+        if name.strip() != "penalty box":
+            continue
+        if not sep:
+            return True
+        setting = setting.strip().strip("{}").strip().lower()
+        return setting in ("true", "yes", "1")
+    return False
+
+
 def parse_launchctl_print(text):
+    """Read one job's `launchctl print` output.
+
+    The domain listing writes `(pe)` next to many healthy services, so it is
+    not the penalty box; a job's own print carries the flag in its
+    `properties` line or in the older `penalty box = 1` dictionary.
+    """
     info: dict[str, Any] = {"state": None, "job_state": None,
                             "last_exit_code": None, "penalty_box": False}
     for raw in (text or "").splitlines():
@@ -78,6 +104,8 @@ def parse_launchctl_print(text):
             info["last_exit_code"] = value
         elif key == "penalty box":
             info["penalty_box"] = value.lower() in ("true", "yes", "1")
+        elif key == "properties" and penalty_box_property(value):
+            info["penalty_box"] = True
     return info
 
 
@@ -215,6 +243,18 @@ def choose_interpreter(environ=None, executable=None, fallback="/usr/bin/python3
     if fallback and Path(fallback).is_file() and can_run(fallback):
         return fallback
     return executable or "python3"
+
+
+def install_interpreter(environ=None, executable=None):
+    """Choose the watch interpreter once per install and warn if it is ad-hoc."""
+    python = choose_interpreter(environ=environ, executable=executable)
+    if path_in_volumes(python):
+        print(
+            "progress panel: watch interpreter %s is under /Volumes/; "
+            "set PROGRESS_PYTHON to an interpreter outside it" % python,
+            file=sys.stderr,
+        )
+    return python
 
 
 def http_answers(url, timeout=PANEL_HTTP_TIMEOUT):
