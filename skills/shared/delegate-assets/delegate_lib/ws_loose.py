@@ -75,7 +75,8 @@ def _finding_ends(records, identity, created, closed):
         if created and written and written < created:
             continue
         for finding in record.get("findings_left") or []:
-            if not isinstance(finding, dict) or finding.get("severity") not in ("major", "medium"):
+            if not isinstance(finding, dict) or finding.get("severity") not in (
+                    "major", "medium", "unclassified"):
                 continue
             finding_id = finding.get("id")
             if not finding_id:

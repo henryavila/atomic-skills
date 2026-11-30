@@ -115,10 +115,10 @@ def _location_parts(location):
     return path, int(number) if number.isdigit() else number
 
 
-def finding_text(finding, line):
+def finding_text(severity, line):
     """The finding's own words from its summary line, without the metadata prefix."""
     parts = [part.strip() for part in str(line or "").split(" | ")]
-    severity = str(finding.get("severity") or "").lower()
+    severity = str(severity or "").lower()
     if len(parts) >= 5 and parts[0].lower() == severity:
         return parts[-1]
     if len(parts) >= 4 and parts[1].lower() == severity:
@@ -126,12 +126,35 @@ def finding_text(finding, line):
     return str(line or "").strip()
 
 
-def finding_entry(finding, line, severity=None):
+def finding_entry(finding, line, severity):
     """One finding as the pipeline record carries it: its place and its words."""
-    severity = severity or finding.get("severity")
     file, number = _location_parts(finding.get("location"))
     return {"id": finding.get("id"), "severity": severity, "file": file, "line": number,
-            "text": finding_text({"severity": severity}, line)}
+            "text": finding_text(severity, line)}
+
+
+def review_finding_id(review_index, finding_id):
+    """A finding id unique within the run: the first review keeps its ids and a
+    later review's findings carry its round, so two `F01`s never collide."""
+    return finding_id if review_index == 0 else f"R{review_index + 1}-{finding_id}"
+
+
+def left_findings(reviews, open_majors):
+    """The `left` text and the `findings_left` entries of every review, each
+    finding id unique within the run."""
+    left = [f"{f['severity']} {review_finding_id(index, f['id'])} {f['location']}".strip()
+            for index, review in enumerate(reviews)
+            for f in review["findings"] if f["severity"] in ("medium", "minor", "unclassified")]
+    findings_left = [finding_entry(m, m["line"], "major") for m in open_majors]
+    for entry, major in zip(findings_left, open_majors):
+        entry["id"] = review_finding_id(major.get("_review_index", 0), major["id"])
+    for index, review in enumerate(reviews):
+        for f, line in zip(review["findings"], review["summary_lines"]):
+            if f["severity"] in ("medium", "minor", "unclassified"):
+                entry = finding_entry(f, line, f["severity"])
+                entry["id"] = review_finding_id(index, f["id"])
+                findings_left.append(entry)
+    return left, findings_left
 
 
 def conclude(outcome, first, fix):
@@ -162,22 +185,19 @@ def conclude(outcome, first, fix):
         followup = fix.get("review")
         if followup:
             reviews.append(followup)
+            round_index = len(reviews) - 1
             for f, line in zip(followup["findings"], followup["summary_lines"]):
                 if f["severity"] == "major":
                     open_majors.append({"id": f["id"], "location": f["location"], "status": "new",
-                                        "said": "new in the fix diff", "line": line})
+                                        "said": "new in the fix diff", "line": line,
+                                        "_review_index": round_index})
             counts["medium"] += followup["counts"]["medium"]
             counts["minor"] += followup["counts"]["minor"]
         counts["major"] = len(open_majors)
         if outcome == "reviewed":
             outcome = {"gate_failed": "gate_failed", "fix_failed": "fix_failed", "paused": "paused",
                        "stopped": "fix_failed"}.get(state) or ("open_majors" if open_majors else "fixed")
-    left = [f"{f['severity']} {f['id']} {f['location']}".strip() for review in reviews
-            for f in review["findings"] if f["severity"] in ("medium", "minor", "unclassified")]
-    findings_left = [finding_entry(m, m["line"], "major") for m in open_majors]
-    findings_left += [finding_entry(f, line) for review in reviews
-                      for f, line in zip(review["findings"], review["summary_lines"])
-                      if f["severity"] in ("medium", "minor", "unclassified")]
+    left, findings_left = left_findings(reviews, open_majors)
     if outcome in ("reviewed", "fixed", "open_majors"):
         final = "delivered_with_findings" if open_majors or counts["medium"] or counts["minor"] else "clean"
     else:
