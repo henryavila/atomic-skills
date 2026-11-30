@@ -20,7 +20,7 @@ from delegate_lib.ws_limits import (
 )
 from delegate_lib.ws_render import render_next_text
 from delegate_lib.ws_state import (
-    branch_exists, open_deps, worktree_path,
+    CLOSED_CARD_STATES, branch_exists, open_deps, worktree_path,
 )
 from delegate_lib.ws_store import (
     git_run, last_line, read_registry, workstream_folder,
@@ -28,7 +28,6 @@ from delegate_lib.ws_store import (
 
 FILL_OPTIONS = ("id", "task", "role", "cwd", "card", "route", "gate",
                 "review_card", "review_route")
-CLOSED_CARD_STATES = ("clean", "dropped", "integrated")
 
 
 def _given_fill_options(a):
