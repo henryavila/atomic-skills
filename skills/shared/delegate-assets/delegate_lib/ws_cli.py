@@ -1,12 +1,15 @@
 """`delegate.py workstream` — the command surface of the versioned workstream store."""
-import hashlib
 import json
 import os
 import shutil
 import sys
 from pathlib import Path
 
+from delegate_lib.config import CLAUDE_REVIEW
 from delegate_lib.core import common_dir_path, git, repo_identity, usage_error
+from delegate_lib.ws_approval import (
+    approval_profiles, latest_approval, message_sha256, message_text,
+)
 from delegate_lib.ws_items import ITEM_ID_RE, build_item, fold_events, item_problems
 from delegate_lib.ws_loose import loose_ends
 from delegate_lib.ws_next import next_result
@@ -262,23 +265,49 @@ def cmd_decide(a):
     message = _message_by_id(read_inbox(slug, ws_id), a.message)
     if message is None:
         usage_error('message "%s" is not in the inbox' % a.message)
-    text = message.get("text")
-    if not isinstance(text, str):
-        text = json.dumps(text, ensure_ascii=False)
     data = {
         "item": a.decision,
         "answer": a.answer,
         "message": a.message,
-        "message_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "message_sha256": message_sha256(message),
     }
     policy = definition.get("policy") if isinstance(definition.get("policy"), dict) else {}
     if policy.get("store_messages"):
-        data["text"] = text
+        data["text"] = message_text(message)
     write_events(home, ws_id, [
         ("decided", data),
         ("triaged", {"ids": [a.message], "to": {"decision": a.decision}}),
     ], write_status_file)
     print("decision %s answered" % a.decision)
+
+
+def cmd_approve(a):
+    slug = require_slug()
+    ws_id, home = resolve_workstream(slug, a.workstream)
+    home = Path(home)
+    events, _, definition, _, _ = load_workstream(slug, home, ws_id)
+    message = _message_by_id(read_inbox(slug, ws_id), a.message)
+    if message is None:
+        usage_error('message "%s" is not in the inbox' % a.message)
+    route = approval_profiles(a.route)
+    review_route = approval_profiles(a.review_route, review=True)
+    if CLAUDE_REVIEW in review_route and not a.allow_claude_review:
+        usage_error("claude-review needs --allow-claude-review: pass it only after the "
+                    "operator said yes to a Claude review")
+    data = {
+        "route": route,
+        "review_route": review_route,
+        "allow_claude_review": bool(a.allow_claude_review),
+        "message": {"id": a.message, "sha256": message_sha256(message)},
+    }
+    policy = definition.get("policy") if isinstance(definition.get("policy"), dict) else {}
+    if policy.get("store_messages"):
+        data["text"] = message_text(message)
+    write_events(home, ws_id, [
+        ("approved", data),
+        ("triaged", {"ids": [a.message], "to": {"approved": a.message}}),
+    ], write_status_file)
+    print("route approved with %s" % ", ".join(route + review_route))
 
 
 def cmd_done(a):
@@ -376,8 +405,10 @@ def cmd_status(a):
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
     events, skipped, definition, items, states, untriaged = status_view(slug, ws_id, home)
+    approval = latest_approval(events)
     value = {"id": ws_id}
     value.update(definition)
+    value["approval"] = approval
     rendered = []
     for item in items:
         copy = dict(item)
@@ -397,7 +428,8 @@ def cmd_status(a):
         print(json.dumps(value, ensure_ascii=False))
         return
     print(render_status_text(definition, items, states, {
-        "untriaged": untriaged, "skipped": skipped, "loose_ends": value["loose_ends"]}))
+        "untriaged": untriaged, "skipped": skipped, "loose_ends": value["loose_ends"],
+        "approval": approval}))
 
 
 def cmd_next(a):
@@ -463,12 +495,7 @@ def add_workstream_parser(sub):
     triage.add_argument("--workstream")
     triage.set_defaults(f=cmd_triage)
 
-    decide = commands.add_parser("decide")
-    decide.add_argument("decision")
-    decide.add_argument("--answer", required=True)
-    decide.add_argument("--message", required=True)
-    decide.add_argument("--workstream")
-    decide.set_defaults(f=cmd_decide)
+    _add_answer_parsers(commands)
 
     done = commands.add_parser("done")
     done.add_argument("item")
@@ -498,6 +525,23 @@ def add_workstream_parser(sub):
     nxt.add_argument("--json", action="store_true")
     nxt.set_defaults(f=cmd_next)
     add_hook_parsers(commands)
+
+
+def _add_answer_parsers(commands):
+    decide = commands.add_parser("decide")
+    decide.add_argument("decision")
+    decide.add_argument("--answer", required=True)
+    decide.add_argument("--message", required=True)
+    decide.add_argument("--workstream")
+    decide.set_defaults(f=cmd_decide)
+
+    approve = commands.add_parser("approve")
+    approve.add_argument("--message", required=True)
+    approve.add_argument("--route", required=True)
+    approve.add_argument("--review-route", required=True)
+    approve.add_argument("--allow-claude-review", action="store_true")
+    approve.add_argument("--workstream")
+    approve.set_defaults(f=cmd_approve)
 
 
 def add_hook_parsers(commands):

@@ -288,7 +288,7 @@ def add_pipeline_parser(sub):
                       help="how long to wait for a free slot, default 60m (seconds, or a number with a unit: 300, 300s, 90m, 2h)")
     pipe.add_argument("--out")
     pipe.add_argument("--project")
-    pipe.add_argument("--confirmed", action="store_true", required=True)
+    pipe.add_argument("--confirmed", action="store_true")
     pipe.add_argument("--access", choices=["policy", "strict"], default="policy",
                       help="policy (default) or strict (no network, nothing outside the worktree)")
     pipe.add_argument("--host", help="run every executor and reviewer on this remote-runner host")
