@@ -1,6 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 import { AUTO_UPDATE_HOST_CAPABILITIES } from '../config.js';
 
 /**
@@ -100,8 +99,14 @@ export function isShellQuotedVersionCheckCommand(command) {
 function reconcileHook(hook, surface, state) {
   if (!hook || typeof hook !== 'object' || Array.isArray(hook)) return { hook, removed: 0 };
   if (!surface.isOwnedHook(hook)) return { hook, removed: 0 };
-  // Owned: keep only the exact desired form, once.
-  if (surface.desiredHook != null && isDeepStrictEqual(hook, surface.desiredHook) && !state.keptDesired) {
+  // Owned: keep one hook that carries the desired command, once. Comparing the
+  // command, not the whole object, keeps an operator-added field such as
+  // `timeout` on the hook instead of rewriting it on every install.
+  if (
+    surface.desiredHook != null
+    && hook.command === surface.desiredHook.command
+    && !state.keptDesired
+  ) {
     state.keptDesired = true;
     return { hook, removed: 0 };
   }

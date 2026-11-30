@@ -10,6 +10,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { isolateHomedir, assertIsolatedHomedir } from './helpers/isolate-homedir.js';
+import {
+  reconcileWorkstreamHooksSurface, workstreamHookCommand,
+} from '../src/runtime-layers/workstream-hooks.js';
 
 const CLI = fileURLToPath(new URL('../bin/cli.js', import.meta.url));
 const EVENTS = ['SessionStart', 'UserPromptSubmit', 'Stop'];
@@ -159,4 +162,24 @@ describe('workstream hooks install', () => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /either --workstream-hooks or --no-workstream-hooks/);
   }));
+
+  it('reconcile keeps an extra field on an owned workstream hook', () => {
+    const base = mkdtempSync(join(tmpdir(), 'as-ws-reconcile-'));
+    try {
+      const command = workstreamHookCommand(base);
+      const owned = { type: 'command', command, timeout: 20, async: true };
+      mkdirSync(join(base, '.claude'), { recursive: true });
+      writeFileSync(join(base, '.claude', 'settings.json'), `${JSON.stringify({
+        hooks: { Stop: [{ hooks: [owned] }] },
+      }, null, 2)}\n`);
+
+      const removed = reconcileWorkstreamHooksSurface(base, { workstreamHooks: true });
+
+      assert.equal(removed, 0);
+      const settings = JSON.parse(readFileSync(join(base, '.claude', 'settings.json'), 'utf8'));
+      assert.deepEqual(settings.hooks.Stop, [{ hooks: [owned] }]);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
 });

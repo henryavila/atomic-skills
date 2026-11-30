@@ -153,6 +153,17 @@ describe('auto-update host capability matrix (F2/T-002)', () => {
     assert.equal(sessionStart[0].hooks.length, 4, 'input array is not mutated');
   });
 
+  it('keeps an owned version-check hook that carries an extra field', () => {
+    const desired = '/home/u/.atomic-skills/hooks/version-check.sh';
+    const owned = { type: 'command', command: desired, timeout: 30 };
+    const thirdParty = { type: 'command', command: '/third/party.sh' };
+
+    const result = reconcileSessionStartVersionCheck([{ hooks: [owned, thirdParty] }], desired);
+
+    assert.equal(result.removed, 0);
+    assert.deepEqual(result.starts, [{ hooks: [owned, thirdParty] }]);
+  });
+
   it('buildUpdateCommand is scope-aware', () => {
     assert.equal(
       buildUpdateCommand('user'),
