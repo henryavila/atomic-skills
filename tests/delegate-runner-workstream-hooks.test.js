@@ -269,6 +269,25 @@ describe('delegate.py workstream hook and bind', () => {
     assert.equal(missing.status, 0);
     assert.equal(missing.stdout, '');
     assert.equal(existsSync(localInbox('WS')), false);
+
+    const noInput = hookRaw('');
+    assert.equal(noInput.status, 0);
+    assert.equal(noInput.stdout, '');
+    assert.equal(existsSync(localInbox('WS')), false);
+  });
+
+  it('lists at most ten untriaged ids and counts the rest as +N', () => {
+    init('WS');
+    const ids = [];
+    let res = null;
+    for (let index = 0; index < 11; index += 1) {
+      res = hook('UserPromptSubmit', { prompt: `demand ${index}` });
+      ids.push(captured(res));
+    }
+    const line = res.stdout.trim();
+    assert.ok(line.endsWith(', +1'), line);
+    const shown = line.slice(line.indexOf('untriaged: ') + 'untriaged: '.length).split(', ');
+    assert.deepEqual(shown, [...ids.slice(0, 10), '+1']);
   });
 
   it('exits 0 with empty stdout for garbage, for a cwd outside git and for a repo without a workstream', () => {
