@@ -211,7 +211,7 @@ Every command that changes an item takes `--workstream <id>`; an unregistered id
 | `python3 {{ASSETS_PATH}}/delegate.py workstream hook` | Reads one hook payload from stdin and serves `SessionStart`, `UserPromptSubmit` and `Stop`; always exits 0 and prints one answer at most. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream close [--workstream <id>]` | Closes the workstream; exits 1 and names them while an item is open or an inbox message is untriaged. |
 
-The hooks use one command, `python3 {{ASSETS_PATH}}/delegate.py workstream hook`, for `SessionStart`, `UserPromptSubmit` and `Stop`; `workstream-hooks.example.json` is the example, and the operator, not the agent, adds it to the project settings.
+The hooks use one command, `python3 {{ASSETS_PATH}}/delegate.py workstream hook`, for `SessionStart`, `UserPromptSubmit` and `Stop`; register them with `atomic-skills install --workstream-hooks` (Claude Code only; `--no-workstream-hooks` removes them), or paste `workstream-hooks.example.json` into the settings by hand.
 - `SessionStart` prints the status and `next` and exports the session and workstream.
 - `UserPromptSubmit` appends the prompt to the local `inbox.jsonl` and prints the untriaged ids.
 - `Stop` blocks the end of the turn once while a message or pending review has no destination, and reads only local facts.

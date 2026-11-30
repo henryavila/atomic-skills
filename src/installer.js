@@ -2,6 +2,7 @@ import { createDriver } from './installer-driver.js';
 import { defineInstaller } from '@henryavila/minimalist-installer';
 import { createSkillsProvider } from './providers/skills-provider.js';
 import { createAutoUpdateRuntimeProvider } from './runtime-layers/auto-update.js';
+import { createWorkstreamHooksProvider } from './runtime-layers/workstream-hooks.js';
 import { createStageRuntimeArtifactsEffect } from './runtime-layers/effects/stage-runtime-artifacts.js';
 import { wrapInstallerRegistryForIdeSymlinks } from './ide-symlink-install.js';
 import { createGlobalInstructionsProvider } from './global-instructions.js';
@@ -18,6 +19,9 @@ import { MANIFEST_DIR } from './manifest.js';
  *   - stageRuntimeArtifacts + jsonMerge — the auto-update SessionStart hook
  *                         (executable version-check.sh + the settings.json entry),
  *                         via the auto-update runtime layer.
+ *   - jsonMerge — the opt-in workstream hooks (SessionStart, UserPromptSubmit,
+ *                         Stop) in the same Claude settings file, via the
+ *                         workstream-hooks runtime layer.
  *
  * IDE config roots that are symlinks (~/.grok, ~/.cursor, … for any IDE) are
  * read and the files are written at the final directory. Nested and leaf
@@ -47,7 +51,12 @@ import { MANIFEST_DIR } from './manifest.js';
  * @returns {{ install: Function, uninstall: Function, registry: object }}
  */
 export function buildInstaller(config) {
-  const providers = [createSkillsProvider(), createAutoUpdateRuntimeProvider(), createGlobalInstructionsProvider()];
+  const providers = [
+    createSkillsProvider(),
+    createAutoUpdateRuntimeProvider(),
+    createGlobalInstructionsProvider(),
+    createWorkstreamHooksProvider(),
+  ];
   const installer = defineInstaller({
     config: { manifestDir: MANIFEST_DIR, ...config },
     providers,
