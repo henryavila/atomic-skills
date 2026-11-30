@@ -553,15 +553,23 @@ if (cmd === 'run') {
     const queue = path.join(state, 'queue', id);
     fs.rmSync(queue, { force: true });
     fs.rmSync(queue + '.cancel', { force: true });
+    // remote-runner records the run before its command starts: the command
+    // finds its own run id through that record and announces it, and the
+    // local runner cannot bound a run whose id it never learns. A child that
+    // starts first would scan an empty runs directory under load, so hold it
+    // at a gate until the record exists.
+    const record = runRecordFile(id);
+    const gate = 'record="$1"; shift; while [ ! -s "$record" ]; do sleep 0.005; done;';
     child = command.length === 1
       // The real CLI records the session leader and runs the command below
       // timeout and a login shell, so the pid of the command is never the
       // recorded one.
-      ? cp.spawn('bash', ['-c', 'bash -c "$0"; exit $?', command[0]],
+      ? cp.spawn('bash', ['-c', gate + ' bash -c "$1"; exit $?', 'record-gate', record, command[0]],
         { cwd: entry.remote, env, detached: true, stdio: 'inherit' })
-      : cp.spawn(command[0], command.slice(1), { cwd: entry.remote, env, detached: true, stdio: 'inherit' });
+      : cp.spawn('bash', ['-c', gate + ' exec "$@"', 'record-gate', record, command[0], ...command.slice(1)],
+        { cwd: entry.remote, env, detached: true, stdio: 'inherit' });
     fs.mkdirSync(path.join(state, 'runs'), { recursive: true });
-    fs.writeFileSync(runRecordFile(id), child.pid + '\\nunknown\\n');
+    fs.writeFileSync(record, child.pid + '\\nunknown\\n');
     child.on('exit', code => { finish(id); process.exit(code === null ? 1 : code); });
     child.on('error', () => { finish(id); process.exit(70); });
   }

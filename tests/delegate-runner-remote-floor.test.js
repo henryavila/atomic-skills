@@ -315,7 +315,7 @@ else:
   // other already read the disk below the floor. The loser must decide again
   // from a new reading, not collect on the winner's behalf.
 
-  function runScenario(aboveFloorGb, body) {
+  function runScenario(aboveFloorGb, body, ageStampOnCollect = false) {
     const code = `import os, sys, threading
 sys.path.insert(0, ${JSON.stringify(dirname(DELEGATE_PY))})
 from delegate_lib import remote_disk as d
@@ -348,7 +348,11 @@ def collect(host, cwd):
     collections.append(1)
     read_at_collect[threading.current_thread().name] = reads.get(threading.current_thread().name, 0)
     state["kb"] = after_gb * gb
-    return 7, "", None
+${ageStampOnCollect ? `    # An inode timestamp comes from a clock coarser than the callers' clock,
+    # so a collection that did happen can look older than their reading. Model
+    # that: roll the winner's stamp back after it wrote it.
+    os.utime(d.remote_gc_stamp("race"), (0, 0))
+` : ''}    return 7, "", None
 
 def call(name):
     pending = {}
@@ -400,6 +404,18 @@ for name in ("first", "second"):
     assert outcome.failure == "remote_not_ready", outcome
     assert "below the 20 GB floor" in str(outcome), outcome
 `);
+    assert.equal(res.status, 0, res.stderr);
+  });
+
+  it('F11 a floor caller decides from the stamp token, not its coarse inode timestamp', () => {
+    const res = runScenario(64, `
+assert len(collections) == 1, collections
+assert results["second"][0] == "ok", results["second"]
+pending = results["second"][1]
+assert pending["remote_free_mb"] == 64 * 1024, pending
+assert "remote_gc" not in pending, pending
+assert reads["second"] == 2, reads
+`, true);
     assert.equal(res.status, 0, res.stderr);
   });
 
