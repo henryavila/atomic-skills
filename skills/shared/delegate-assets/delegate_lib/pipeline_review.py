@@ -338,22 +338,24 @@ def run_pipeline_steps(st):
     """Every pipeline step up to the verdict, recording the workstream steps that ran."""
     try:
         run_pipeline_executor(st)
-        _step_done(st, "executor")
         if st.outcome is None:
+            _step_done(st, "executor")
             run_pipeline_commit(st)
-            _step_done(st, "commit")
-        if st.outcome is None:
-            run_pipeline_gate(st)
-            _step_done(st, "gate")
-        if st.outcome is None:
-            run_pipeline_review(st)
-            _step_done(st, "review")
+            if st.outcome is None:
+                _step_done(st, "commit")
+                run_pipeline_gate(st)
+                # The gate ran even when its exit is the failure this step records.
+                _step_done(st, "gate")
+                if st.outcome is None:
+                    run_pipeline_review(st)
+                    if st.outcome == "reviewed":
+                        _step_done(st, "review")
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         st.error = exception_reason(exc)
         st.outcome = "paused" if isinstance(exc, PausedError) else (
             "no_reviewer" if st.step == "review" else "gate_failed" if st.step == "gate" else "executor_failed")
     pipeline_fix_round(st)
-    if st.fix is not None:
+    if st.fix is not None and st.fix.get("state") == "reviewed":
         _step_done(st, "fix")
     return conclude(st.outcome, st.review, st.fix)
 
