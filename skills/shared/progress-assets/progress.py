@@ -25,6 +25,16 @@ import threading
 import time
 from pathlib import Path
 
+_ASSETS_DIR = str(Path(__file__).resolve().parent)
+if _ASSETS_DIR not in sys.path:
+    sys.path.insert(0, _ASSETS_DIR)
+from progress_panel import (
+    PANEL_WATCH_INTERVAL, PanelError, choose_interpreter, http_answers,
+    job_failed, job_running, job_summary, panel_bootstrap, panel_bootout,
+    panel_label_info, panel_label_loaded, panel_platform_error,
+    path_in_volumes, start_limit, wait_until_running,
+)
+
 SCHEMA_VERSION = 1
 SIZE_WEIGHTS = {"P": 1, "M": 2, "G": 4}
 ID_RE = re.compile(r"[A-Za-z0-9._-]{1,64}\Z")
@@ -1527,10 +1537,6 @@ DEFAULT_PANEL_PORT = 7777
 PANEL_OUTPUT_NAMES = OUTPUT_NAMES
 
 
-class PanelError(Exception):
-    """A panel install/uninstall step failed."""
-
-
 def panel_home():
     return Path.home() / ".aideck" / "consumers" / "painel"
 
@@ -1561,72 +1567,6 @@ def panel_launch_agents_dir():
 
 def panel_plist_path(label):
     return panel_launch_agents_dir() / ("%s.plist" % label)
-
-
-def panel_launchctl():
-    return os.environ.get("PROGRESS_LAUNCHCTL") or "launchctl"
-
-
-def panel_platform_error():
-    if sys.platform == "darwin" or os.environ.get("PROGRESS_LAUNCHCTL"):
-        return None
-    return (
-        "progress panel: launchd is only available on macOS; "
-        "set PROGRESS_LAUNCHCTL to a launchctl path when testing"
-    )
-
-
-def run_launchctl(args, timeout=15):
-    command = [panel_launchctl(), *args]
-    try:
-        return subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            encoding="utf-8",
-            errors="replace",
-            stdin=subprocess.DEVNULL,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise PanelError("cannot run %s: %s" % (command[0], exc))
-
-
-def panel_label_loaded(label):
-    result = run_launchctl(["print", "gui/%d/%s" % (os.getuid(), label)])
-    if result.returncode == 0:
-        return True
-    output = "%s\n%s" % (result.stdout or "", result.stderr or "")
-    if result.returncode == 113 or "Could not find service" in output:
-        return False
-    detail = (result.stderr or result.stdout or "").strip()
-    raise PanelError(
-        "launchctl print failed for %s%s"
-        % (label, ": " + detail if detail else "")
-    )
-
-
-def panel_bootstrap(plist):
-    result = run_launchctl(["bootstrap", "gui/%d" % os.getuid(), str(plist)])
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()
-        raise PanelError(
-            "launchctl bootstrap failed for %s%s"
-            % (plist, ": " + detail if detail else "")
-        )
-
-
-def panel_bootout(label):
-    if not panel_label_loaded(label):
-        return False
-    result = run_launchctl(["bootout", "gui/%d/%s" % (os.getuid(), label)])
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()
-        raise PanelError(
-            "launchctl bootout failed for %s%s"
-            % (label, ": " + detail if detail else "")
-        )
-    return True
 
 
 def sha256_bytes(data):
@@ -1906,7 +1846,7 @@ def render_plist(label, program_arguments, progress_dir, logs_dir):
 
 
 def panel_watch_arguments():
-    python = sys.executable or "python3"
+    python = choose_interpreter()
     arguments = [
         python,
         str(Path(__file__).resolve()),
@@ -1914,7 +1854,7 @@ def panel_watch_arguments():
         "--out",
         str(panel_data_dir()),
         "--interval",
-        "2",
+        str(PANEL_WATCH_INTERVAL),
         "--fetch-every",
         "120",
     ]
@@ -2091,11 +2031,23 @@ def panel_same_install(plan):
             and state.get("aideck") == str(plan["aideck"]))
 
 
+def panel_require_running(labels):
+    seen = wait_until_running(labels, panel_label_info, start_limit())
+    down = [label for label in labels if not job_running(seen.get(label))]
+    if down:
+        raise PanelError(
+            "launchd job did not start: "
+            + "; ".join("%s: %s" % (label, job_summary(seen.get(label)))
+                        for label in down)
+        )
+
+
 def panel_load_missing(plan):
     for label, plist in ((PANEL_WATCH_LABEL, plan["watch_plist"]),
                          (PANEL_SERVICE_LABEL, plan["service_plist"])):
         if not panel_label_loaded(label):
             panel_bootstrap(plist)
+    panel_require_running([PANEL_WATCH_LABEL, PANEL_SERVICE_LABEL])
 
 
 def panel_loaded_before(plan):
@@ -2152,6 +2104,7 @@ def panel_write_install(plan):
                          (PANEL_SERVICE_LABEL, plan["service_plist"])):
         panel_bootstrap(plist)
         plan["bootstrapped"].append(label)
+    panel_require_running([PANEL_WATCH_LABEL, PANEL_SERVICE_LABEL])
 
 
 def panel_reverse_bootstrapped(bootstrapped):
@@ -2264,6 +2217,13 @@ def cmd_panel_install(args):
     if target is None:
         return 1
     port, aideck = target
+    python = choose_interpreter()
+    if path_in_volumes(python):
+        print(
+            "progress panel: watch interpreter %s is under /Volumes/; "
+            "set PROGRESS_PYTHON to an interpreter outside it" % python,
+            file=sys.stderr,
+        )
     try:
         state = load_valid_panel_state()
     except PanelError as exc:
@@ -2435,6 +2395,38 @@ def cmd_panel_uninstall(args):
     return 0
 
 
+def panel_status_labels():
+    labels = {}
+    for label in (PANEL_WATCH_LABEL, PANEL_SERVICE_LABEL):
+        info = panel_label_info(label)
+        value = {"loaded": info is not None, "state": None, "job_state": None,
+                 "last_exit_code": None, "penalty_box": False}
+        if info:
+            value.update(info)
+        labels[label] = value
+    return labels
+
+
+def panel_status_problems(state, labels, age):
+    problems = []
+    for label, value in labels.items():
+        if value["loaded"] and job_failed(value):
+            problems.append("%s: %s" % (label, job_summary(value)))
+    if state and job_running(labels[PANEL_WATCH_LABEL]):
+        if age is None or age > 3 * PANEL_WATCH_INTERVAL:
+            when = "missing" if age is None else "%ds old" % int(age)
+            problems.append(
+                "projetos.json is %s; the watch job has not collected in "
+                "three %ss intervals" % (when, PANEL_WATCH_INTERVAL)
+            )
+    port = state.get("port") if state else None
+    if port:
+        url = "http://127.0.0.1:%s/" % port
+        if not http_answers(url):
+            problems.append("panel HTTP did not answer at %s within 3s" % url)
+    return problems
+
+
 def cmd_panel_status(args):
     problem = panel_platform_error()
     if problem:
@@ -2448,38 +2440,43 @@ def cmd_panel_status(args):
     port = state.get("port") if isinstance(state, dict) else None
     url = "http://127.0.0.1:%s" % port if port else None
     try:
-        labels = {
-            label: {"loaded": panel_label_loaded(label)}
-            for label in (PANEL_WATCH_LABEL, PANEL_SERVICE_LABEL)
-        }
+        labels = panel_status_labels()
     except PanelError as exc:
         print("progress panel: %s" % exc, file=sys.stderr)
         return 1
     projetos = panel_data_dir() / "projetos.json"
+    age = None
     try:
         mtime = time.strftime(
             "%Y-%m-%dT%H:%M:%S", time.localtime(projetos.stat().st_mtime)
         )
+        age = time.time() - projetos.stat().st_mtime
     except OSError:
         mtime = None
+    problems = panel_status_problems(state, labels, age)
     result = {
         "installed": bool(state),
         "port": port,
         "url": url,
         "labels": labels,
         "projetos": {"path": str(projetos), "mtime": mtime},
+        "problems": problems,
     }
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0
-    print("panel: %s" % ("installed" if state else "not installed"))
-    if port:
-        print("port: %s" % port)
-        print("url: %s" % url)
-    for label, value in labels.items():
-        print("%s: %s" % (label, "loaded" if value["loaded"] else "not loaded"))
-    print("projetos.json: %s" % (mtime or "missing"))
-    return 0
+    else:
+        print("panel: %s" % ("installed" if state else "not installed"))
+        if port:
+            print("port: %s" % port)
+            print("url: %s" % url)
+        for label, value in labels.items():
+            print("%s: %s" % (
+                label, job_summary(value) if value["loaded"] else "not loaded"
+            ))
+        print("projetos.json: %s" % (mtime or "missing"))
+    for line in problems:
+        print("progress panel: %s" % line, file=sys.stderr)
+    return 1 if problems else 0
 
 
 # --------------------------------------------------------------------------
