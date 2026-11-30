@@ -54,8 +54,8 @@ export function buildInstaller(config) {
   const providers = [
     createSkillsProvider(),
     createAutoUpdateRuntimeProvider(),
-    createGlobalInstructionsProvider(),
     createWorkstreamHooksProvider(),
+    createGlobalInstructionsProvider(),
   ];
   const installer = defineInstaller({
     config: { manifestDir: MANIFEST_DIR, ...config },
