@@ -442,9 +442,12 @@ describe('delegate.py pipeline from a workstream card', () => {
     ]);
     const pendingDir = join(atomicHome, 'delegate', 'pending');
     mkdirSync(join(pendingDir, 'proj'), { recursive: true });
+    mkdirSync(join(pendingDir, 'proj2'), { recursive: true });
     mkdirSync(join(pendingDir, 'other'), { recursive: true });
     writeFileSync(join(pendingDir, 'proj', 'P1.json'),
       JSON.stringify({ id: 'P1', project: 'proj', cwd: repoDir }));
+    writeFileSync(join(pendingDir, 'proj2', 'P1.json'),
+      JSON.stringify({ id: 'P1', project: 'proj2', cwd: repoDir }));
     writeFileSync(join(pendingDir, 'other', 'P2.json'),
       JSON.stringify({ id: 'P2', project: 'other', cwd: otherRepo }));
     writeFileSync(join(pendingDir, 'proj', 'BAD.json'), '{not json');

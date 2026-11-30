@@ -6,6 +6,7 @@ closes it. A key is stable so the same loose end is never listed twice.
 """
 import datetime as dt
 import json
+from typing import Dict
 
 from delegate_lib.config import LOG
 from delegate_lib.core import repo_identity
@@ -90,4 +91,7 @@ def loose_ends(events, identity):
     records = read_jsonl(LOG)
     found = (_run_ends(records, identity, _created_at(events), closed)
              + _pending_ends(identity, closed))
-    return sorted(found, key=lambda entry: entry["key"])
+    unique: Dict[str, dict] = {}
+    for entry in found:
+        unique.setdefault(entry["key"], entry)
+    return sorted(unique.values(), key=lambda entry: entry["key"])
