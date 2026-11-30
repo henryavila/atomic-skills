@@ -11,8 +11,9 @@ A session is bound to one workstream by
 binding when the workstream is open, binds the session itself when the
 repository has exactly one open workstream, and otherwise leaves it unbound.
 
-`Stop` reads only local facts: the inbox and the events of this machine. It
-never runs `git log`, `git fetch`, `gh` or any other network call.
+`Stop` reads only local facts: the inbox, the events and the pending review
+files of this machine. It never runs `git log`, `git fetch`, `gh` or any other
+network call.
 """
 import fcntl
 import json
@@ -24,8 +25,8 @@ from pathlib import Path
 
 from delegate_lib.config import HOME
 from delegate_lib.core import now, usage_error
+from delegate_lib.review_routes import pending_files
 from delegate_lib.ws_cli import _valid_id, next_view, open_candidates, status_view
-from delegate_lib.ws_items import fold_events
 from delegate_lib.ws_render import render_next_text, render_status_text
 from delegate_lib.ws_state import triaged_ids, untriaged_messages
 from delegate_lib.ws_store import (
@@ -181,12 +182,30 @@ def session_output(slug, ws_id, home, session, env_file):
     return "\n".join(lines) + "\n"
 
 
-def pending_loose_ends(events):
-    """Untriaged `inbox` items: tips that arrived without a destination yet."""
-    _, items = fold_events(events)
-    triaged = triaged_ids(events)
-    return [item for item in items
-            if item.get("type") == "inbox" and str(item.get("id")) not in triaged]
+def pending_loose_ends(slug, events):
+    """Open loose ends of kind `pending`: review files of this repository.
+
+    A `triaged` event naming the stable key closes one, like every other loose
+    end of the design.
+    """
+    closed = triaged_ids(events)
+    found = []
+    for path in pending_files():
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(value, dict) or not value.get("id"):
+            continue
+        if repo_slug(value.get("cwd")) != slug:
+            continue
+        key = "pending:%s" % value["id"]
+        if key in closed:
+            continue
+        found.append({"key": key, "kind": "pending", "id": key,
+                      "text": "pending review %s of project %s"
+                              % (value["id"], value.get("project") or "")})
+    return sorted(found, key=lambda entry: entry["id"])
 
 
 def _entry_line(entry_id, text):
@@ -200,12 +219,12 @@ def stop_output(slug, ws_id, home):
     """The block JSON when this workstream still has something to triage."""
     events, _ = read_events(home, ws_id)
     messages = untriaged_messages(read_inbox(slug, ws_id), events)
-    loose = pending_loose_ends(events)
+    loose = pending_loose_ends(slug, events)
     if not messages and not loose:
         return ""
     lines = ["untriaged messages and pending loose ends of workstream %s:" % ws_id]
     lines.extend(_entry_line(message.get("id"), message.get("text")) for message in messages)
-    lines.extend(_entry_line(item.get("id"), item.get("text")) for item in loose)
+    lines.extend(_entry_line(entry["id"], entry["text"]) for entry in loose)
     lines.append("triage each one:")
     lines.extend(TRIAGE_FORMS)
     return json.dumps({"decision": "block", "reason": "\n".join(lines)}, ensure_ascii=False)
