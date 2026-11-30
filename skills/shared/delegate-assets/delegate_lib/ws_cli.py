@@ -10,7 +10,7 @@ from delegate_lib.core import common_dir_path, git, repo_identity, usage_error
 from delegate_lib.ws_items import ITEM_ID_RE, build_item, fold_events, item_problems
 from delegate_lib.ws_loose import loose_ends
 from delegate_lib.ws_next import next_result
-from delegate_lib.ws_render import render_next_text, render_status_text
+from delegate_lib.ws_render import render_next_text, render_status_text, write_status_file
 from delegate_lib.ws_state import (
     CLOSED_STATES, compute_states, load_facts, triaged_ids, untriaged_messages,
 )
@@ -50,7 +50,7 @@ def open_candidates(slug):
 def resolve_workstream(slug, explicit):
     ws_id = explicit or os.environ.get("ATOMIC_SKILLS_WORKSTREAM")
     if ws_id:
-        if not _valid_id(ws_id):
+        if not valid_id(ws_id):
             usage_error("invalid workstream id: use 1 to 64 letters, digits, dots, underscores or hyphens")
         registry = read_registry(slug, ws_id)
         home = registry.get("home") if registry else None
@@ -86,7 +86,7 @@ def _resolve_home(a):
 
 def cmd_init(a):
     slug = require_slug()
-    if not _valid_id(a.id):
+    if not valid_id(a.id):
         usage_error("invalid workstream id: use 1 to 64 letters, digits, dots, underscores or hyphens")
     if a.max_parallel is not None and a.max_parallel < 1:
         usage_error("--max-parallel must be an integer of at least 1")
@@ -100,11 +100,11 @@ def cmd_init(a):
         "integration_ref": a.integration_ref,
         "policy": {"max_parallel": a.max_parallel, "push": "manual", "store_messages": False},
     }
-    write_event(home, a.id, "workstream_created", data)
+    write_event(home, a.id, "workstream_created", data, write_status_file)
     print("workstream %s created in %s" % (a.id, home))
 
 
-def _valid_id(value):
+def valid_id(value):
     return bool(value) and ITEM_ID_RE.fullmatch(value) is not None
 
 
@@ -135,19 +135,25 @@ def cmd_add(a):
     if item.get("origin"):
         writes.append(("triaged", {"ids": [str(item["origin"])],
                                    "to": {"item": item["id"]}}))
-    write_events(home, ws_id, writes)
+    write_events(home, ws_id, writes, write_status_file)
     print("item %s added to %s" % (item["id"], ws_id))
 
 
-def _load(slug, home, ws_id):
+def _load(home, ws_id):
     events, skipped = read_events(home, ws_id)
     definition, items = fold_events(events)
     return events, skipped, definition, items
 
 
-def _states(slug, home, ws_id, loaded):
-    events, definition, items = loaded
-    return compute_states(definition, items, events, load_facts(slug, home, ws_id))
+def load_workstream(slug, home, ws_id):
+    """Events, skipped names, definition, items and computed states of one workstream.
+
+    The one loader of the command surface and of `pipeline`: every reader that
+    needs more than the raw events goes through it.
+    """
+    events, skipped, definition, items = _load(home, ws_id)
+    states = compute_states(definition, items, events, load_facts(slug, home, ws_id))
+    return events, skipped, definition, items, states
 
 
 def current_loose_ends(events):
@@ -188,7 +194,7 @@ def _triage_destination(a, items):
         _require_item(items, a.covered_by)
         return {"item": a.covered_by}
     if a.other_workstream:
-        if not _valid_id(a.other_workstream):
+        if not valid_id(a.other_workstream):
             usage_error("invalid workstream id: use 1 to 64 letters, digits, dots, underscores or hyphens")
         return {"workstream": a.other_workstream}
     return {"no_demand": True}
@@ -219,10 +225,9 @@ def cmd_triage(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, _, definition, items = _load(slug, home, ws_id)
+    events, _, definition, items, states = load_workstream(slug, home, ws_id)
     messages = {str(message["id"]) for message in read_inbox(slug, ws_id)
                 if message.get("id")}
-    states = _states(slug, home, ws_id, (events, definition, items))
     inbox_states = {item["id"]: (states.get(item["id"]) or {}).get("state")
                     for item in items
                     if item.get("type") == "inbox" and item.get("id")}
@@ -230,7 +235,7 @@ def cmd_triage(a):
     loose_keys = {entry["key"] for entry in current_loose_ends(events)}
     ids = _triage_ids(a.ids, messages, inbox_states, triaged, loose_keys)
     write_event(home, ws_id, "triaged",
-                {"ids": ids, "to": _triage_destination(a, items)})
+                {"ids": ids, "to": _triage_destination(a, items)}, write_status_file)
     print("triaged %d message(s)" % len(ids))
 
 
@@ -245,11 +250,11 @@ def cmd_decide(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, _, definition, items = _load(slug, home, ws_id)
+    events, _, definition, items, states = load_workstream(slug, home, ws_id)
     item = _require_item(items, a.decision)
     if item.get("type") != "decision":
         usage_error('item "%s" is not a decision' % a.decision)
-    state = (_states(slug, home, ws_id, (events, definition, items)).get(a.decision) or {}).get("state")
+    state = (states.get(a.decision) or {}).get("state")
     if state == "answered":
         usage_error('decision "%s" is already answered' % a.decision)
     if state in CLOSED_STATES:
@@ -272,7 +277,7 @@ def cmd_decide(a):
     write_events(home, ws_id, [
         ("decided", data),
         ("triaged", {"ids": [a.message], "to": {"decision": a.decision}}),
-    ])
+    ], write_status_file)
     print("decision %s answered" % a.decision)
 
 
@@ -280,14 +285,14 @@ def cmd_done(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, _, definition, items = _load(slug, home, ws_id)
+    events, _, definition, items, states = load_workstream(slug, home, ws_id)
     item = _require_item(items, a.item)
     if item.get("type") not in ("wait", "operator_task"):
         usage_error('item "%s" is a %s, not a wait or operator_task' % (a.item, item.get("type")))
-    states = _states(slug, home, ws_id, (events, definition, items))
     if (states.get(a.item) or {}).get("state") in CLOSED_STATES:
         usage_error('item "%s" is already closed' % a.item)
-    write_event(home, ws_id, "item_closed", {"item": a.item, "note": a.note})
+    write_event(home, ws_id, "item_closed", {"item": a.item, "note": a.note},
+                write_status_file)
     print("item %s closed" % a.item)
 
 
@@ -295,12 +300,12 @@ def cmd_drop(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, _, definition, items = _load(slug, home, ws_id)
+    events, _, definition, items, states = load_workstream(slug, home, ws_id)
     _require_item(items, a.item)
-    states = _states(slug, home, ws_id, (events, definition, items))
     if (states.get(a.item) or {}).get("state") in CLOSED_STATES:
         usage_error('item "%s" is already closed' % a.item)
-    write_event(home, ws_id, "item_dropped", {"item": a.item, "reason": a.reason})
+    write_event(home, ws_id, "item_dropped", {"item": a.item, "reason": a.reason},
+                write_status_file)
     print("item %s dropped" % a.item)
 
 
@@ -308,10 +313,9 @@ def cmd_close(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, _, definition, items = _load(slug, home, ws_id)
+    events, _, definition, items, states = load_workstream(slug, home, ws_id)
     if any(event.get("type") == "workstream_closed" for event in events):
         usage_error('workstream "%s" is already closed' % ws_id)
-    states = _states(slug, home, ws_id, (events, definition, items))
     open_items = [item.get("id") for item in items
                   if (states.get(item.get("id")) or {}).get("state") not in CLOSED_STATES]
     untriaged = untriaged_messages(read_inbox(slug, ws_id), events)
@@ -324,7 +328,7 @@ def cmd_close(a):
         if loose:
             print("loose ends: " + ", ".join(entry["key"] for entry in loose))
         sys.exit(1)
-    write_event(home, ws_id, "workstream_closed", {})
+    write_event(home, ws_id, "workstream_closed", {}, write_status_file)
     print("workstream %s closed" % ws_id)
 
 
@@ -332,11 +336,11 @@ def cmd_card(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, _, definition, items = _load(slug, home, ws_id)
+    events, _, definition, items, states = load_workstream(slug, home, ws_id)
     item = _require_item(items, a.item)
     if item.get("type") != "card":
         usage_error('item "%s" is a %s, not a card' % (a.item, item.get("type")))
-    state = (_states(slug, home, ws_id, (events, definition, items)).get(a.item) or {}).get("state")
+    state = (states.get(a.item) or {}).get("state")
     if state in CLOSED_STATES:
         usage_error('item "%s" is already closed' % a.item)
     if not Path(a.card).is_file():
@@ -350,23 +354,21 @@ def cmd_card(a):
     if a.review_card:
         shutil.copyfile(a.review_card, cards / ("%s.review.md" % a.item))
         data["review_card"] = "%s.review.md" % a.item
-    write_event(home, ws_id, "card_attached", data)
+    write_event(home, ws_id, "card_attached", data, write_status_file)
     print("card %s attached" % a.item)
 
 
 def status_view(slug, ws_id, home):
     """Everything `workstream status` shows: events, skipped names, definition, items, states."""
-    events, skipped, definition, items = _load(slug, home, ws_id)
-    states = _states(slug, home, ws_id, (events, definition, items))
+    events, skipped, definition, items, states = load_workstream(slug, home, ws_id)
     untriaged = untriaged_messages(read_inbox(slug, ws_id), events)
     return events, skipped, definition, items, states, untriaged
 
 
 def next_view(slug, ws_id, home):
     """The `workstream next` answer for one workstream."""
-    events, _, definition, items = _load(slug, home, ws_id)
-    loaded = (events, definition, items)
-    return next_payload(slug, ws_id, loaded, _states(slug, home, ws_id, loaded))
+    events, _, definition, items, states = load_workstream(slug, home, ws_id)
+    return next_payload(slug, ws_id, (events, definition, items), states)
 
 
 def cmd_status(a):

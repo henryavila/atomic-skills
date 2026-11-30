@@ -38,6 +38,7 @@ from delegate_lib.slots import (
     PausedError, check_paused, exception_reason, process_identity,
 )
 from delegate_lib.ws_pipeline import prepare_pipeline
+from delegate_lib.ws_render import write_status_file
 from delegate_lib.ws_store import append_run, write_event
 
 
@@ -331,7 +332,7 @@ def _write_outcome(st, c, head):
     if st.ws:
         write_event(Path(st.ws["home"]), st.ws["ws_id"], "run_outcome",
                     {"item": st.ws["item"], "outcome": c["outcome"], "head": head,
-                     "findings": c["counts"]})
+                     "findings": c["counts"]}, write_status_file)
 
 
 def run_pipeline_steps(st):

@@ -26,7 +26,7 @@ from pathlib import Path
 from delegate_lib.config import HOME
 from delegate_lib.core import now, usage_error
 from delegate_lib.review_routes import pending_files
-from delegate_lib.ws_cli import _valid_id, current_loose_ends, next_view, open_candidates, status_view
+from delegate_lib.ws_cli import valid_id, current_loose_ends, next_view, open_candidates, status_view
 from delegate_lib.ws_render import render_next_text, render_status_text
 from delegate_lib.ws_state import triaged_ids, untriaged_messages
 from delegate_lib.ws_store import (
@@ -94,8 +94,7 @@ def resolve_target(slug, session):
     if bound and bound.get("slug") == slug and bound.get("id") in candidates:
         return bound["id"], _registered_home(slug, bound["id"]), candidates
     if len(candidates) == 1 and session:
-        if not (bound and bound.get("slug") == slug and bound.get("id") == candidates[0]):
-            write_binding(session, slug, candidates[0])
+        write_binding(session, slug, candidates[0])
         return candidates[0], _registered_home(slug, candidates[0]), candidates
     return None, None, candidates
 
@@ -296,7 +295,7 @@ def cmd_bind(a):
     slug = repo_slug(os.getcwd())
     if not slug:
         usage_error("not inside a git repository")
-    if not _valid_id(a.id):
+    if not valid_id(a.id):
         usage_error("invalid workstream id: use 1 to 64 letters, digits, dots, underscores or hyphens")
     if a.id not in open_candidates(slug):
         usage_error('workstream "%s" is not open for this repository' % a.id)

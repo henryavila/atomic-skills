@@ -10,14 +10,16 @@ from pathlib import Path
 from typing import NoReturn
 
 from delegate_lib.core import usage_error
-from delegate_lib.ws_cli import next_payload, open_candidates, require_slug, resolve_workstream
-from delegate_lib.ws_items import ITEM_ID_RE, flag_name, fold_events
+from delegate_lib.ws_cli import (
+    load_workstream, next_payload, next_view, open_candidates, require_slug, resolve_workstream,
+)
+from delegate_lib.ws_items import ITEM_ID_RE, flag_name
 from delegate_lib.ws_render import render_next_text
 from delegate_lib.ws_state import (
-    branch_exists, compute_states, load_facts, open_deps, worktree_path,
+    branch_exists, open_deps, worktree_path,
 )
 from delegate_lib.ws_store import (
-    _git_run, _last_line, read_events, read_registry, workstream_folder,
+    git_run, last_line, read_registry, workstream_folder,
 )
 
 FILL_OPTIONS = ("id", "task", "role", "cwd", "card", "route", "gate",
@@ -62,10 +64,7 @@ def _open_next_text(slug):
         return "action: none"
     ws_id = candidates[0]
     home = Path((read_registry(slug, ws_id) or {}).get("home") or "")
-    events, _ = read_events(home, ws_id)
-    definition, items = fold_events(events)
-    states = compute_states(definition, items, events, load_facts(slug, home, ws_id))
-    return render_next_text(next_payload(slug, ws_id, (events, definition, items), states))
+    return render_next_text(next_view(slug, ws_id, home))
 
 
 def _expect_card(card, review_card):
@@ -86,9 +85,9 @@ def _ensure_worktree(home, item, integration_ref):
         args = ["worktree", "add", str(path), branch]
     else:
         args = ["worktree", "add", str(path), base]
-    result = _git_run(home, args)
+    result = git_run(home, args)
     if result.returncode != 0:
-        usage_error(_last_line(result))
+        usage_error(last_line(result))
 
 
 def _fill_from_item(a, item, home, ws_id):
@@ -124,9 +123,7 @@ def prepare_workstream_pipeline(a):
                 _open_next_text(slug))
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, _ = read_events(home, ws_id)
-    definition, items = fold_events(events)
-    states = compute_states(definition, items, events, load_facts(slug, home, ws_id))
+    events, _, definition, items, states = load_workstream(slug, home, ws_id)
     state_of = {item_id: info.get("state") for item_id, info in states.items()}
     by_id = {found["id"]: found for found in items if found.get("id")}
     item = by_id.get(a.item)

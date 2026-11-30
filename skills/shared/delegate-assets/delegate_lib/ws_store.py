@@ -123,32 +123,37 @@ def read_events(home, ws_id):
     return events, skipped
 
 
-def _git_run(home, args):
+def git_run(home, args):
     try:
         return subprocess.run(["git", "-C", str(home), *args], capture_output=True, text=True)
     except OSError as exc:  # git missing: report it like a git failure, not a traceback
         return subprocess.CompletedProcess(args, 127, "", str(exc))
 
 
-def _last_line(result):
+def last_line(result):
     text = (result.stderr or result.stdout).strip()
     return text.splitlines()[-1] if text else "git failed"
 
 
 def _commit_folder(home, folder, message):
     rel = str(folder)
-    staged = _git_run(home, ["add", "--", rel])
+    staged = git_run(home, ["add", "--", rel])
     if staged.returncode != 0:
-        print(_last_line(staged), file=sys.stderr)
+        print(last_line(staged), file=sys.stderr)
         sys.exit(1)
-    committed = _git_run(home, ["commit", "-q", "--no-verify", "-m", message, "--", rel])
+    committed = git_run(home, ["commit", "-q", "--no-verify", "-m", message, "--", rel])
     if committed.returncode != 0:
-        print(_last_line(committed), file=sys.stderr)
+        print(last_line(committed), file=sys.stderr)
         sys.exit(1)
 
 
-def write_events(home, ws_id, events):
-    """Write event files, regenerate STATUS.md and commit exactly the workstream folder."""
+def write_events(home, ws_id, events, render):
+    """Write event files, call `render(home, ws_id)` and commit the workstream folder.
+
+    The renderer is passed in: the store knows the folder and the commit, not
+    the text of STATUS.md, and importing the renderer here would close a cycle
+    through the state module.
+    """
     when = now()
     folder = event_folder(home, ws_id)
     folder.mkdir(parents=True, exist_ok=True)
@@ -167,16 +172,15 @@ def write_events(home, ws_id, events):
         path = folder / name
         path.write_text(json.dumps(event, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         paths.append(path)
-    from delegate_lib.ws_render import write_status_file
-    write_status_file(home, ws_id)
+    render(home, ws_id)
     label = "+".join(event_type for event_type, _ in events)
     _commit_folder(home, workstream_rel(ws_id), "chore(workstream): %s %s" % (ws_id, label))
     return paths
 
 
-def write_event(home, ws_id, event_type, data):
+def write_event(home, ws_id, event_type, data, render):
     """Write one event file and commit exactly the workstream folder."""
-    return write_events(home, ws_id, [(event_type, data)])[0]
+    return write_events(home, ws_id, [(event_type, data)], render)[0]
 
 
 def append_run(slug, ws_id, event, **fields):
