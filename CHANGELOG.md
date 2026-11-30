@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The progress panel reports a dead watch instead of a healthy one.** `panel
+  install` picks an interpreter launchd can start and confirms both jobs are
+  running; `panel status` names a failed job, stale data or an unresponsive panel.
+
 ## [2.6.0] - 2026-11-29
 
 ### Added

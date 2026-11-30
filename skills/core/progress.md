@@ -128,6 +128,10 @@ python3 {{ASSETS_PATH}}/progress.py panel uninstall
 
 Run `panel uninstall` before uninstalling Atomic Skills. If the package is already gone, run `launchctl bootout gui/<uid>/com.atomic-skills.progress.watch` and the same for `.panel`, then delete both plists from `~/Library/LaunchAgents`.
 
+`status` now prints each label's `state`, `job state`, `last exit code` and penalty box, and exits 1 when a job is in `spawn failed` or in the penalty box, when `projetos.json` is older than three watch intervals (the same 2-second interval the watch service runs with), or when the panel does not answer `http://127.0.0.1:<port>/` within 3 seconds. `panel install` also waits up to 10 seconds for both jobs to report running and fails, naming the label, its `job state` and `last exit code`, when they do not.
+
+`PROGRESS_PYTHON` picks the interpreter for the watch job. Without it, an interpreter under `/Volumes/` is replaced by `/usr/bin/python3` when that interpreter can run the collector, so launchd does not depend on an ad-hoc-signed binary on an external volume; if the result is still under `/Volumes/`, `panel install` prints a one-line warning naming it and `PROGRESS_PYTHON`.
+
 `add` and `remove` regenerate the manifest when the state exists and the file still matches its recorded hash, then update the hash; if you edited the manifest they leave it alone and warn on stderr. An invalid state is also warned about and skipped, so `add` and `remove` still finish their work.
 
 ## Alerts
