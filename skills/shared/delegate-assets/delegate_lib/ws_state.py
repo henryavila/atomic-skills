@@ -16,6 +16,7 @@ from delegate_lib.slots import process_identity
 from delegate_lib.ws_store import read_inbox, read_runs, workstream_folder
 
 CLOSED_STATES = frozenset({"clean", "dropped", "answered", "closed", "triaged"})
+CLOSED_CARD_STATES = frozenset({"clean", "dropped", "integrated"})
 OUTCOME_STATES = {"reviewed": "passed", "fixed": "passed"}
 CARD_ORDER = ("dropped", "clean", "integrated", "ci", "outcome", "running",
               "interrupted", "running_elsewhere", "written", "draft")
@@ -324,6 +325,8 @@ def _deps_info(item, states, by_id, ctx):
     """The open dependencies, and the map milestone or problem of a linked card."""
     if not item.get("milestone_card"):
         return {"open": open_deps(item, states, by_id)}
+    if states.get(item.get("id")) in CLOSED_CARD_STATES:
+        return {"open": []}
     entry, problem = milestone_entry(item, ctx.get("milestone_map"))
     if problem:
         return {"open": [], "problem": problem}

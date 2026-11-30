@@ -12,7 +12,8 @@ import time
 from pathlib import Path
 
 from delegate_lib.core import usage_error
-from delegate_lib.ws_state import CLOSED_STATES, is_integrated, last_run
+from delegate_lib.ws_pr import gh_executable
+from delegate_lib.ws_state import CLOSED_CARD_STATES, last_run
 from delegate_lib.ws_store import read_runs
 
 PENDING = "pending"
@@ -82,7 +83,7 @@ def pull_request_state(cwd, branch):
     executable (`DELEGATE_GH`, else `gh`), never on the workstream. A missing
     executable, a failed call or unreadable JSON is `unknown`.
     """
-    command = [os.environ.get("DELEGATE_GH") or "gh", "pr", "list",
+    command = [gh_executable(), "pr", "list",
                "--head", str(branch), "--state", "all", "--json", GH_FIELDS,
                "--limit", "1"]
     try:
@@ -99,7 +100,7 @@ def pull_request_state(cwd, branch):
     return _reduce_rows(rows)
 
 
-def delivered_cards(definition, items, facts, states):
+def delivered_cards(items, facts, states):
     """Cards with a branch, a delivered pipeline outcome and no integration yet."""
     home = Path(facts["home"])
     runs = facts.get("runs") or []
@@ -108,12 +109,10 @@ def delivered_cards(definition, items, facts, states):
         if item.get("type") != "card" or not item.get("branch"):
             continue
         state = (states.get(item.get("id")) or {}).get("state")
-        if state in CLOSED_STATES:
+        if state in CLOSED_CARD_STATES:
             continue
         run = last_run(runs, item.get("id"))
         if not run or run.get("event") != "run_ended" or not run.get("outcome"):
-            continue
-        if is_integrated(home, item, definition.get("integration_ref")):
             continue
         found.append(item)
     return found
@@ -197,8 +196,8 @@ def cmd_wait_ci(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    _, _, definition, items, states = load_workstream(slug, home, ws_id)
-    cards = delivered_cards(definition, items,
+    _, _, _, items, states = load_workstream(slug, home, ws_id)
+    cards = delivered_cards(items,
                             {"home": home, "runs": read_runs(slug, ws_id)}, states)
     if not cards:
         return

@@ -9,6 +9,7 @@ import os
 import sys
 from pathlib import Path
 
+from delegate_lib.ws_state import CLOSED_CARD_STATES
 from delegate_lib.ws_store import repo_slug
 
 DEFAULT_MAX_PARALLEL = 2
@@ -89,6 +90,8 @@ def blocked_cards(items, states):
     for item in items:
         info = states.get(item.get("id")) or {}
         if item.get("type") != "card":
+            continue
+        if info.get("state") in CLOSED_CARD_STATES:
             continue
         if info.get("blocked_reason"):
             entries.append({"item": item.get("id"), "kind": "milestone",

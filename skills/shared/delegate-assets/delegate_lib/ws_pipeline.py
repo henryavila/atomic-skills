@@ -122,7 +122,8 @@ def _fill_from_item(a, item, home, ws_id, milestone=None):
     a.route = item.get("route")
     a.gate = item.get("gate")
     a.review_route = item.get("review_route")
-    a.milestone = milestone
+    if milestone is not None:
+        a.milestone = milestone
     a.cwd = str(worktree_path(home, item.get("worktree")))
     a.card = str(cards / ("%s.md" % item_id))
     a.review_card = str(cards / ("%s.review.md" % item_id))
@@ -158,6 +159,9 @@ def prepare_workstream_pipeline(a):
         _refuse('item "%s" names no item in this workstream' % a.item, next_text)
     if item.get("type") != "card":
         _refuse('item "%s" is a %s, not a card' % (a.item, item.get("type")), next_text)
+    if item.get("milestone_card") and a.milestone is not None:
+        usage_error("%s cannot be given with --workstream; the item fills it"
+                    % flag_name("milestone"))
     reason = _state_refusal(a, item, state_of.get(a.item), states, by_id)
     if reason is None:
         reason = _collision_refusal(item, items, states)
