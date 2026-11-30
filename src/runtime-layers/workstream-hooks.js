@@ -128,6 +128,9 @@ export function workstreamHooksDelta(command) {
  * @returns {number} removed hook entries
  */
 export function reconcileWorkstreamHooksSurface(basePath, config = {}) {
+  // An install that never passed the option leaves the surface alone, even if
+  // the operator pasted the example hooks by hand.
+  if (typeof config.workstreamHooks !== 'boolean' && !hasOwnedWorkstreamHooks(basePath)) return 0;
   const command = resolveWorkstreamHookCommand(basePath, config);
   const desiredHook = command == null
     ? null

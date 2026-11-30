@@ -69,12 +69,27 @@ function hookEntry(settings, event, command) {
 }
 
 describe('workstream hooks install', () => {
-  it('a default install registers no workstream hook', () => fixture(async (home, repo) => {
+  it('a default install registers no workstream hook and leaves a hand-pasted one alone', () => fixture(async (home, repo) => {
+    const manual = {
+      hooks: {
+        Stop: [{
+          hooks: [{
+            type: 'command',
+            command: 'python3 "$HOME/.claude/atomic-skills/_assets/delegate.py" workstream hook',
+            timeout: 20,
+          }],
+        }],
+      },
+    };
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(join(home, '.claude', 'settings.json'), `${JSON.stringify(manual, null, 2)}\n`);
+
     cli(repo, 'install', '--yes', '--ide', 'claude-code', '--lang', 'en');
     const settings = readSettings(home);
-    for (const event of EVENTS) {
+    for (const event of ['SessionStart', 'UserPromptSubmit']) {
       assert.deepEqual(workstreamCommands(settings, event), [], `${event} must stay untouched by default`);
     }
+    assert.deepEqual(settings.hooks.Stop, manual.hooks.Stop, 'the hand-pasted hook is not an installer opt-in');
   }));
 
   it('--workstream-hooks registers the three entries once, and a re-install still has each once', () => fixture(async (home, repo) => {
