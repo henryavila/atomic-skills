@@ -1,18 +1,24 @@
 """`delegate.py workstream` — the command surface of the versioned workstream store."""
-import hashlib
 import json
 import os
 import shutil
 import sys
 from pathlib import Path
 
+from delegate_lib.config import CLAUDE_REVIEW
 from delegate_lib.core import common_dir_path, git, repo_identity, usage_error
+from delegate_lib.ws_approval import (
+    approval_profiles, latest_approval, message_sha256, message_text,
+)
+from delegate_lib.ws_advance import advance_card, advance_step
 from delegate_lib.ws_items import ITEM_ID_RE, build_item, fold_events, item_problems
 from delegate_lib.ws_loose import loose_ends
 from delegate_lib.ws_next import next_result
+from delegate_lib.ws_pr import read_pr_facts
 from delegate_lib.ws_render import render_next_text, render_status_text, write_status_file
 from delegate_lib.ws_state import (
-    CLOSED_STATES, compute_states, load_facts, triaged_ids, untriaged_messages,
+    CLOSED_STATES, compute_states, load_facts, load_milestone, milestone_add_refusal,
+    triaged_ids, untriaged_messages,
 )
 from delegate_lib.ws_store import (
     read_events, read_inbox, read_registry, registry_dir, registry_root, repo_slug,
@@ -98,7 +104,8 @@ def cmd_init(a):
         "goal": a.goal,
         "done_when": a.done_when,
         "integration_ref": a.integration_ref,
-        "policy": {"max_parallel": a.max_parallel, "push": "manual", "store_messages": False},
+        "policy": {"max_parallel": a.max_parallel, "push": a.push,
+                   "store_messages": False, "agent_does": list(a.agent_does or [])},
     }
     write_event(home, a.id, "workstream_created", data, write_status_file)
     print("workstream %s created in %s" % (a.id, home))
@@ -123,8 +130,11 @@ def cmd_add(a):
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
     events, _ = read_events(home, ws_id)
-    _, items = fold_events(events)
+    definition, items = fold_events(events)
     problems = item_problems(a, a.item_type, items)
+    refusal = milestone_add_refusal(a, definition, home)
+    if refusal:
+        problems.append(refusal)
     if problems:
         for problem in problems:
             print("delegate: %s" % problem, file=sys.stderr)
@@ -145,14 +155,22 @@ def _load(home, ws_id):
     return events, skipped, definition, items
 
 
-def load_workstream(slug, home, ws_id):
+def load_workstream(slug, home, ws_id, with_pr=False):
     """Events, skipped names, definition, items and computed states of one workstream.
 
     The one loader of the command surface and of `pipeline`: every reader that
-    needs more than the raw events goes through it.
+    needs more than the raw events goes through it. `with_pr` is explicit: only
+    `status`, `next` and `advance` ask `gh`; the hook and `STATUS.md` never do.
     """
     events, skipped, definition, items = _load(home, ws_id)
-    states = compute_states(definition, items, events, load_facts(slug, home, ws_id))
+    facts = load_facts(slug, home, ws_id)
+    if any(item.get("milestone_card") for item in items):
+        facts["milestone_map"], facts["subjects"] = load_milestone(
+            home, definition.get("integration_ref"))
+    states = compute_states(definition, items, events, facts)
+    if with_pr:
+        states = compute_states(definition, items, events, facts,
+                                read_pr_facts(home, items, states))
     return events, skipped, definition, items, states
 
 
@@ -262,23 +280,49 @@ def cmd_decide(a):
     message = _message_by_id(read_inbox(slug, ws_id), a.message)
     if message is None:
         usage_error('message "%s" is not in the inbox' % a.message)
-    text = message.get("text")
-    if not isinstance(text, str):
-        text = json.dumps(text, ensure_ascii=False)
     data = {
         "item": a.decision,
         "answer": a.answer,
         "message": a.message,
-        "message_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "message_sha256": message_sha256(message),
     }
     policy = definition.get("policy") if isinstance(definition.get("policy"), dict) else {}
     if policy.get("store_messages"):
-        data["text"] = text
+        data["text"] = message_text(message)
     write_events(home, ws_id, [
         ("decided", data),
         ("triaged", {"ids": [a.message], "to": {"decision": a.decision}}),
     ], write_status_file)
     print("decision %s answered" % a.decision)
+
+
+def cmd_approve(a):
+    slug = require_slug()
+    ws_id, home = resolve_workstream(slug, a.workstream)
+    home = Path(home)
+    events, _, definition, _, _ = load_workstream(slug, home, ws_id)
+    message = _message_by_id(read_inbox(slug, ws_id), a.message)
+    if message is None:
+        usage_error('message "%s" is not in the inbox' % a.message)
+    route = approval_profiles(a.route)
+    review_route = approval_profiles(a.review_route, review=True)
+    if CLAUDE_REVIEW in review_route and not a.allow_claude_review:
+        usage_error("claude-review needs --allow-claude-review: pass it only after the "
+                    "operator said yes to a Claude review")
+    data = {
+        "route": route,
+        "review_route": review_route,
+        "allow_claude_review": bool(a.allow_claude_review),
+        "message": {"id": a.message, "sha256": message_sha256(message)},
+    }
+    policy = definition.get("policy") if isinstance(definition.get("policy"), dict) else {}
+    if policy.get("store_messages"):
+        data["text"] = message_text(message)
+    write_events(home, ws_id, [
+        ("approved", data),
+        ("triaged", {"ids": [a.message], "to": {"approved": a.message}}),
+    ], write_status_file)
+    print("route approved with %s" % ", ".join(route + review_route))
 
 
 def cmd_done(a):
@@ -358,16 +402,18 @@ def cmd_card(a):
     print("card %s attached" % a.item)
 
 
-def status_view(slug, ws_id, home):
+def status_view(slug, ws_id, home, with_pr=False):
     """Everything `workstream status` shows: events, skipped names, definition, items, states."""
-    events, skipped, definition, items, states = load_workstream(slug, home, ws_id)
+    events, skipped, definition, items, states = load_workstream(
+        slug, home, ws_id, with_pr=with_pr)
     untriaged = untriaged_messages(read_inbox(slug, ws_id), events)
     return events, skipped, definition, items, states, untriaged
 
 
-def next_view(slug, ws_id, home):
+def next_view(slug, ws_id, home, with_pr=False):
     """The `workstream next` answer for one workstream."""
-    events, _, definition, items, states = load_workstream(slug, home, ws_id)
+    events, _, definition, items, states = load_workstream(
+        slug, home, ws_id, with_pr=with_pr)
     return next_payload(slug, ws_id, (events, definition, items), states)
 
 
@@ -375,15 +421,23 @@ def cmd_status(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, skipped, definition, items, states, untriaged = status_view(slug, ws_id, home)
+    events, skipped, definition, items, states, untriaged = status_view(
+        slug, ws_id, home, with_pr=True)
+    approval = latest_approval(events)
     value = {"id": ws_id}
     value.update(definition)
+    value["approval"] = approval
     rendered = []
     for item in items:
         copy = dict(item)
         info = states.get(item.get("id")) or {}
         copy["state"] = info.get("state")
         copy["blocked"] = info.get("blocked")
+        for key in ("ci", "url", "number"):
+            if key in info:
+                copy[key] = info[key]
+        if info.get("blocked_reason"):
+            copy["blocked_reason"] = info["blocked_reason"]
         rendered.append(copy)
     value.update({
         "home": str(home),
@@ -397,24 +451,50 @@ def cmd_status(a):
         print(json.dumps(value, ensure_ascii=False))
         return
     print(render_status_text(definition, items, states, {
-        "untriaged": untriaged, "skipped": skipped, "loose_ends": value["loose_ends"]}))
+        "untriaged": untriaged, "skipped": skipped, "loose_ends": value["loose_ends"],
+        "approval": approval}))
 
 
 def cmd_next(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    result = next_view(slug, ws_id, home)
+    result = next_view(slug, ws_id, home, with_pr=True)
     if a.json:
         print(json.dumps(result, ensure_ascii=False))
         return
     print(render_next_text(result))
 
 
-def add_workstream_parser(sub):
-    workstream = sub.add_parser("workstream")
-    commands = workstream.add_subparsers(dest="workstream_cmd", required=True)
+def _refuse_advance(message, next_text):
+    print("delegate: " + message, file=sys.stderr)
+    print(next_text, file=sys.stderr)
+    sys.exit(2)
 
+
+def cmd_advance(a):
+    slug = require_slug()
+    ws_id, home = resolve_workstream(slug, a.workstream)
+    home = Path(home)
+    events, _, definition, items, states = load_workstream(
+        slug, home, ws_id, with_pr=True)
+    item = _require_item(items, a.item)
+    if item.get("type") != "card":
+        usage_error('item "%s" is a %s, not a card' % (a.item, item.get("type")))
+    info = states.get(a.item) or {}
+    step = advance_step(info, definition)
+    if step is None:
+        next_text = render_next_text(
+            next_payload(slug, ws_id, (events, definition, items), states))
+        _refuse_advance('item "%s" in state %s calls for no step' % (a.item, info.get("state")),
+                        next_text)
+    result = advance_card(step, {"item": item, "info": info, "home": home,
+                                 "ws_id": ws_id, "definition": definition})
+    print("advanced %s: %s %s" % (a.item, step, result))
+
+
+def _add_definition_parsers(commands):
+    """Register `init` and `add`, the two commands that define the workstream."""
     init = commands.add_parser("init")
     init.add_argument("id")
     init.add_argument("--goal", required=True)
@@ -422,6 +502,10 @@ def add_workstream_parser(sub):
     init.add_argument("--home")
     init.add_argument("--integration-ref", default="origin/main")
     init.add_argument("--max-parallel", type=int, default=2)
+    init.add_argument("--push", choices=("manual", "always"), default="manual")
+    init.add_argument("--agent-does", action="append",
+                      choices=("merge_on_green_ci", "remove_integrated_worktree"),
+                      default=[])
     init.set_defaults(f=cmd_init)
 
     add = commands.add_parser("add")
@@ -450,6 +534,13 @@ def add_workstream_parser(sub):
     add.add_argument("--text")
     add.set_defaults(f=cmd_add)
 
+
+def add_workstream_parser(sub):
+    workstream = sub.add_parser("workstream")
+    commands = workstream.add_subparsers(dest="workstream_cmd", required=True)
+
+    _add_definition_parsers(commands)
+
     status = commands.add_parser("status")
     status.add_argument("--workstream")
     status.add_argument("--json", action="store_true")
@@ -463,12 +554,7 @@ def add_workstream_parser(sub):
     triage.add_argument("--workstream")
     triage.set_defaults(f=cmd_triage)
 
-    decide = commands.add_parser("decide")
-    decide.add_argument("decision")
-    decide.add_argument("--answer", required=True)
-    decide.add_argument("--message", required=True)
-    decide.add_argument("--workstream")
-    decide.set_defaults(f=cmd_decide)
+    _add_answer_parsers(commands)
 
     done = commands.add_parser("done")
     done.add_argument("item")
@@ -497,7 +583,41 @@ def add_workstream_parser(sub):
     nxt.add_argument("--workstream")
     nxt.add_argument("--json", action="store_true")
     nxt.set_defaults(f=cmd_next)
+
+    advance = commands.add_parser("advance")
+    advance.add_argument("item")
+    advance.add_argument("--workstream")
+    advance.set_defaults(f=cmd_advance)
+    add_wait_parser(commands)
     add_hook_parsers(commands)
+
+
+def add_wait_parser(commands):
+    """Register `wait-ci`; the module is imported here for the same cycle reason as `hook`."""
+    from delegate_lib.ws_wait import cmd_wait_ci
+
+    wait = commands.add_parser("wait-ci")
+    wait.add_argument("--workstream")
+    wait.add_argument("--timeout", type=int, default=1500)
+    wait.add_argument("--interval", type=int, default=None)
+    wait.set_defaults(f=cmd_wait_ci)
+
+
+def _add_answer_parsers(commands):
+    decide = commands.add_parser("decide")
+    decide.add_argument("decision")
+    decide.add_argument("--answer", required=True)
+    decide.add_argument("--message", required=True)
+    decide.add_argument("--workstream")
+    decide.set_defaults(f=cmd_decide)
+
+    approve = commands.add_parser("approve")
+    approve.add_argument("--message", required=True)
+    approve.add_argument("--route", required=True)
+    approve.add_argument("--review-route", required=True)
+    approve.add_argument("--allow-claude-review", action="store_true")
+    approve.add_argument("--workstream")
+    approve.set_defaults(f=cmd_approve)
 
 
 def add_hook_parsers(commands):

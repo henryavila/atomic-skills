@@ -234,8 +234,13 @@ describe('delegate.py fix round and pipeline verdict', () => {
       const rec = pipeRec();
       assert.equal(rec.outcome, 'open_majors');
       assert.deepEqual(rec.fix_round.verdicts, { F01: 'fixed' });
-      assert.deepEqual(rec.open_majors.map((m) => [m.id, m.status]), [['F04', 'new']]);
-      assert.match(summary(), /^- open major F04 \| fix\.txt:1 \| new in the fix diff \| /m);
+      assert.deepEqual(rec.open_majors.map((m) => [m.id, m.status]), [['R2-F04', 'new']]);
+      const major = rec.findings_left.find((finding) => finding.severity === 'major');
+      assert.equal(major.id, 'R2-F04');
+      assert.match(summary(), /^- open major R2-F04 \| fix\.txt:1 \| new in the fix diff \| /m);
+      assert.match(rec.deviation, /R2-F04 fix\.txt:1/);
+      assert.equal(major.id, rec.open_majors[0].id,
+        'the same unique id names the finding in every output');
     });
 
     it('counts a major the follow-up review does not answer as open', () => {

@@ -37,6 +37,22 @@ def _created_at(events):
     return None
 
 
+def _not_before(written, created):
+    """Whether `written` is not older than `created`, at the coarser precision.
+
+    Events keep the microseconds of `isoformat()` while pipeline and run records
+    are often cut to the second. A record written in the same second as the
+    workstream must not look older only because its timestamp has fewer digits,
+    so a whole-second timestamp is compared whole-second on both sides.
+    """
+    if written is None or created is None:
+        return True
+    if written.microsecond == 0 or created.microsecond == 0:
+        written = written.replace(microsecond=0)
+        created = created.replace(microsecond=0)
+    return written >= created
+
+
 def _last_closers(records):
     """The index of the last verdict or pipeline record of each task id."""
     found = {}
@@ -54,7 +70,7 @@ def _run_ends(records, identity, created, closed):
         if record.get("kind") != "run" or record.get("repo") != identity:
             continue
         run_id, started = record.get("id"), _parse_time(record.get("started"))
-        if not run_id or started is None or (created and started < created):
+        if not run_id or started is None or not _not_before(started, created):
             continue
         key = "run:%s:%s" % (run_id, record.get("started"))
         if key in closed or closers.get(str(run_id), -1) > index:
@@ -64,8 +80,37 @@ def _run_ends(records, identity, created, closed):
     return found
 
 
-def _pending_ends(identity, closed):
-    """Pending review files whose worktree is in this repository."""
+def _finding_ends(records, identity, created, closed):
+    """Findings a pipeline of this repository left, one loose end each."""
+    found = []
+    for record in records:
+        record_id = record.get("id")
+        if record.get("kind") != "pipeline" or record.get("repo") != identity or not record_id:
+            continue
+        written = _parse_time(record.get("at"))
+        if not _not_before(written, created):
+            continue
+        for finding in record.get("findings_left") or []:
+            if not isinstance(finding, dict) or finding.get("severity") not in (
+                    "major", "medium", "unclassified"):
+                continue
+            finding_id = finding.get("id")
+            if not finding_id:
+                continue
+            key = "finding:%s:%s" % (record_id, finding_id)
+            if key in closed:
+                continue
+            text = "%s %s:%s" % (finding.get("severity"), finding.get("file") or "",
+                                 finding.get("line") if finding.get("line") is not None else "")
+            detail = str(finding.get("text") or "").strip()
+            if detail:
+                text += " " + detail[:120]
+            found.append({"key": key, "kind": "finding", "text": text})
+    return found
+
+
+def pending_loose_ends(identity, closed):
+    """Pending review files whose worktree is in the repository `identity`."""
     found = []
     for path in pending_files():
         try:
@@ -82,15 +127,17 @@ def _pending_ends(identity, closed):
         found.append({"key": key, "kind": "pending",
                       "text": "pending review %s of project %s"
                               % (value["id"], value.get("project") or "")})
-    return found
+    return sorted(found, key=lambda entry: entry["key"])
 
 
 def loose_ends(events, identity):
     """Every open loose end of this repository, sorted by its stable key."""
     closed = triaged_ids(events)
     records = read_jsonl(LOG)
-    found = (_run_ends(records, identity, _created_at(events), closed)
-             + _pending_ends(identity, closed))
+    created = _created_at(events)
+    found = (_run_ends(records, identity, created, closed)
+             + _finding_ends(records, identity, created, closed)
+             + pending_loose_ends(identity, closed))
     unique: Dict[str, dict] = {}
     for entry in found:
         unique.setdefault(entry["key"], entry)

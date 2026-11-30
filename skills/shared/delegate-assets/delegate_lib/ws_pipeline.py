@@ -10,13 +10,17 @@ from pathlib import Path
 from typing import NoReturn
 
 from delegate_lib.core import usage_error
+from delegate_lib.ws_approval import covers, latest_approval
 from delegate_lib.ws_cli import (
     load_workstream, next_payload, next_view, open_candidates, require_slug, resolve_workstream,
 )
 from delegate_lib.ws_items import ITEM_ID_RE, flag_name
+from delegate_lib.ws_limits import (
+    card_blockers, max_parallel, refuse_outside_workstream, running_cards,
+)
 from delegate_lib.ws_render import render_next_text
 from delegate_lib.ws_state import (
-    branch_exists, open_deps, worktree_path,
+    CLOSED_CARD_STATES, branch_exists, open_deps, worktree_path,
 )
 from delegate_lib.ws_store import (
     git_run, last_line, read_registry, workstream_folder,
@@ -24,7 +28,6 @@ from delegate_lib.ws_store import (
 
 FILL_OPTIONS = ("id", "task", "role", "cwd", "card", "route", "gate",
                 "review_card", "review_route")
-CLOSED_CARD_STATES = ("clean", "dropped", "integrated")
 
 
 def _given_fill_options(a):
@@ -55,6 +58,25 @@ def _state_refusal(a, item, state, states, by_id):
     if state in CLOSED_CARD_STATES:
         return 'card "%s" is %s' % (item_id, state)
     return None
+
+
+def _collision_refusal(item, items, states):
+    """Why a card whose files collide with unintegrated work must not run, or None."""
+    blockers = card_blockers(item, items, states)
+    if not blockers:
+        return None
+    quoted = ", ".join('"%s"' % value for value in blockers)
+    return 'card "%s" collides with %s on files' % (item["id"], quoted)
+
+
+def _parallel_refusal(item, definition, items, states):
+    """Why the workstream has no free slot for this card, or None."""
+    running = running_cards(items, states)
+    maximum = max_parallel(definition)
+    if running < maximum:
+        return None
+    return 'card "%s" is blocked: %d running card(s), max_parallel is %d' % (
+        item["id"], running, maximum)
 
 
 def _open_next_text(slug):
@@ -90,7 +112,7 @@ def _ensure_worktree(home, item, integration_ref):
         usage_error(last_line(result))
 
 
-def _fill_from_item(a, item, home, ws_id):
+def _fill_from_item(a, item, home, ws_id, milestone=None):
     cards = workstream_folder(home, ws_id) / "cards"
     item_id = item["id"]
     a.id = item_id
@@ -99,6 +121,8 @@ def _fill_from_item(a, item, home, ws_id):
     a.route = item.get("route")
     a.gate = item.get("gate")
     a.review_route = item.get("review_route")
+    if milestone is not None:
+        a.milestone = milestone
     a.cwd = str(worktree_path(home, item.get("worktree")))
     a.card = str(cards / ("%s.md" % item_id))
     a.review_card = str(cards / ("%s.review.md" % item_id))
@@ -124,7 +148,8 @@ def prepare_workstream_pipeline(a):
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
-    state_of = {item_id: info.get("state") for item_id, info in states.items()}
+    info = states.get(a.item) or {}
+    state_of = {item_id: value.get("state") for item_id, value in states.items()}
     by_id = {found["id"]: found for found in items if found.get("id")}
     item = by_id.get(a.item)
     next_text = render_next_text(
@@ -133,10 +158,24 @@ def prepare_workstream_pipeline(a):
         _refuse('item "%s" names no item in this workstream' % a.item, next_text)
     if item.get("type") != "card":
         _refuse('item "%s" is a %s, not a card' % (a.item, item.get("type")), next_text)
-    reason = _state_refusal(a, item, state_of.get(a.item), state_of, by_id)
+    if item.get("milestone_card") and a.milestone is not None:
+        usage_error("%s cannot be given with --workstream; the item fills it"
+                    % flag_name("milestone"))
+    reason = _state_refusal(a, item, state_of.get(a.item), states, by_id)
+    if reason is None:
+        reason = _collision_refusal(item, items, states)
+    if reason is None:
+        reason = _parallel_refusal(item, definition, items, states)
     if reason:
         _refuse(reason, next_text)
-    _fill_from_item(a, item, home, ws_id)
+    approval = latest_approval(events)
+    if not covers(item, approval):
+        _refuse('card "%s" is not covered by the approved route: run `workstream approve '
+                '--message <id> --route <profiles> --review-route <profiles>` first' % a.item,
+                next_text)
+    a.confirmed = True
+    a.allow_claude_review = bool(approval.get("allow_claude_review"))
+    _fill_from_item(a, item, home, ws_id, info.get("milestone"))
     _expect_card(a.card, a.review_card)
     _ensure_worktree(home, item, definition.get("integration_ref"))
     a.ws_context = {"slug": slug, "ws_id": ws_id, "home": str(home), "item": item["id"]}
@@ -147,6 +186,8 @@ def require_pipeline_options(a):
     missing = [flag_name(dest) for dest in FILL_OPTIONS if getattr(a, dest, None) is None]
     if missing:
         usage_error("the following arguments are required: " + ", ".join(missing))
+    if not a.confirmed:
+        usage_error("the following arguments are required: --confirmed")
 
 
 def prepare_pipeline(a):
@@ -154,3 +195,4 @@ def prepare_pipeline(a):
         prepare_workstream_pipeline(a)
     else:
         require_pipeline_options(a)
+        refuse_outside_workstream(a.role, a.cwd)

@@ -1,4 +1,5 @@
 """Text renderings of a workstream: `STATUS.md`, `status` and `next`."""
+from delegate_lib.ws_approval import latest_approval
 from delegate_lib.ws_items import fold_events
 from delegate_lib.ws_state import committed_state
 from delegate_lib.ws_store import read_events, workstream_folder
@@ -10,6 +11,16 @@ def _cell(value):
     return str(value if value is not None else "").replace("|", "\\|")
 
 
+def approval_line(approval):
+    """The approved routes, or the one line that says there is no approval yet."""
+    if not isinstance(approval, dict):
+        return "route: not approved"
+    return "route: %s; review route: %s; claude review: %s" % (
+        ", ".join(approval.get("route") or []),
+        ", ".join(approval.get("review_route") or []),
+        "yes" if approval.get("allow_claude_review") else "no")
+
+
 def status_markdown(definition, items, events, folder):
     """The panel: every item and every open decision, from committed facts only."""
     lines = [
@@ -19,6 +30,7 @@ def status_markdown(definition, items, events, folder):
         "",
         "Goal: %s" % _cell(definition.get("goal")),
         "Done when: %s" % _cell(definition.get("done_when")),
+        approval_line(latest_approval(events)),
         "",
         "| ID | Type | Title | State |",
         "| --- | --- | --- | --- |",
@@ -61,11 +73,15 @@ def render_status_text(definition, items, states, facts):
     lines = [
         "goal: %s" % (definition.get("goal") or ""),
         "done-when: %s" % (definition.get("done_when") or ""),
+        approval_line(facts.get("approval")),
     ]
     for item in items:
         info = states.get(item.get("id")) or {}
-        lines.append("%s\t%s\t%s\t%s" % (
-            item.get("id"), item.get("type"), item.get("title"), info.get("state")))
+        line = "%s\t%s\t%s\t%s" % (
+            item.get("id"), item.get("type"), item.get("title"), info.get("state"))
+        if info.get("blocked_reason"):
+            line += "\t%s" % info["blocked_reason"]
+        lines.append(line)
     lines.append("untriaged messages: %d" % len(untriaged))
     suffix = "" if not skipped else " (%s)" % ", ".join(skipped)
     lines.append("skipped events: %d%s" % (len(skipped), suffix))
@@ -96,6 +112,12 @@ def render_next_text(result):
     for entry in parallel:
         lines.append("  %s %s: %s" % (entry.get("kind"), entry.get("item"), entry.get("text")))
     if not parallel:
+        lines.append("  none")
+    lines.append("blocked:")
+    blocked = result.get("blocked") or []
+    for entry in blocked:
+        lines.append("  %s: %s" % (entry.get("item"), entry.get("reason")))
+    if not blocked:
         lines.append("  none")
     lines.append("operator:")
     operator = result.get("operator") or []
