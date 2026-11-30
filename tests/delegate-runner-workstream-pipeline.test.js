@@ -346,6 +346,40 @@ describe('delegate.py pipeline from a workstream card', () => {
     assert.equal(readRuns('WS').at(-1).outcome, 'no_reviewer');
   });
 
+  it('writes run_ended when a run is paused, the executor fails or the commit fails', () => {
+    init();
+    addCard('C-paused', 'feat/paused', join(root, 'wt-paused'));
+    addCard('C-exec', 'feat/exec', join(root, 'wt-exec'));
+    addCard('C-commit', 'feat/commit', join(root, 'wt-commit'));
+    const runsFor = (item) => readRuns('WS').filter((run) => run.item === item);
+
+    const pausedFile = join(atomicHome, 'delegate', 'PAUSED');
+    mkdirSync(join(atomicHome, 'delegate'), { recursive: true });
+    writeFileSync(pausedFile, 'paused\n');
+    const paused = pipeline(['--workstream', 'WS', '--item', 'C-paused', '--confirmed']);
+    assert.equal(paused.status, 3, paused.stderr);
+    assert.deepEqual(runsFor('C-paused').map((run) => run.event),
+      ['run_started', 'run_ended']);
+    assert.equal(runsFor('C-paused').at(-1).outcome, 'paused');
+    rmSync(pausedFile);
+
+    const execFailed = pipeline(['--workstream', 'WS', '--item', 'C-exec', '--confirmed'],
+      steps([{ FAKE_EXIT: 1 }]));
+    assert.equal(execFailed.status, 1, execFailed.stderr);
+    assert.equal(runsFor('C-exec').at(-1).event, 'run_ended');
+    assert.equal(runsFor('C-exec').at(-1).outcome, 'executor_failed');
+
+    git(repoDir, 'config', 'commit.gpgsign', 'true');
+    git(repoDir, 'config', 'gpg.program', join(root, 'missing-gpg'));
+    const commitFailed = pipeline(['--workstream', 'WS', '--item', 'C-commit', '--confirmed'],
+      steps([{ FAKE_TOUCH_FILE: 'dirty.txt' }]));
+    assert.equal(commitFailed.status, 1, commitFailed.stderr);
+    assert.deepEqual(runsFor('C-commit').filter((run) => run.event === 'step_done')
+      .map((run) => run.step), ['executor']);
+    assert.equal(runsFor('C-commit').at(-1).event, 'run_ended');
+    assert.equal(runsFor('C-commit').at(-1).outcome, 'executor_failed');
+  });
+
   it('refuses every card that must not run, before launching anything', async () => {
     init();
     ok(['add', 'inbox', '--id', 'IN1', '--title', 'a tip', '--text', 'tip']);
