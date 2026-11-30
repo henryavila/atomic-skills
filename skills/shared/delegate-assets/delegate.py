@@ -327,6 +327,7 @@ def add_kill_parser(sub):
 def add_record_parser(sub):
     v = sub.add_parser("record")
     v.add_argument("--id", required=True)
+    v.add_argument("--cwd", help="the repository the verdict belongs to; default: the current directory")
     v.add_argument("--gate-host", required=True, choices=GATE)
     v.add_argument("--gate-claim", choices=GATE); v.add_argument("--delivered", required=True, choices=DELIVERED)
     v.add_argument("--review-by"); v.add_argument("--review-rounds", type=int)

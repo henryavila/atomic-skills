@@ -13,7 +13,7 @@ from delegate_lib.config import (
     REVIEW_RETRY,
 )
 from delegate_lib.core import (
-    append, git, set_attribution, tree_snapshot, usage_error,
+    append, git, now, set_attribution, tree_snapshot, usage_error,
 )
 from delegate_lib.failures import (
     attempt_failure, check_claude_login,
@@ -269,9 +269,11 @@ def pending_record(ctx, c, summary_file):
         failed_step = None if outcome == "reviewed" else "review"
     rec = {
         "kind": "pipeline", "id": ctx.task_id, "project": ctx.project, "outcome": outcome,
+        "at": now().isoformat(timespec="seconds"),
         "final": c["final"], "resumed_from": "review_pending",
         "executor_profile": ctx.p["executor_profile"], "reviewer_profile": ctx.reviewer_profile,
-        "gate_exit": ctx.p["gate_exit"], "auto_committed": ctx.p["auto_committed"], "findings": findings,
+        "gate_exit": ctx.p["gate_exit"], "auto_committed": ctx.p["auto_committed"],
+        "findings": findings, "findings_left": c["findings_left"],
         "review_rounds": c["rounds"],
         "duration_s": round(time.monotonic() - ctx.t0), "base": ctx.base,
         "head": git(ctx.cwd, "rev-parse", "HEAD") or ctx.head,

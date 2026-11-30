@@ -216,7 +216,7 @@ The hooks use one command, `python3 {{ASSETS_PATH}}/delegate.py workstream hook`
 - `UserPromptSubmit` appends the prompt to the local `inbox.jsonl` and prints the untriaged ids.
 - `Stop` blocks the end of the turn once while a message or pending review has no destination, and reads only local facts.
 
-Loose ends are computed on every `status` and `next` (a run without a verdict, a pending review), `next` shows them first, and `workstream triage <key> --no-demand` closes one.
+Loose ends are computed on every `status` and `next` (a run without a verdict, a pending review, a major or medium finding a pipeline left), `next` shows them first, and `workstream triage <key> --no-demand` closes one.
 
 Item types:
 

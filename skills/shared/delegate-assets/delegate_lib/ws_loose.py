@@ -64,6 +64,34 @@ def _run_ends(records, identity, created, closed):
     return found
 
 
+def _finding_ends(records, identity, created, closed):
+    """Findings a pipeline of this repository left, one loose end each."""
+    found = []
+    for record in records:
+        record_id = record.get("id")
+        if record.get("kind") != "pipeline" or record.get("repo") != identity or not record_id:
+            continue
+        written = _parse_time(record.get("at"))
+        if created and written and written < created:
+            continue
+        for finding in record.get("findings_left") or []:
+            if not isinstance(finding, dict) or finding.get("severity") not in ("major", "medium"):
+                continue
+            finding_id = finding.get("id")
+            if not finding_id:
+                continue
+            key = "finding:%s:%s" % (record_id, finding_id)
+            if key in closed:
+                continue
+            text = "%s %s:%s" % (finding.get("severity"), finding.get("file") or "",
+                                 finding.get("line") if finding.get("line") is not None else "")
+            detail = str(finding.get("text") or "").strip()
+            if detail:
+                text += " " + detail[:120]
+            found.append({"key": key, "kind": "finding", "text": text})
+    return found
+
+
 def _pending_ends(identity, closed):
     """Pending review files whose worktree is in this repository."""
     found = []
@@ -89,7 +117,9 @@ def loose_ends(events, identity):
     """Every open loose end of this repository, sorted by its stable key."""
     closed = triaged_ids(events)
     records = read_jsonl(LOG)
-    found = (_run_ends(records, identity, _created_at(events), closed)
+    created = _created_at(events)
+    found = (_run_ends(records, identity, created, closed)
+             + _finding_ends(records, identity, created, closed)
              + _pending_ends(identity, closed))
     unique: Dict[str, dict] = {}
     for entry in found:
