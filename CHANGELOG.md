@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A body of work keeps its open items in a workstream.** The `workstream`
+  commands record every demand, decision and wait in files under the repository,
+  and `workstream next` prints the next action.
+
 ### Changed
 
 - **Codex is the first reviewer of Flash work, and Muse Spark is the last.** On a
