@@ -413,13 +413,17 @@ describe('delegate.py remote host', () => {
     const res = runDelegate(runArgs(['--wait', '1', '--timeout', '30']),
       remoteEnv({ FAKE_REMOTE_QUEUE_MS: '6000' }));
     assert.equal(res.status, 1, res.stderr);
-    assert.ok(Date.now() - started < 7000, 'the local queue must not outlast --wait by much');
+    // The queue bound is the run's own wait_s below; the wall clock also holds
+    // staging, sync and the stop, which a busy machine stretches. Keep it only
+    // as a hang guard so a slow machine is not mistaken for a queue that ran on.
+    assert.ok(Date.now() - started < 20000, 'the run must end instead of hanging');
     const [rec] = readLogRecords(atomicHome);
     assert.equal(rec.failure, 'slot_timeout');
     assert.equal(rec.timed_out, false);
     assert.equal(rec.remote_kill, 'no_id');
     assert.ok(rec.access.limits.some(line => /did not confirm a stop \(no_id\)/.test(line)));
     assert.ok(rec.wait_s >= 1 && rec.wait_s < 6, String(rec.wait_s));
+    assert.ok(rec.run_s < 6, `the local queue must not outlast the 6s host queue: ${rec.run_s}`);
     assert.throws(() => readFileSync(join(root, 'captured.argv.json')), { code: 'ENOENT' },
       'the queued executor never starts');
   });
