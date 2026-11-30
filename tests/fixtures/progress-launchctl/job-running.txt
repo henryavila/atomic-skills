@@ -1,0 +1,29 @@
+gui/501/local.example = {
+	active count = 1
+	path = /Users/example/Library/LaunchAgents/local.example.plist
+	type = LaunchAgent
+	state = running
+
+	program = /usr/bin/python3
+	arguments = {
+		/usr/bin/python3
+		/Users/example/.atomic-skills/_assets/progress.py
+		watch
+		--out
+		/Users/example/.aideck/consumers/painel/data
+	}
+
+	domain = gui/501 [100021]
+	minimum runtime = 30
+	runs = 1
+	pid = 58071
+	last exit code = (never exited)
+
+	spawn type = daemon (3)
+	jetsam priority = 40
+	cpumon = default
+	job state = running
+	sanitizer flags = 0x0
+
+	properties = keepalive | runatload | inferred program
+}

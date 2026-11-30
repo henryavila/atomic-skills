@@ -2201,4 +2201,26 @@ exec ${JSON.stringify(realUploadPack)} "$@"
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     }
   });
+
+  it('watch refreshes the data mtime even when the bytes do not change', async () => {
+    writeMap(project, baseMap());
+    register(project);
+    collect();
+    const projetosPath = join(outDir, 'projetos.json');
+    const old = new Date('2000-01-01T00:00:00Z');
+    utimesSync(projetosPath, old, old);
+    const child = spawn(
+      PYTHON3,
+      [PROGRESS_PY, 'watch', '--out', outDir, '--interval', '0.05', '--fetch-every', '99999', '--delegate', delegate],
+      { env, cwd: root, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    try {
+      await waitFor(() => statSync(projetosPath).mtimeMs > old.getTime(), 5000);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGTERM');
+        await new Promise((resolve) => child.once('exit', resolve));
+      }
+    }
+  });
 });

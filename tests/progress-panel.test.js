@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { spawnSync, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -14,6 +14,7 @@ import {
   statSync,
   symlinkSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -23,6 +24,7 @@ import { parse as parseYaml } from 'yaml';
 
 const REPO_ROOT = realpathSync(new URL('..', import.meta.url).pathname);
 const PROGRESS_PY = join(REPO_ROOT, 'skills/shared/progress-assets/progress.py');
+const PANEL_MODULE = join(REPO_ROOT, 'skills/shared/progress-assets/progress_panel.py');
 const PYTHON3 = process.env.PROGRESS_TEST_PYTHON
   || execFileSync('sh', ['-c', 'command -v python3'], { encoding: 'utf8' }).trim();
 const PY_EXEC = execFileSync(PYTHON3, ['-c', 'import sys; print(sys.executable)'], {
@@ -197,7 +199,22 @@ case "$1" in
       exit 1
     fi
     if [ -f "$FAKE_LAUNCHCTL_STATE/$label" ]; then
-      echo "loaded $label"
+      if [ -n "$FAKE_LAUNCHCTL_SPAWN_FAILED" ] && [ "$FAKE_LAUNCHCTL_SPAWN_FAILED" = "$label" ]; then
+        printf '%s\\n' \\
+          "gui/$(id -u)/$label = {" \\
+          "	state = spawn scheduled" \\
+          "	job state = spawn failed" \\
+          "	last exit code = 78: EX_CONFIG" \\
+          "	penalty box = true" \\
+          "}"
+      else
+        printf '%s\\n' \\
+          "gui/$(id -u)/$label = {" \\
+          "	state = running" \\
+          "	job state = running" \\
+          "	last exit code = 0" \\
+          "}"
+      fi
       exit 0
     fi
     echo "Could not find service $label" >&2
@@ -300,6 +317,93 @@ esac
 
   function activeStatus(runs) {
     writeFileSync(delegateStatus, JSON.stringify({ paused: false, active: runs }));
+  }
+
+  function expectedInterpreter() {
+    if (env.PROGRESS_PYTHON) return env.PROGRESS_PYTHON;
+    if (!PY_EXEC.startsWith('/Volumes/')) return PY_EXEC;
+    if (existsSync('/usr/bin/python3')) {
+      const probe = spawnSync('/usr/bin/python3', [PROGRESS_PY, '--help'], {
+        encoding: 'utf8',
+        env,
+        timeout: 30000,
+      });
+      if (probe.status === 0) return '/usr/bin/python3';
+    }
+    return PY_EXEC;
+  }
+
+  async function startServer(source) {
+    const child = spawn(PYTHON3, ['-u', '-c', source], {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    try {
+      const port = await new Promise((resolve, reject) => {
+        let out = '';
+        let err = '';
+        child.stdout.on('data', (chunk) => {
+          out += chunk;
+          const match = out.match(/^(\d+)\n/);
+          if (match) resolve(Number(match[1]));
+        });
+        child.stderr.on('data', (chunk) => { err += chunk; });
+        child.on('error', reject);
+        child.on('exit', (code) => {
+          reject(new Error(`test server exited ${code}: ${err}`));
+        });
+      });
+      return { child, port };
+    } catch (error) {
+      child.kill();
+      throw error;
+    }
+  }
+
+  function stopServer(server) {
+    if (server && server.child && server.child.exitCode === null) {
+      server.child.kill();
+    }
+  }
+
+  const healthyServer = `
+import http.server, sys
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"ok")
+    def log_message(self, *args):
+        pass
+server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+print(server.server_address[1], flush=True)
+server.serve_forever()
+`;
+
+  const hangingServer = `
+import socket, sys
+sock = socket.socket()
+sock.bind(("127.0.0.1", 0))
+sock.listen(5)
+print(sock.getsockname()[1], flush=True)
+held = []
+while True:
+    conn, _ = sock.accept()
+    held.append(conn)
+`;
+
+  function freshData() {
+    writeFileSync(join(dataDir(), 'projetos.json'), '[]\n');
+  }
+
+  function dataAged(seconds) {
+    freshData();
+    const old = new Date(Date.now() - seconds * 1000);
+    utimesSync(join(dataDir(), 'projetos.json'), old, old);
+  }
+
+  function staleData() {
+    dataAged(600);
   }
 
   // --------------------------------------------------------------- collector
@@ -625,7 +729,7 @@ pages:
       KeepAlive: true,
       Label: watchLabel,
       ProgramArguments: [
-        PY_EXEC, PROGRESS_PY,
+        expectedInterpreter(), PROGRESS_PY,
         'watch', '--out', dataDir(), '--interval', '2', '--fetch-every', '120',
         '--delegate', delegate,
       ],
@@ -699,7 +803,7 @@ pages:
     }
 
     const args = watch.ProgramArguments;
-    assert.equal(args[0], PY_EXEC);
+    assert.equal(args[0], expectedInterpreter());
     assert.equal(args[1], PROGRESS_PY);
     assert.deepEqual(args.slice(2, 9), [
       'watch', '--out', dataDir(), '--interval', '2', '--fetch-every', '120',
@@ -1468,35 +1572,272 @@ pages:
     assert.ok(existsSync(join(launchctlState, watchLabel)));
   });
 
-  it('prints status and reports the projetos.json modification time', () => {
-    install(['--port', '8123']);
-    let res = run(['panel', 'status', '--json']);
-    assert.equal(res.status, 0, res.stderr);
-    let status = JSON.parse(res.stdout);
-    assert.equal(status.installed, true);
-    assert.equal(status.port, 8123);
-    assert.equal(status.url, 'http://127.0.0.1:8123');
-    assert.deepEqual(status.labels[watchLabel], { loaded: true });
-    assert.deepEqual(status.labels[panelLabel], { loaded: true });
-    assert.equal(status.projetos.mtime, null);
+  it('prints status and reports the projetos.json modification time', async () => {
+    const server = await startServer(healthyServer);
+    try {
+      install(['--port', String(server.port)]);
+      let res = run(['panel', 'status', '--json']);
+      assert.equal(res.status, 1, res.stderr);
+      let status = JSON.parse(res.stdout);
+      assert.equal(status.installed, true);
+      assert.equal(status.port, server.port);
+      assert.equal(status.url, `http://127.0.0.1:${server.port}`);
+      for (const label of [watchLabel, panelLabel]) {
+        assert.equal(status.labels[label].loaded, true);
+        assert.equal(status.labels[label].state, 'running');
+        assert.equal(status.labels[label].job_state, 'running');
+        assert.equal(status.labels[label].last_exit_code, '0');
+        assert.equal(status.labels[label].penalty_box, false);
+      }
+      assert.equal(status.projetos.mtime, null);
+      assert.ok(
+        status.problems.some((line) => /projetos\.json/.test(line)),
+        JSON.stringify(status.problems),
+      );
 
-    writeFileSync(join(dataDir(), 'projetos.json'), '[]\n');
-    res = run(['panel', 'status', '--json']);
-    status = JSON.parse(res.stdout);
-    assert.ok(status.projetos.mtime, JSON.stringify(status));
+      freshData();
+      res = run(['panel', 'status', '--json']);
+      assert.equal(res.status, 0, res.stderr);
+      status = JSON.parse(res.stdout);
+      assert.ok(status.projetos.mtime, JSON.stringify(status));
+      assert.deepEqual(status.problems, []);
 
-    res = run(['panel', 'uninstall']);
-    assert.equal(res.status, 0, res.stderr);
-    assert.ok(!existsSync(join(dataDir(), 'projetos.json')));
-    for (const name of ['projetos', 'marcos', 'execucoes', 'alertas']) {
-      assert.ok(!existsSync(join(dataDir(), `${name}.json`)), name);
+      res = run(['panel', 'uninstall']);
+      assert.equal(res.status, 0, res.stderr);
+      assert.ok(!existsSync(join(dataDir(), 'projetos.json')));
+      for (const name of ['projetos', 'marcos', 'execucoes', 'alertas']) {
+        assert.ok(!existsSync(join(dataDir(), `${name}.json`)), name);
+      }
+      res = run(['panel', 'status', '--json']);
+      assert.equal(res.status, 0, res.stderr);
+      status = JSON.parse(res.stdout);
+      assert.equal(status.installed, false);
+      assert.equal(status.port, null);
+      assert.equal(status.url, null);
+      assert.equal(status.projetos.mtime, null);
+      assert.deepEqual(status.problems, []);
+    } finally {
+      stopServer(server);
     }
-    res = run(['panel', 'status', '--json']);
-    status = JSON.parse(res.stdout);
-    assert.equal(status.installed, false);
-    assert.equal(status.port, null);
-    assert.equal(status.url, null);
-    assert.equal(status.projetos.mtime, null);
+  });
+
+  it('fails status and names a job in spawn failed with its exit code', async () => {
+    const server = await startServer(healthyServer);
+    try {
+      install(['--port', String(server.port)]);
+      freshData();
+      const res = run(['panel', 'status'], {
+        env: { FAKE_LAUNCHCTL_SPAWN_FAILED: watchLabel },
+      });
+      assert.equal(res.status, 1, res.stdout);
+      assert.match(res.stderr, new RegExp(escapeRegExp(watchLabel)));
+      assert.match(res.stderr, /spawn failed/);
+      assert.match(res.stderr, /78: EX_CONFIG/);
+    } finally {
+      stopServer(server);
+    }
+  });
+
+  it('keeps status healthy when an idle watch collected within three intervals', async () => {
+    const server = await startServer(healthyServer);
+    try {
+      install(['--port', String(server.port)]);
+      dataAged(120);
+      const res = run(['panel', 'status'], { env: {} });
+      assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+      assert.doesNotMatch(res.stderr, /projetos\.json/);
+    } finally {
+      stopServer(server);
+    }
+  });
+
+  it('fails status when projetos.json is older than three collection intervals', async () => {
+    const server = await startServer(healthyServer);
+    try {
+      install(['--port', String(server.port)]);
+      staleData();
+      const res = run(['panel', 'status'], { env: {} });
+      assert.equal(res.status, 1, res.stdout);
+      assert.match(res.stderr, /projetos\.json/);
+      assert.match(res.stderr, /older|stale|three/i);
+    } finally {
+      stopServer(server);
+    }
+  });
+
+  it('fails status when the panel accepts a connection and never answers', async () => {
+    const server = await startServer(hangingServer);
+    try {
+      install(['--port', String(server.port)]);
+      freshData();
+      const res = run(['panel', 'status'], { env: {} });
+      assert.equal(res.status, 1, res.stdout);
+      assert.match(res.stderr, /http:\/\/127\.0\.0\.1:\d+/);
+      assert.match(res.stderr, /answer|respond|3s/i);
+    } finally {
+      stopServer(server);
+    }
+  });
+
+  it('fails panel install when launchctl never reports the job running', () => {
+    const res = install([], {
+      env: {
+        FAKE_LAUNCHCTL_SPAWN_FAILED: watchLabel,
+        PROGRESS_PANEL_START_TIMEOUT: '0.3',
+      },
+    });
+    assert.equal(res.status, 1, res.stdout);
+    assert.match(res.stderr, new RegExp(escapeRegExp(watchLabel)));
+    assert.match(res.stderr, /spawn failed/);
+    assert.match(res.stderr, /78: EX_CONFIG/);
+    assert.ok(
+      launchLines().filter((line) => line.startsWith('print ')).length < 20,
+      'the bounded wait must not keep polling for the default 10s',
+    );
+  });
+
+  it('warns when the chosen watch interpreter is under /Volumes', () => {
+    const python = '/Volumes/example/python3';
+    const res = install([], { env: { PROGRESS_PYTHON: python } });
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+    assert.match(res.stderr, new RegExp(escapeRegExp(python)));
+    assert.match(res.stderr, /PROGRESS_PYTHON/);
+    assert.equal(plist(watchPlist()).ProgramArguments[0], python);
+  });
+
+  it('chooses the watch interpreter and parses launchctl print samples', () => {
+    const script = `
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("progress_panel", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+fallback = sys.argv[2]
+assert module.path_in_volumes("/Volumes/example/python3")
+assert not module.path_in_volumes("/usr/bin/python3")
+assert module.choose_interpreter(
+    {"PROGRESS_PYTHON": "/Volumes/env/python3"}, "/usr/bin/python3"
+) == "/Volumes/env/python3"
+assert module.choose_interpreter({}, "/usr/bin/python3") == "/usr/bin/python3"
+assert module.choose_interpreter(
+    {}, "/Volumes/example/python3", fallback=fallback, can_run=lambda _: True
+) == fallback
+assert module.choose_interpreter(
+    {}, "/Volumes/example/python3", fallback=fallback, can_run=lambda _: False
+) == "/Volumes/example/python3"
+assert module.interpreter_can_run(sys.executable)
+assert not module.interpreter_can_run("/definitely/not/a/python")
+healthy = "state = running\\njob state = running\\nlast exit code = 0\\n"
+failed = (
+    "state = spawn scheduled\\n"
+    "job state = spawn failed\\n"
+    "last exit code = 78: EX_CONFIG\\n"
+    "penalty box = true\\n"
+)
+running = module.parse_launchctl_print(healthy)
+broken = module.parse_launchctl_print(failed)
+assert module.job_running(running) and not module.job_failed(running)
+assert module.job_failed(broken) and not module.job_running(broken)
+assert broken["state"] == "spawn scheduled"
+assert broken["job_state"] == "spawn failed"
+assert broken["last_exit_code"] == "78: EX_CONFIG"
+assert broken["penalty_box"] is True
+clock = [0.0]
+checks = []
+def now():
+    return clock[0]
+def sleep(seconds):
+    clock[0] += seconds
+def info(label):
+    checks.append(label)
+    return broken
+module.wait_until_running(["watch"], info, limit=0.3, clock=now, sleep=sleep)
+assert len(checks) <= 3, checks
+assert clock[0] <= 0.3001, clock
+print("ok")
+`;
+    const res = spawnSync(PYTHON3, ['-c', script, PANEL_MODULE, PY_EXEC], {
+      encoding: 'utf8',
+      env,
+      cwd: root,
+      timeout: 30000,
+    });
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+  });
+
+  it('reads every penalty box form launchd prints from the fixtures', () => {
+    const fixtureDir = join(REPO_ROOT, 'tests/fixtures/progress-launchctl');
+    const script = `
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("progress_panel", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+folder = Path(sys.argv[2])
+cases = {
+    "job-running.txt": False,
+    "job-penalty-flat.txt": True,
+    "job-penalty-properties.txt": True,
+    "job-penalty-bare.txt": True,
+}
+for name, expected in cases.items():
+    info = module.parse_launchctl_print((folder / name).read_text())
+    assert info["penalty_box"] is expected, (name, info)
+flat = module.parse_launchctl_print((folder / "job-penalty-flat.txt").read_text())
+assert flat["state"] == "spawn scheduled", flat
+assert flat["job_state"] == "spawn failed", flat
+assert flat["last_exit_code"] == "78: EX_CONFIG", flat
+assert module.job_failed(flat) and not module.job_running(flat)
+print("ok")
+`;
+    const res = spawnSync(PYTHON3, ['-c', script, PANEL_MODULE, fixtureDir], {
+      encoding: 'utf8',
+      env,
+      cwd: root,
+      timeout: 30000,
+    });
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+  });
+
+  it('chooses the watch interpreter and probes once per install', () => {
+    const script = `
+import importlib.util, plistlib, sys, types
+spec = importlib.util.spec_from_file_location("progress", sys.argv[1])
+progress = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(progress)
+import progress_panel
+probes = []
+def counting_probe(python, script=None):
+    probes.append(python)
+    return True
+real_choose = progress_panel.choose_interpreter
+def choose(environ=None, executable=None, fallback=None, can_run=None):
+    return real_choose(environ=environ, executable=executable,
+                       fallback=fallback or sys.executable, can_run=can_run)
+progress_panel.interpreter_can_run = counting_probe
+progress_panel.choose_interpreter = choose
+progress_panel.sys = types.SimpleNamespace(
+    executable="/Volumes/example/python3",
+    platform=sys.platform,
+    stderr=sys.stderr,
+)
+args = types.SimpleNamespace(port="7899", aideck=sys.argv[2])
+code = progress.cmd_panel_install(args)
+assert code == 0, code
+assert probes == [sys.executable], probes
+with open(sys.argv[3], "rb") as handle:
+    watch = plistlib.load(handle)
+assert watch["ProgramArguments"][0] == sys.executable, watch["ProgramArguments"]
+print("ok")
+`;
+    const cleanEnv = { ...env };
+    delete cleanEnv.PROGRESS_PYTHON;
+    const res = spawnSync(PYTHON3, ['-c', script, PROGRESS_PY, aideck, watchPlist()], {
+      encoding: 'utf8',
+      env: cleanEnv,
+      cwd: root,
+      timeout: 30000,
+    });
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
   });
 
   it('prints that nothing is installed on a second uninstall', () => {

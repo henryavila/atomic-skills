@@ -1,0 +1,9 @@
+gui/501/local.legacy = {
+	active count = 0
+	path = /Library/LaunchDaemons/local.legacy.plist
+	state = spawning
+	last exit code = 78: EX_CONFIG
+	properties = {
+		penalty box = 1
+	}
+}
