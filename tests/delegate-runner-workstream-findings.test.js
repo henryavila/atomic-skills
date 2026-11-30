@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -148,6 +149,25 @@ describe('delegate.py workstream findings left by a pipeline', () => {
       encoding: 'utf8',
       env: { ...process.env, PYTHONPATH: DELEGATE_ASSETS },
     }).trim();
+  }
+
+  function setCreatedAt(at, id = 'WS') {
+    const dir = join(repoDir, '.atomic-skills', 'workstreams', id, 'events');
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      const event = JSON.parse(readFileSync(path, 'utf8'));
+      if (event.type !== 'workstream_created') continue;
+      event.at = at;
+      writeFileSync(path, `${JSON.stringify(event, null, 2)}\n`);
+      return;
+    }
+    throw new Error(`workstream_created event not found for ${id}`);
+  }
+
+  function appendLog(records) {
+    const logFile = join(atomicHome, 'delegate', 'runs.jsonl');
+    mkdirSync(join(logFile, '..'), { recursive: true });
+    writeFileSync(logFile, `${records.map((record) => JSON.stringify(record)).join('\n')}\n`);
   }
 
   it('keeps a medium finding as a loose end until its triage', () => {
@@ -296,6 +316,23 @@ describe('delegate.py workstream findings left by a pipeline', () => {
     ].map((record) => JSON.stringify(record)).join('\n')}\n`);
 
     assert.deepEqual(statusJson().loose_ends.map((loose) => loose.key), ['finding:NEW:F03']);
+  });
+
+  it('keeps a finding written in the same second as the workstream and drops an older one', () => {
+    init();
+    const repo = identity(repoDir);
+    setCreatedAt('2026-03-04T05:06:07.654321+00:00');
+    const finding = (id) => ({
+      id, severity: 'medium', file: 'feature.txt', line: 1, text: `text ${id}`,
+    });
+    appendLog([
+      { kind: 'pipeline', id: 'SAME', repo, at: '2026-03-04T05:06:07+00:00',
+        outcome: 'reviewed', findings_left: [finding('F01')] },
+      { kind: 'pipeline', id: 'OLDER', repo, at: '2026-03-04T05:06:06+00:00',
+        outcome: 'reviewed', findings_left: [finding('F02')] },
+    ]);
+
+    assert.deepEqual(statusJson().loose_ends.map((loose) => loose.key), ['finding:SAME:F01']);
   });
 
   it('records the repository of the verdict and omits it outside git', () => {

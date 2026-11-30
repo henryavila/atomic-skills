@@ -138,6 +138,18 @@ describe('delegate.py pipeline from a workstream card', () => {
     writeFileSync(path, `${events.map((event) => JSON.stringify(event)).join('\n')}\n`);
   }
 
+  function setCreatedAt(at, id = 'WS') {
+    for (const name of readdirSync(eventsDir(id))) {
+      const path = join(eventsDir(id), name);
+      const event = JSON.parse(readFileSync(path, 'utf8'));
+      if (event.type !== 'workstream_created') continue;
+      event.at = at;
+      writeFileSync(path, `${JSON.stringify(event, null, 2)}\n`);
+      return;
+    }
+    throw new Error(`workstream_created event not found for ${id}`);
+  }
+
   function readRuns(id = 'WS') {
     if (!existsSync(runsFile(id))) return [];
     return readFileSync(runsFile(id), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
@@ -589,6 +601,20 @@ describe('delegate.py pipeline from a workstream card', () => {
     const unknown = ws(['triage', 'no-such-loose-end', '--no-demand']);
     assert.equal(unknown.status, 2);
     assert.match(unknown.stderr, /names no inbox message, inbox item or loose end/);
+  });
+
+  it('keeps a run written in the same second as the workstream and drops an older one', () => {
+    init();
+    const repo = identity(repoDir);
+    setCreatedAt('2026-03-04T05:06:07.654321+00:00');
+    const run = (id, started) => ({ kind: 'run', id, repo, started, role: 'implement' });
+    appendLog([
+      run('RUN-SAME', '2026-03-04T05:06:07+00:00'),
+      run('RUN-OLDER', '2026-03-04T05:06:06+00:00'),
+    ]);
+
+    assert.deepEqual(statusJson().loose_ends.map((entry) => entry.key),
+      ['run:RUN-SAME:2026-03-04T05:06:07+00:00']);
   });
 
   it('keeps the explicit pipeline form and refuses a missing or a doubled option', () => {
