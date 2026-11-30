@@ -55,7 +55,9 @@ def write_status_file(home, ws_id):
     return folder / "STATUS.md"
 
 
-def render_status_text(definition, items, states, untriaged, skipped):
+def render_status_text(definition, items, states, facts):
+    untriaged, skipped = facts.get("untriaged") or [], facts.get("skipped") or []
+    loose = facts.get("loose_ends") or []
     lines = [
         "goal: %s" % (definition.get("goal") or ""),
         "done-when: %s" % (definition.get("done_when") or ""),
@@ -67,6 +69,8 @@ def render_status_text(definition, items, states, untriaged, skipped):
     lines.append("untriaged messages: %d" % len(untriaged))
     suffix = "" if not skipped else " (%s)" % ", ".join(skipped)
     lines.append("skipped events: %d%s" % (len(skipped), suffix))
+    lines.append("loose ends: %d" % len(loose))
+    lines.extend("%s\t%s" % (entry["key"], entry["text"]) for entry in loose)
     return "\n".join(lines)
 
 

@@ -52,6 +52,15 @@ def _triage_action(ids):
             "text": "triage: " + ", ".join(ids), "command": None}
 
 
+def _loose_action(loose):
+    """One action for every open loose end, before the inbox level."""
+    if not loose:
+        return None
+    listing = "; ".join("%s (%s)" % (entry["key"], entry["text"]) for entry in loose)
+    return {"item": loose[0]["key"], "actor": "agent", "kind": "triage_loose",
+            "text": "triage loose ends: " + listing, "command": None}
+
+
 def _advance_action(item, state):
     item_id = item.get("id")
     branch = item.get("branch") or ""
@@ -168,7 +177,9 @@ def next_result(definition, items, states, ctx):
     ws_id = ctx["ws_id"]
     triage_ids = _oldest_ids(ctx["events"], items, ctx["inbox"], states)
     parallel = _parallel_candidates(items, states, definition, delegate, ws_id)
-    action = _triage_action(triage_ids) if triage_ids else _first_advance(items, states, delegate)
+    action = _loose_action(ctx.get("loose_ends") or [])
+    if action is None:
+        action = _triage_action(triage_ids) if triage_ids else _first_advance(items, states, delegate)
     if action is None and parallel:
         action = parallel.pop(0)
     operator = _operator_entries(items, states)

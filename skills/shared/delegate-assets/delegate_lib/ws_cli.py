@@ -6,8 +6,9 @@ import shutil
 import sys
 from pathlib import Path
 
-from delegate_lib.core import common_dir_path, git, usage_error
+from delegate_lib.core import common_dir_path, git, repo_identity, usage_error
 from delegate_lib.ws_items import ITEM_ID_RE, build_item, fold_events, item_problems
+from delegate_lib.ws_loose import loose_ends
 from delegate_lib.ws_next import next_result
 from delegate_lib.ws_render import render_next_text, render_status_text
 from delegate_lib.ws_state import (
@@ -149,6 +150,22 @@ def _states(slug, home, ws_id, loaded):
     return compute_states(definition, items, events, load_facts(slug, home, ws_id))
 
 
+def current_loose_ends(events):
+    """The open loose ends of the repository this command runs in."""
+    return loose_ends(events, repo_identity(os.getcwd()))
+
+
+def next_payload(slug, ws_id, loaded, states):
+    """The `next` answer, for the command and for a refusal that prints it."""
+    events, definition, items = loaded
+    return next_result(definition, items, states, {
+        "ws_id": ws_id,
+        "events": events,
+        "inbox": read_inbox(slug, ws_id),
+        "loose_ends": current_loose_ends(events),
+    })
+
+
 def _item(items, item_id):
     for item in items:
         if item.get("id") == item_id:
@@ -177,7 +194,7 @@ def _triage_destination(a, items):
     return {"no_demand": True}
 
 
-def _triage_ids(raw_ids, messages, inbox_states, triaged):
+def _triage_ids(raw_ids, messages, inbox_states, triaged, loose_keys):
     ids = []
     for raw in raw_ids:
         value = str(raw)
@@ -187,8 +204,12 @@ def _triage_ids(raw_ids, messages, inbox_states, triaged):
         elif value in inbox_states:
             if inbox_states[value] != "untriaged":
                 usage_error('"%s" is already closed' % value)
+        elif value in loose_keys:
+            pass
+        elif value in triaged:
+            usage_error('"%s" is already triaged' % value)
         else:
-            usage_error('"%s" names no inbox message or inbox item' % value)
+            usage_error('"%s" names no inbox message, inbox item or loose end' % value)
         if value not in ids:
             ids.append(value)
     return ids
@@ -205,7 +226,9 @@ def cmd_triage(a):
     inbox_states = {item["id"]: (states.get(item["id"]) or {}).get("state")
                     for item in items
                     if item.get("type") == "inbox" and item.get("id")}
-    ids = _triage_ids(a.ids, messages, inbox_states, triaged_ids(events))
+    triaged = triaged_ids(events)
+    loose_keys = {entry["key"] for entry in current_loose_ends(events)}
+    ids = _triage_ids(a.ids, messages, inbox_states, triaged, loose_keys)
     write_event(home, ws_id, "triaged",
                 {"ids": ids, "to": _triage_destination(a, items)})
     print("triaged %d message(s)" % len(ids))
@@ -292,11 +315,14 @@ def cmd_close(a):
     open_items = [item.get("id") for item in items
                   if (states.get(item.get("id")) or {}).get("state") not in CLOSED_STATES]
     untriaged = untriaged_messages(read_inbox(slug, ws_id), events)
-    if open_items or untriaged:
+    loose = current_loose_ends(events)
+    if open_items or untriaged or loose:
         if open_items:
             print("open items: " + ", ".join(open_items))
         if untriaged:
             print("untriaged messages: " + ", ".join(str(value["id"]) for value in untriaged))
+        if loose:
+            print("loose ends: " + ", ".join(entry["key"] for entry in loose))
         sys.exit(1)
     write_event(home, ws_id, "workstream_closed", {})
     print("workstream %s closed" % ws_id)
@@ -350,11 +376,13 @@ def cmd_status(a):
         "skipped_events": skipped,
         "unpushed": unpushed_count(home, ws_id),
         "untriaged_messages": [str(message["id"]) for message in untriaged],
+        "loose_ends": current_loose_ends(events),
     })
     if a.json:
         print(json.dumps(value, ensure_ascii=False))
         return
-    print(render_status_text(definition, items, states, untriaged, skipped))
+    print(render_status_text(definition, items, states, {
+        "untriaged": untriaged, "skipped": skipped, "loose_ends": value["loose_ends"]}))
 
 
 def cmd_next(a):
@@ -362,12 +390,9 @@ def cmd_next(a):
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
     events, _, definition, items = _load(slug, home, ws_id)
-    states = _states(slug, home, ws_id, (events, definition, items))
-    result = next_result(definition, items, states, {
-        "ws_id": ws_id,
-        "events": events,
-        "inbox": read_inbox(slug, ws_id),
-    })
+    loaded = (events, definition, items)
+    states = _states(slug, home, ws_id, loaded)
+    result = next_payload(slug, ws_id, loaded, states)
     if a.json:
         print(json.dumps(result, ensure_ascii=False))
         return
