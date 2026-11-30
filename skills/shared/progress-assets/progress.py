@@ -32,7 +32,7 @@ from progress_panel import (
     PANEL_WATCH_COLLECT, PANEL_WATCH_INTERVAL, PanelError, choose_interpreter,
     http_answers, job_failed, job_running, job_summary, panel_bootstrap,
     panel_bootout, panel_label_info, panel_label_loaded, panel_platform_error,
-    path_in_volumes, start_limit, wait_until_running,
+    path_in_volumes, start_limit, wait_until_running, write_collected,
 )
 
 SCHEMA_VERSION = 1
@@ -1500,8 +1500,8 @@ def cmd_watch(args):
             )
             if due:
                 try:
-                    _, _, _, _, carried = write_panel(
-                        args.out,
+                    _, _, _, _, carried = write_collected(
+                        write_panel, args.out,
                         fetch=fetch_due,
                         delegate_path=args.delegate,
                         carried_failures=carried,

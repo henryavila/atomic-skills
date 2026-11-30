@@ -232,3 +232,10 @@ def http_answers(url, timeout=PANEL_HTTP_TIMEOUT):
     finally:
         connection.close()
     return True
+
+
+def write_collected(write, out_dir, **kwargs):
+    """Write a collection and refresh its mtime even when bytes are equal."""
+    result = write(out_dir, **kwargs)
+    Path(out_dir, "projetos.json").touch()
+    return result
