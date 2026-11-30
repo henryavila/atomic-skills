@@ -26,7 +26,7 @@ from pathlib import Path
 from delegate_lib.config import HOME
 from delegate_lib.core import now, usage_error
 from delegate_lib.review_routes import pending_files
-from delegate_lib.ws_cli import _valid_id, next_view, open_candidates, status_view
+from delegate_lib.ws_cli import _valid_id, current_loose_ends, next_view, open_candidates, status_view
 from delegate_lib.ws_render import render_next_text, render_status_text
 from delegate_lib.ws_state import triaged_ids, untriaged_messages
 from delegate_lib.ws_store import (
@@ -172,10 +172,11 @@ def append_exports(env_file, session, ws_id):
 
 
 def session_output(slug, ws_id, home, session, env_file):
-    _, skipped, definition, items, states, untriaged = status_view(slug, ws_id, home)
+    events, skipped, definition, items, states, untriaged = status_view(slug, ws_id, home)
+    facts = {"untriaged": untriaged, "skipped": skipped, "loose_ends": current_loose_ends(events)}
     lines = [
         "workstream %s (%s)" % (ws_id, definition.get("goal") or ""),
-        render_status_text(definition, items, states, untriaged, skipped),
+        render_status_text(definition, items, states, facts),
         render_next_text(next_view(slug, ws_id, home)),
     ]
     append_exports(env_file, session, ws_id)

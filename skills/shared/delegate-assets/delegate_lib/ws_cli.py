@@ -373,7 +373,7 @@ def cmd_status(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    _, skipped, definition, items, states, untriaged = status_view(slug, ws_id, home)
+    events, skipped, definition, items, states, untriaged = status_view(slug, ws_id, home)
     value = {"id": ws_id}
     value.update(definition)
     rendered = []
