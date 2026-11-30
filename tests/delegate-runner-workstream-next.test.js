@@ -127,6 +127,13 @@ describe('delegate.py workstream next, state and the closing commands', () => {
       '--gate', 'true', '--branch', branch, '--worktree', worktree, ...extra]);
   }
 
+  function approve(id = 'WS') {
+    writeInbox(id, [{ id: 'm-approve', at: '2026-01-01T00:00:00+00:00', session: 's',
+      text: 'approved' }]);
+    return ok(['approve', '--message', 'm-approve', '--route', 'flash',
+      '--review-route', 'codex-review', '--workstream', id]);
+  }
+
   function attachedCard(name, body = '# card\n') {
     const path = join(root, name);
     writeFileSync(path, body);
@@ -419,19 +426,21 @@ describe('delegate.py workstream next, state and the closing commands', () => {
       '--card', attachedCard('c1.md')]);
     addCard('C2', 'feat/c2', join(root, 'wt-c2'), ['--workstream', 'WS2',
       '--card', attachedCard('c2.md')]);
+    approve('WS2');
     const two = nextJson('WS2');
     assert.equal(two.action.item, 'C1');
     assert.equal(two.action.command,
-      `python3 ${DELEGATE_PY} pipeline --workstream WS2 --item C1 --confirmed`);
+      `python3 ${DELEGATE_PY} pipeline --workstream WS2 --item C1`);
     assert.deepEqual(two.parallel.map((action) => action.item), ['C2']);
     assert.equal(two.parallel[0].command,
-      `python3 ${DELEGATE_PY} pipeline --workstream WS2 --item C2 --confirmed`);
+      `python3 ${DELEGATE_PY} pipeline --workstream WS2 --item C2`);
 
     init('WS1', ['--max-parallel', '1']);
     addCard('C1', 'feat/c1', join(root, 'wt-c1'), ['--workstream', 'WS1',
       '--card', attachedCard('c1b.md')]);
     addCard('C2', 'feat/c2', join(root, 'wt-c2'), ['--workstream', 'WS1',
       '--card', attachedCard('c2b.md')]);
+    approve('WS1');
     const one = nextJson('WS1');
     assert.equal(one.action.item, 'C1');
     assert.deepEqual(one.parallel, []);
@@ -443,6 +452,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
       ['--card', attachedCard('run.md')]);
     addCard('C-written', 'feat/written', join(root, 'wt-written'),
       ['--card', attachedCard('written.md')]);
+    approve('WS');
 
     const live = spawn(PYTHON3, ['-c', 'import time; time.sleep(60)'], { stdio: 'ignore' });
     try {
@@ -468,6 +478,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
           process_start: processIdentity(live.pid), machine: localMachine(),
           at: '2026-01-01T00:00:00+00:00' },
       ]);
+      approve('WS2');
       const two = nextJson('WS2');
       assert.equal(two.action.item, 'C-w1');
       assert.deepEqual(two.parallel, [],
@@ -483,6 +494,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     addCard('C-a', 'feat/a', join(root, 'wt-a'), ['--card', attachedCard('a.md')]);
     addCard('C-b', 'feat/b', join(root, 'wt-b'), ['--card', attachedCard('b.md'),
       '--deps', 'C-a']);
+    approve('WS');
     const blocked = nextJson('WS');
     assert.equal(blocked.action.item, 'C-a');
     assert.deepEqual(blocked.parallel, []);

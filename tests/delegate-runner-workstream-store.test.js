@@ -270,10 +270,11 @@ describe('delegate.py workstream store', () => {
     const lines = text.stdout.trim().split('\n');
     assert.equal(lines[0], 'goal: ship it');
     assert.equal(lines[1], 'done-when: tests pass');
-    assert.equal(lines[2], 'IN1\tinbox\tnew tip\tuntriaged');
-    assert.equal(lines[7], 'O1\toperator_task\tsign the form\topen');
-    assert.match(lines[8], /^untriaged messages: /);
-    assert.match(lines[9], /^skipped events: 0/);
+    assert.equal(lines[2], 'route: not approved');
+    assert.equal(lines[3], 'IN1\tinbox\tnew tip\tuntriaged');
+    assert.equal(lines[8], 'O1\toperator_task\tsign the form\topen');
+    assert.match(lines[9], /^untriaged messages: /);
+    assert.match(lines[10], /^skipped events: 0/);
   });
 
   it('each invalid item exits 2 and writes no event and no commit', () => {
