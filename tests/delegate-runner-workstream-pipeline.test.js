@@ -318,6 +318,34 @@ describe('delegate.py pipeline from a workstream card', () => {
       [['C-fix', 'fixed'], ['C-gate', 'gate_failed']]);
   });
 
+  it('records step_done only for the steps that completed', () => {
+    init();
+    addCard('C-exec-fail', 'feat/exec-fail', join(root, 'wt-exec-fail'));
+    addCard('C-nochange', 'feat/nochange', join(root, 'wt-nochange'));
+    addCard('C-review-fail', 'feat/review-fail', join(root, 'wt-review-fail'));
+    const doneSteps = (item) => readRuns('WS')
+      .filter((run) => run.item === item && run.event === 'step_done')
+      .map((run) => run.step);
+
+    const execFailed = pipeline(['--workstream', 'WS', '--item', 'C-exec-fail', '--confirmed'],
+      steps([{ FAKE_EXIT: 1 }]));
+    assert.equal(execFailed.status, 1, execFailed.stderr);
+    assert.deepEqual(doneSteps('C-exec-fail'), [], 'a failed executor is not a completed step');
+    assert.equal(readRuns('WS').at(-1).outcome, 'executor_failed');
+
+    const noChange = pipeline(['--workstream', 'WS', '--item', 'C-nochange', '--confirmed'],
+      steps([{}]));
+    assert.equal(noChange.status, 1, noChange.stderr);
+    assert.deepEqual(doneSteps('C-nochange'), ['executor'], 'a refused empty commit is not a completed step');
+
+    const reviewFailed = pipeline(['--workstream', 'WS', '--item', 'C-review-fail', '--confirmed'],
+      steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, { FAKE_EXIT: 1 }]));
+    assert.equal(reviewFailed.status, 1, reviewFailed.stderr);
+    assert.deepEqual(doneSteps('C-review-fail'), ['executor', 'commit', 'gate'],
+      'a review that found no reviewer is not a completed step');
+    assert.equal(readRuns('WS').at(-1).outcome, 'no_reviewer');
+  });
+
   it('refuses every card that must not run, before launching anything', async () => {
     init();
     ok(['add', 'inbox', '--id', 'IN1', '--title', 'a tip', '--text', 'tip']);
