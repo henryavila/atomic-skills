@@ -241,13 +241,46 @@ describe('delegate.py workstream hook and bind', () => {
     );
   });
 
-  it('treats an untriaged inbox item as a pending loose end on Stop', () => {
+  it('blocks Stop on an open pending loose end, not on an untriaged inbox item', () => {
     init('WS');
-    ok(['add', 'inbox', '--id', 'IN1', '--title', 'tip', '--text', 'a loose tip']);
+    ok(['add', 'inbox', '--id', 'IN1', '--title', 'tip', '--text', 'not a loose end']);
+    assert.equal(hook('Stop').stdout, '');
+
+    const otherRepo = join(root, 'other-repo');
+    mkdirSync(otherRepo);
+    initGitRepo(otherRepo);
+    const pendingDir = join(atomicHome, 'delegate', 'pending', 'repo');
+    mkdirSync(pendingDir, { recursive: true });
+    writeFileSync(join(pendingDir, 'foreign.json'), JSON.stringify({
+      id: 'FOREIGN', project: 'elsewhere', cwd: otherRepo,
+    }));
+    assert.equal(hook('Stop').stdout, '');
+
+    const pendingFile = join(pendingDir, 'T1.json');
+    writeFileSync(pendingFile, JSON.stringify({
+      id: 'T1', project: 'repo', cwd: repoDir,
+    }));
     const reason = stopReason(hook('Stop'));
-    assert.ok(reason.includes('IN1'), reason);
-    assert.ok(reason.includes('a loose tip'), reason);
-    ok(['triage', 'IN1', '--no-demand']);
+    assert.ok(reason.includes('pending:T1'), reason);
+    assert.ok(reason.includes('pending review T1'), reason);
+    assert.equal(reason.includes('IN1'), false, reason);
+
+    rmSync(pendingFile);
+    assert.equal(hook('Stop').stdout, '');
+  });
+
+  it('drops a pending loose end a triaged event closed', () => {
+    init('WS');
+    const pendingDir = join(atomicHome, 'delegate', 'pending', 'repo');
+    mkdirSync(pendingDir, { recursive: true });
+    writeFileSync(join(pendingDir, 'T1.json'), JSON.stringify({
+      id: 'T1', project: 'repo', cwd: repoDir,
+    }));
+    const eventsDir = join(repoDir, '.atomic-skills', 'workstreams', 'WS', 'events');
+    writeFileSync(join(eventsDir, 'zzz-triaged.json'), JSON.stringify({
+      type: 'triaged', at: '2026-01-01T00:00:00+00:00',
+      data: { ids: ['pending:T1'], to: { no_demand: true } },
+    }));
     assert.equal(hook('Stop').stdout, '');
   });
 
