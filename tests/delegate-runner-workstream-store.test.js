@@ -200,7 +200,7 @@ describe('delegate.py workstream store', () => {
     const cardRes = ws(['add', 'card', '--id', 'C1', '--title', 'do the work',
       '--role', 'implement', '--route', 'flash', '--review-route', 'codex-review',
       '--gate', 'npm test', '--branch', 'feat/c1', '--worktree', '../c1',
-      '--files', 'src/*', '--files', 'docs/*', '--milestone-card', 'M-1',
+      '--files', 'src/*', '--files', 'docs/*',
       '--card', card, '--review-card', reviewCard, '--deps', 'IN1']);
     assert.equal(cardRes.status, 0, cardRes.stderr);
 
@@ -233,7 +233,6 @@ describe('delegate.py workstream store', () => {
     assert.equal(byId.C1.branch, 'feat/c1');
     assert.equal(byId.C1.worktree, '../c1');
     assert.deepEqual(byId.C1.files, ['src/*', 'docs/*']);
-    assert.equal(byId.C1.milestone_card, 'M-1');
     assert.deepEqual(byId.C1.deps, ['IN1']);
     assert.equal(byId.D1.type, 'decision');
     assert.deepEqual(byId.D1.options, ['alpha', 'beta']);

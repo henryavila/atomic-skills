@@ -213,6 +213,9 @@ Every command that changes an item takes `--workstream <id>`; an unregistered id
 | `python3 {{ASSETS_PATH}}/delegate.py workstream hook` | Reads one hook payload from stdin and serves `SessionStart`, `UserPromptSubmit` and `Stop`; always exits 0 and prints one answer at most. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream close [--workstream <id>]` | Closes the workstream; exits 1 and names them while an item is open or an inbox message is untriaged. |
 
+A card names a map card with `--milestone-card <id>`: the runner reads `git show <integration-ref>:.atomic-skills/marcos.json` and
+takes its `deps` instead of `--deps`. When the map cannot be read, the item stays `blocked` and its line says `milestone map unreadable`.
+
 The explicit `pipeline` and `run`, called without `--workstream`, refuse to launch (exit 2) when `ATOMIC_SKILLS_SESSION` names a session bound to an open workstream of the repository of `--cwd`, and print the `workstream add card` and `pipeline --workstream` forms; an unbound session in a repository with an open workstream runs and gets one warning line naming it; a repository with no open workstream prints nothing. `run --role review` and `review-pending` are never refused.
 
 The hooks use one command, `python3 {{ASSETS_PATH}}/delegate.py workstream hook`, for `SessionStart`, `UserPromptSubmit` and `Stop`; register them with `atomic-skills install --workstream-hooks` (Claude Code only; `--no-workstream-hooks` removes them), or paste `workstream-hooks.example.json` into the settings by hand.

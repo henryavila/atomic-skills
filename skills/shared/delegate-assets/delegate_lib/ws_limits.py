@@ -88,8 +88,14 @@ def blocked_cards(items, states):
     entries = []
     for item in items:
         info = states.get(item.get("id")) or {}
-        if item.get("type") != "card" or info.get("state") != "written" \
-                or info.get("blocked"):
+        if item.get("type") != "card":
+            continue
+        if info.get("blocked_reason"):
+            entries.append({"item": item.get("id"), "kind": "milestone",
+                            "blocked_by": [],
+                            "reason": info["blocked_reason"]})
+            continue
+        if info.get("state") != "written" or info.get("blocked"):
             continue
         blockers = card_blockers(item, items, states)
         if blockers:

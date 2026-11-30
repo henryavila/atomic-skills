@@ -113,7 +113,7 @@ def _ensure_worktree(home, item, integration_ref):
         usage_error(last_line(result))
 
 
-def _fill_from_item(a, item, home, ws_id):
+def _fill_from_item(a, item, home, ws_id, milestone=None):
     cards = workstream_folder(home, ws_id) / "cards"
     item_id = item["id"]
     a.id = item_id
@@ -122,6 +122,7 @@ def _fill_from_item(a, item, home, ws_id):
     a.route = item.get("route")
     a.gate = item.get("gate")
     a.review_route = item.get("review_route")
+    a.milestone = milestone
     a.cwd = str(worktree_path(home, item.get("worktree")))
     a.card = str(cards / ("%s.md" % item_id))
     a.review_card = str(cards / ("%s.review.md" % item_id))
@@ -147,7 +148,8 @@ def prepare_workstream_pipeline(a):
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
-    state_of = {item_id: info.get("state") for item_id, info in states.items()}
+    info = states.get(a.item) or {}
+    state_of = {item_id: value.get("state") for item_id, value in states.items()}
     by_id = {found["id"]: found for found in items if found.get("id")}
     item = by_id.get(a.item)
     next_text = render_next_text(
@@ -156,7 +158,7 @@ def prepare_workstream_pipeline(a):
         _refuse('item "%s" names no item in this workstream' % a.item, next_text)
     if item.get("type") != "card":
         _refuse('item "%s" is a %s, not a card' % (a.item, item.get("type")), next_text)
-    reason = _state_refusal(a, item, state_of.get(a.item), state_of, by_id)
+    reason = _state_refusal(a, item, state_of.get(a.item), states, by_id)
     if reason is None:
         reason = _collision_refusal(item, items, states)
     if reason is None:
@@ -170,7 +172,7 @@ def prepare_workstream_pipeline(a):
                 next_text)
     a.confirmed = True
     a.allow_claude_review = bool(approval.get("allow_claude_review"))
-    _fill_from_item(a, item, home, ws_id)
+    _fill_from_item(a, item, home, ws_id, info.get("milestone"))
     _expect_card(a.card, a.review_card)
     _ensure_worktree(home, item, definition.get("integration_ref"))
     a.ws_context = {"slug": slug, "ws_id": ws_id, "home": str(home), "item": item["id"]}

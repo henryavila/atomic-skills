@@ -77,8 +77,11 @@ def render_status_text(definition, items, states, facts):
     ]
     for item in items:
         info = states.get(item.get("id")) or {}
-        lines.append("%s\t%s\t%s\t%s" % (
-            item.get("id"), item.get("type"), item.get("title"), info.get("state")))
+        line = "%s\t%s\t%s\t%s" % (
+            item.get("id"), item.get("type"), item.get("title"), info.get("state"))
+        if info.get("blocked_reason"):
+            line += "\t%s" % info["blocked_reason"]
+        lines.append(line)
     lines.append("untriaged messages: %d" % len(untriaged))
     suffix = "" if not skipped else " (%s)" % ", ".join(skipped)
     lines.append("skipped events: %d%s" % (len(skipped), suffix))

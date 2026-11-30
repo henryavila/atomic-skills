@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   commands record every demand, decision and wait in files under the repository;
   a card shows its pull request and CI state, `workstream next` prints the next
   action, and `workstream advance` runs the next mechanical step.
+- **A workstream card can point to a milestone map card.** `--milestone-card`
+  takes its dependencies and integration from `.atomic-skills/marcos.json`.
 - **The runner enforces the batch limits.** `pipeline` refuses a card that would
   pass `max_parallel` or whose `files` collide with an unintegrated card.
 - **`workstream wait-ci` waits for the pull requests to settle**, with an

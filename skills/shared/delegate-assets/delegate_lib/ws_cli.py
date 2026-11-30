@@ -17,7 +17,8 @@ from delegate_lib.ws_next import next_result
 from delegate_lib.ws_pr import read_pr_facts
 from delegate_lib.ws_render import render_next_text, render_status_text, write_status_file
 from delegate_lib.ws_state import (
-    CLOSED_STATES, compute_states, load_facts, triaged_ids, untriaged_messages,
+    CLOSED_STATES, compute_states, load_facts, load_milestone, milestone_add_refusal,
+    triaged_ids, untriaged_messages,
 )
 from delegate_lib.ws_store import (
     read_events, read_inbox, read_registry, registry_dir, registry_root, repo_slug,
@@ -129,8 +130,11 @@ def cmd_add(a):
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
     events, _ = read_events(home, ws_id)
-    _, items = fold_events(events)
+    definition, items = fold_events(events)
     problems = item_problems(a, a.item_type, items)
+    refusal = milestone_add_refusal(a, definition, home)
+    if refusal:
+        problems.append(refusal)
     if problems:
         for problem in problems:
             print("delegate: %s" % problem, file=sys.stderr)
@@ -160,6 +164,9 @@ def load_workstream(slug, home, ws_id, with_pr=False):
     """
     events, skipped, definition, items = _load(home, ws_id)
     facts = load_facts(slug, home, ws_id)
+    if any(item.get("milestone_card") for item in items):
+        facts["milestone_map"], facts["subjects"] = load_milestone(
+            home, definition.get("integration_ref"))
     states = compute_states(definition, items, events, facts)
     if with_pr:
         states = compute_states(definition, items, events, facts,
@@ -429,6 +436,8 @@ def cmd_status(a):
         for key in ("ci", "url", "number"):
             if key in info:
                 copy[key] = info[key]
+        if info.get("blocked_reason"):
+            copy["blocked_reason"] = info["blocked_reason"]
         rendered.append(copy)
     value.update({
         "home": str(home),
