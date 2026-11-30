@@ -326,12 +326,33 @@ describe('delegate.py workstream hook and bind', () => {
     const lines = gitCalls(logPath);
     assert.ok(lines.length > 0, 'the hook asked git where the repository is');
     for (const line of lines) {
-      const args = line.split(' ');
-      assert.equal(args[0], '-C', line);
-      assert.ok(['rev-parse', 'remote'].includes(args[2]), `unexpected git call: ${line}`);
+      assert.match(line, /^-C .+ (rev-parse --git-common-dir|remote get-url origin)$/,
+        `unexpected git call: ${line}`);
     }
     return lines;
   }
+
+  it('fails a git log that reaches past repository discovery', () => {
+    const logPath = join(root, 'git-calls.log');
+    const discovery = [
+      '-C /repo rev-parse --git-common-dir',
+      '-C /repo remote get-url origin',
+    ];
+    writeFileSync(logPath, `${discovery.join('\n')}\n`);
+    assert.deepEqual(assertOnlyRepoDiscovery(logPath), discovery);
+
+    for (const read of [
+      '-C /repo rev-parse HEAD',
+      '-C /repo rev-parse --abbrev-ref --symbolic-full-name @{upstream}',
+      '-C /repo remote -v',
+      '-C /repo remote get-url --push origin',
+      '-C /repo status --porcelain',
+      '-C /repo log -1',
+    ]) {
+      writeFileSync(logPath, `${read}\n`);
+      assert.throws(() => assertOnlyRepoDiscovery(logPath), assert.AssertionError, read);
+    }
+  });
 
   it('Stop, and any hook outside a workstream, makes no git call beyond finding the repository', () => {
     init('WS');
