@@ -85,9 +85,14 @@ def parse_launchctl_print(text):
     """
     info: dict[str, Any] = {"state": None, "job_state": None,
                             "last_exit_code": None, "penalty_box": False}
+    depth = 0
+    own_depth = 0
     for raw in (text or "").splitlines():
         line = raw.strip()
         if not line:
+            continue
+        if line == "}":
+            depth = max(0, depth - 1)
             continue
         key, sep, value = line.partition("=")
         if not sep:
@@ -96,16 +101,23 @@ def parse_launchctl_print(text):
             continue
         key = key.strip()
         value = value.strip()
-        if key == "state":
-            info["state"] = value
-        elif key == "job state":
-            info["job_state"] = value
-        elif key == "last exit code":
-            info["last_exit_code"] = value
-        elif key == "penalty box":
+        opens = value.endswith("{")
+        at_own_level = depth == own_depth
+        if at_own_level:
+            if key == "state":
+                info["state"] = value
+            elif key == "job state":
+                info["job_state"] = value
+            elif key == "last exit code":
+                info["last_exit_code"] = value
+        if key == "penalty box":
             info["penalty_box"] = value.lower() in ("true", "yes", "1")
         elif key == "properties" and penalty_box_property(value):
             info["penalty_box"] = True
+        if opens:
+            if depth == 0:
+                own_depth = 1
+            depth += 1
     return info
 
 
@@ -128,26 +140,47 @@ def panel_label_loaded(label):
     return panel_label_info(label) is not None
 
 
-def panel_bootstrap(plist):
-    result = run_launchctl(["bootstrap", "gui/%d" % os.getuid(), str(plist)])
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()
-        raise PanelError(
-            "launchctl bootstrap failed for %s%s"
-            % (plist, ": " + detail if detail else "")
-        )
+def panel_bootstrap(plist, run=None, sleep=None):
+    run = run or run_launchctl
+    sleep = sleep or time.sleep
+    attempts = 3
+    for attempt in range(attempts):
+        result = run(["bootstrap", "gui/%d" % os.getuid(), str(plist)])
+        if result.returncode == 0:
+            return
+        if result.returncode != 5 or attempt == attempts - 1:
+            detail = (result.stderr or result.stdout or "").strip()
+            raise PanelError(
+                "launchctl bootstrap failed for %s%s"
+                % (plist, ": " + detail if detail else "")
+            )
+        sleep(1)
 
 
-def panel_bootout(label):
-    if not panel_label_loaded(label):
+def panel_bootout(label, run=None, info=None, clock=None, sleep=None):
+    run = run or run_launchctl
+    info = info or (lambda name: panel_label_info(name, run=run))
+    clock = clock or time.monotonic
+    sleep = sleep or time.sleep
+    if info(label) is None:
         return False
-    result = run_launchctl(["bootout", "gui/%d/%s" % (os.getuid(), label)])
+    result = run(["bootout", "gui/%d/%s" % (os.getuid(), label)])
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         raise PanelError(
             "launchctl bootout failed for %s%s"
             % (label, ": " + detail if detail else "")
         )
+    limit = start_limit()
+    deadline = clock() + limit
+    while info(label) is not None:
+        now = clock()
+        if now >= deadline:
+            raise PanelError(
+                "launchctl bootout of %s did not finish within %ss"
+                % (label, limit)
+            )
+        sleep(min(PANEL_POLL, max(0.0, deadline - now)))
     return True
 
 
