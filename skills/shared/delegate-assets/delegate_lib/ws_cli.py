@@ -10,9 +10,11 @@ from delegate_lib.core import common_dir_path, git, repo_identity, usage_error
 from delegate_lib.ws_approval import (
     approval_profiles, latest_approval, message_sha256, message_text,
 )
+from delegate_lib.ws_advance import advance_card, advance_step
 from delegate_lib.ws_items import ITEM_ID_RE, build_item, fold_events, item_problems
 from delegate_lib.ws_loose import loose_ends
 from delegate_lib.ws_next import next_result
+from delegate_lib.ws_pr import read_pr_facts
 from delegate_lib.ws_render import render_next_text, render_status_text, write_status_file
 from delegate_lib.ws_state import (
     CLOSED_STATES, compute_states, load_facts, triaged_ids, untriaged_messages,
@@ -101,7 +103,8 @@ def cmd_init(a):
         "goal": a.goal,
         "done_when": a.done_when,
         "integration_ref": a.integration_ref,
-        "policy": {"max_parallel": a.max_parallel, "push": "manual", "store_messages": False},
+        "policy": {"max_parallel": a.max_parallel, "push": a.push,
+                   "store_messages": False, "agent_does": list(a.agent_does or [])},
     }
     write_event(home, a.id, "workstream_created", data, write_status_file)
     print("workstream %s created in %s" % (a.id, home))
@@ -148,14 +151,19 @@ def _load(home, ws_id):
     return events, skipped, definition, items
 
 
-def load_workstream(slug, home, ws_id):
+def load_workstream(slug, home, ws_id, with_pr=False):
     """Events, skipped names, definition, items and computed states of one workstream.
 
     The one loader of the command surface and of `pipeline`: every reader that
-    needs more than the raw events goes through it.
+    needs more than the raw events goes through it. `with_pr` is explicit: only
+    `status`, `next` and `advance` ask `gh`; the hook and `STATUS.md` never do.
     """
     events, skipped, definition, items = _load(home, ws_id)
-    states = compute_states(definition, items, events, load_facts(slug, home, ws_id))
+    facts = load_facts(slug, home, ws_id)
+    states = compute_states(definition, items, events, facts)
+    if with_pr:
+        states = compute_states(definition, items, events, facts,
+                                read_pr_facts(home, items, states))
     return events, skipped, definition, items, states
 
 
@@ -387,16 +395,18 @@ def cmd_card(a):
     print("card %s attached" % a.item)
 
 
-def status_view(slug, ws_id, home):
+def status_view(slug, ws_id, home, with_pr=False):
     """Everything `workstream status` shows: events, skipped names, definition, items, states."""
-    events, skipped, definition, items, states = load_workstream(slug, home, ws_id)
+    events, skipped, definition, items, states = load_workstream(
+        slug, home, ws_id, with_pr=with_pr)
     untriaged = untriaged_messages(read_inbox(slug, ws_id), events)
     return events, skipped, definition, items, states, untriaged
 
 
-def next_view(slug, ws_id, home):
+def next_view(slug, ws_id, home, with_pr=False):
     """The `workstream next` answer for one workstream."""
-    events, _, definition, items, states = load_workstream(slug, home, ws_id)
+    events, _, definition, items, states = load_workstream(
+        slug, home, ws_id, with_pr=with_pr)
     return next_payload(slug, ws_id, (events, definition, items), states)
 
 
@@ -404,7 +414,8 @@ def cmd_status(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, skipped, definition, items, states, untriaged = status_view(slug, ws_id, home)
+    events, skipped, definition, items, states, untriaged = status_view(
+        slug, ws_id, home, with_pr=True)
     approval = latest_approval(events)
     value = {"id": ws_id}
     value.update(definition)
@@ -415,6 +426,9 @@ def cmd_status(a):
         info = states.get(item.get("id")) or {}
         copy["state"] = info.get("state")
         copy["blocked"] = info.get("blocked")
+        for key in ("ci", "url", "number"):
+            if key in info:
+                copy[key] = info[key]
         rendered.append(copy)
     value.update({
         "home": str(home),
@@ -436,11 +450,38 @@ def cmd_next(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    result = next_view(slug, ws_id, home)
+    result = next_view(slug, ws_id, home, with_pr=True)
     if a.json:
         print(json.dumps(result, ensure_ascii=False))
         return
     print(render_next_text(result))
+
+
+def _refuse_advance(message, next_text):
+    print("delegate: " + message, file=sys.stderr)
+    print(next_text, file=sys.stderr)
+    sys.exit(2)
+
+
+def cmd_advance(a):
+    slug = require_slug()
+    ws_id, home = resolve_workstream(slug, a.workstream)
+    home = Path(home)
+    events, _, definition, items, states = load_workstream(
+        slug, home, ws_id, with_pr=True)
+    item = _require_item(items, a.item)
+    if item.get("type") != "card":
+        usage_error('item "%s" is a %s, not a card' % (a.item, item.get("type")))
+    info = states.get(a.item) or {}
+    step = advance_step(info, definition)
+    if step is None:
+        next_text = render_next_text(
+            next_payload(slug, ws_id, (events, definition, items), states))
+        _refuse_advance('item "%s" in state %s calls for no step' % (a.item, info.get("state")),
+                        next_text)
+    result = advance_card(step, {"item": item, "info": info, "home": home,
+                                 "ws_id": ws_id, "definition": definition})
+    print("advanced %s: %s %s" % (a.item, step, result))
 
 
 def add_workstream_parser(sub):
@@ -454,6 +495,10 @@ def add_workstream_parser(sub):
     init.add_argument("--home")
     init.add_argument("--integration-ref", default="origin/main")
     init.add_argument("--max-parallel", type=int, default=2)
+    init.add_argument("--push", choices=("manual", "always"), default="manual")
+    init.add_argument("--agent-does", action="append",
+                      choices=("merge_on_green_ci", "remove_integrated_worktree"),
+                      default=[])
     init.set_defaults(f=cmd_init)
 
     add = commands.add_parser("add")
@@ -524,6 +569,11 @@ def add_workstream_parser(sub):
     nxt.add_argument("--workstream")
     nxt.add_argument("--json", action="store_true")
     nxt.set_defaults(f=cmd_next)
+
+    advance = commands.add_parser("advance")
+    advance.add_argument("item")
+    advance.add_argument("--workstream")
+    advance.set_defaults(f=cmd_advance)
     add_hook_parsers(commands)
 
 

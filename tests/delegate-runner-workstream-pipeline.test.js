@@ -58,6 +58,7 @@ describe('delegate.py pipeline from a workstream card', () => {
     baseEnv = {
       PATH: `${fakeBin}:${process.env.PATH || '/usr/bin:/bin'}`,
       HOME: emptyHome,
+      DELEGATE_GH: join(root, 'gh-not-installed'),
       ATOMIC_SKILLS_HOME: atomicHome,
       DELEGATE_PEAK_WINDOWS: '',
       GIT_CONFIG_NOSYSTEM: '1',
@@ -492,7 +493,9 @@ describe('delegate.py pipeline from a workstream card', () => {
     assert.notEqual(started[1].token, 'dead');
     assert.equal(runs.at(-1).event, 'run_ended');
     assert.equal(runs.at(-1).outcome, 'reviewed');
-    assert.equal(statusJson().items.find((entry) => entry.id === 'C-int').state, 'passed');
+    const resumedCard = statusJson().items.find((entry) => entry.id === 'C-int');
+    assert.equal(resumedCard.state, 'ci');
+    assert.equal(resumedCard.ci, 'unknown');
   });
 
   it('computes loose ends from the log and the pending files, and closes them by triage', () => {

@@ -123,7 +123,7 @@ describe('delegate.py workstream store', () => {
       goal: 'ship it',
       done_when: 'tests pass',
       integration_ref: 'origin/trunk',
-      policy: { max_parallel: 3, push: 'manual', store_messages: false },
+      policy: { max_parallel: 3, push: 'manual', store_messages: false, agent_does: [] },
     });
 
     const touched = git(repoDir, 'show', '--name-only', '--format=', 'HEAD')
@@ -142,7 +142,7 @@ describe('delegate.py workstream store', () => {
     assert.equal(status.goal, 'ship it');
     assert.equal(status.done_when, 'tests pass');
     assert.equal(status.integration_ref, 'origin/trunk');
-    assert.deepEqual(status.policy, { max_parallel: 3, push: 'manual', store_messages: false });
+    assert.deepEqual(status.policy, { max_parallel: 3, push: 'manual', store_messages: false, agent_does: [] });
     assert.equal(status.home, repoDir);
     assert.deepEqual(status.items, []);
     assert.deepEqual(status.skipped_events, []);

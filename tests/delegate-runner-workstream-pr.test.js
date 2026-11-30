@@ -1,0 +1,489 @@
+import { describe, it, beforeEach, afterEach } from 'node:test';
+import { strict as assert } from 'node:assert';
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { git, initGitRepo, runDelegate } from './helpers/delegate-runner-kit.js';
+
+const GH_SCRIPT = `#!/usr/bin/env node
+const fs = require('fs');
+const args = process.argv.slice(2);
+const log = process.env.FAKE_GH_LOG;
+if (log) fs.appendFileSync(log, JSON.stringify(args) + '\\n');
+const sub = args.slice(0, 2).join(' ');
+if (sub === 'pr list') {
+  if (process.env.FAKE_GH_LIST_EXIT) {
+    process.stderr.write((process.env.FAKE_GH_LIST_ERR || 'gh list failed') + '\\n');
+    process.exit(Number(process.env.FAKE_GH_LIST_EXIT));
+  }
+  process.stdout.write((process.env.FAKE_GH_LIST_JSON || '[]') + '\\n');
+  process.exit(0);
+}
+if (sub === 'pr create') {
+  if (process.env.FAKE_GH_CREATE_EXIT) {
+    process.stderr.write((process.env.FAKE_GH_CREATE_ERR || 'gh create failed') + '\\n');
+    process.exit(Number(process.env.FAKE_GH_CREATE_EXIT));
+  }
+  process.stdout.write((process.env.FAKE_GH_CREATE_URL || 'https://example.test/pr/7') + '\\n');
+  process.exit(0);
+}
+if (sub === 'pr merge') {
+  if (process.env.FAKE_GH_MERGE_EXIT) {
+    process.stderr.write((process.env.FAKE_GH_MERGE_ERR || 'gh merge failed') + '\\n');
+    process.exit(Number(process.env.FAKE_GH_MERGE_EXIT));
+  }
+  process.stdout.write('merged\\n');
+  process.exit(0);
+}
+process.stderr.write('gh: unsupported ' + args.join(' ') + '\\n');
+process.exit(1);
+`;
+
+const PR_URL = 'https://example.test/pr/7';
+const PR_NUMBER = 7;
+
+function pullRequest(state, checks = []) {
+  return {
+    number: PR_NUMBER,
+    state,
+    url: PR_URL,
+    mergeable: 'MERGEABLE',
+    statusCheckRollup: checks,
+  };
+}
+
+const CHECK_GREEN = { status: 'COMPLETED', conclusion: 'SUCCESS' };
+const CHECK_PENDING = { status: 'IN_PROGRESS', conclusion: null };
+const CHECK_FAILED = { status: 'COMPLETED', conclusion: 'FAILURE' };
+
+const PR_CASES = [
+  { ci: 'no_pr', json: [] },
+  { ci: 'ci_pending', json: [pullRequest('OPEN', [CHECK_PENDING])] },
+  { ci: 'ci_failed', json: [pullRequest('OPEN', [CHECK_FAILED])] },
+  { ci: 'ci_green', json: [pullRequest('OPEN', [CHECK_GREEN])] },
+  { ci: 'merged', json: [pullRequest('MERGED')] },
+  { ci: 'closed', json: [pullRequest('CLOSED')] },
+];
+
+describe('delegate.py workstream pull request facts, next and advance', () => {
+  let root;
+  let atomicHome;
+  let emptyHome;
+  let repoDir;
+  let ghPath;
+  let ghLog;
+  let baseEnv;
+
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'as-delegate-ws-pr-')));
+    atomicHome = join(root, 'atomic-home');
+    emptyHome = join(root, 'empty-home');
+    repoDir = join(root, 'repo');
+    mkdirSync(atomicHome, { recursive: true });
+    mkdirSync(emptyHome, { recursive: true });
+    mkdirSync(repoDir, { recursive: true });
+    initGitRepo(repoDir);
+    ghPath = join(root, 'fake-gh');
+    ghLog = join(root, 'gh.log');
+    writeFileSync(ghPath, GH_SCRIPT);
+    chmodSync(ghPath, 0o755);
+    baseEnv = {
+      HOME: emptyHome,
+      ATOMIC_SKILLS_HOME: atomicHome,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'Test User',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test User',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+      DELEGATE_GH: ghPath,
+      FAKE_GH_LOG: ghLog,
+      FAKE_GH_LIST_JSON: undefined,
+      FAKE_GH_LIST_EXIT: undefined,
+      FAKE_GH_LIST_ERR: undefined,
+      FAKE_GH_CREATE_EXIT: undefined,
+      FAKE_GH_CREATE_ERR: undefined,
+      FAKE_GH_CREATE_URL: undefined,
+      FAKE_GH_MERGE_EXIT: undefined,
+      FAKE_GH_MERGE_ERR: undefined,
+    };
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function ws(args, env = {}, cwd = repoDir) {
+    return runDelegate(['workstream', ...args], { ...baseEnv, ...env }, cwd);
+  }
+
+  function ok(args, env = {}, cwd = repoDir) {
+    const res = ws(args, env, cwd);
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    return res;
+  }
+
+  function wsFolder(id) {
+    return join(repoDir, '.atomic-skills', 'workstreams', id);
+  }
+
+  function eventsDir(id) {
+    return join(wsFolder(id), 'events');
+  }
+
+  function events(id) {
+    const folder = eventsDir(id);
+    if (!existsSync(folder)) return [];
+    return readdirSync(folder).sort().map((name) => JSON.parse(readFileSync(join(folder, name), 'utf8')));
+  }
+
+  function localDir(id) {
+    return join(atomicHome, 'delegate', 'workstreams', 'repo', id);
+  }
+
+  function writeRuns(id, lines) {
+    mkdirSync(localDir(id), { recursive: true });
+    writeFileSync(join(localDir(id), 'runs.jsonl'),
+      `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`);
+  }
+
+  function delivered(wsId, itemId) {
+    writeRuns(wsId, [{
+      event: 'run_ended', item: itemId, token: 't', outcome: 'reviewed',
+      at: '2026-01-01T00:00:01+00:00',
+    }]);
+  }
+
+  function init(id, extra = []) {
+    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass',
+      '--home', repoDir, '--integration-ref', 'main', ...extra]);
+  }
+
+  function addCard(wsId, id) {
+    return ok(['add', 'card', '--id', id, '--title', `card ${id}`,
+      '--role', 'implement', '--route', 'flash', '--review-route', 'codex-review',
+      '--gate', 'true', '--branch', `feat/${id}`,
+      '--worktree', join(root, `wt-${id}`), '--workstream', wsId]);
+  }
+
+  function statusJson(id, env = {}) {
+    return JSON.parse(ok(['status', '--workstream', id, '--json'], env).stdout);
+  }
+
+  function nextJson(id, env = {}) {
+    return JSON.parse(ok(['next', '--workstream', id, '--json'], env).stdout);
+  }
+
+  function readLog() {
+    if (!existsSync(ghLog)) return [];
+    return readFileSync(ghLog, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  }
+
+  function ghCalls(command) {
+    return readLog().filter((args) => args.slice(0, 2).join(' ') === command);
+  }
+
+  function makeOrigin() {
+    const origin = join(root, 'origin.git');
+    execFileSync('git', ['init', '--bare', '-q', origin]);
+    git(repoDir, 'remote', 'add', 'origin', origin);
+    git(repoDir, 'push', '-q', '-u', 'origin', 'main');
+    return origin;
+  }
+
+  function makeWorktree(branch, path) {
+    git(repoDir, 'worktree', 'add', '-q', '-b', branch, path);
+    writeFileSync(join(path, 'work.txt'), `work on ${branch}\n`);
+    git(path, 'add', 'work.txt');
+    git(path, 'commit', '-q', '-m', `work on ${branch}`);
+  }
+
+  function advanced(id) {
+    return events(id).filter((event) => event.type === 'advanced');
+  }
+
+  it('reduces every pull request answer to one ci fact', () => {
+    init('WS');
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+
+    for (const entry of PR_CASES) {
+      const status = statusJson('WS', { FAKE_GH_LIST_JSON: JSON.stringify(entry.json) });
+      const item = status.items.find((value) => value.id === 'C1');
+      assert.equal(item.state, 'ci', entry.ci);
+      assert.equal(item.ci, entry.ci);
+      assert.equal(item.url, entry.ci === 'no_pr' ? null : PR_URL);
+      assert.equal(item.number, entry.ci === 'no_pr' ? undefined : PR_NUMBER);
+    }
+    assert.equal(ghCalls('pr list').length, PR_CASES.length);
+  });
+
+  it('counts no checks as green and reads both check shapes', () => {
+    init('WS');
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+    const cases = [
+      { json: [pullRequest('OPEN', [])], ci: 'ci_green' },
+      { json: [pullRequest('OPEN', [{ state: 'SUCCESS' }])], ci: 'ci_green' },
+      { json: [pullRequest('OPEN', [{ state: 'FAILURE' }])], ci: 'ci_failed' },
+      { json: [pullRequest('OPEN', [{ state: 'PENDING' }])], ci: 'ci_pending' },
+      { json: [pullRequest('OPEN', [{ status: 'COMPLETED', conclusion: 'CANCELLED' }])],
+        ci: 'ci_failed' },
+      { json: [pullRequest('OPEN', [{ status: 'COMPLETED', conclusion: null }])],
+        ci: 'ci_pending' },
+    ];
+    for (const entry of cases) {
+      const status = statusJson('WS', { FAKE_GH_LIST_JSON: JSON.stringify(entry.json) });
+      assert.equal(status.items.find((value) => value.id === 'C1').ci, entry.ci);
+    }
+  });
+
+  it('treats a missing, failing or unreadable gh as unknown and still exits 0', () => {
+    init('WS');
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+    const failures = [
+      { DELEGATE_GH: join(root, 'gh-not-installed') },
+      { FAKE_GH_LIST_EXIT: '1', FAKE_GH_LIST_ERR: 'gh exploded' },
+      { FAKE_GH_LIST_JSON: 'not json' },
+      { FAKE_GH_LIST_JSON: '{"not": "a list"}' },
+    ];
+    for (const env of failures) {
+      const status = statusJson('WS', env);
+      const item = status.items.find((value) => value.id === 'C1');
+      assert.equal(item.state, 'ci', JSON.stringify(env));
+      assert.equal(item.ci, 'unknown', JSON.stringify(env));
+    }
+  });
+
+  function checkNext(entry, auto) {
+    const id = `W-${auto ? 'auto' : 'manual'}-${entry.ci}`;
+    init(id, auto
+      ? ['--push', 'always', '--agent-does', 'merge_on_green_ci',
+        '--agent-does', 'remove_integrated_worktree']
+      : []);
+    addCard(id, 'C1');
+    delivered(id, 'C1');
+    const next = nextJson(id, { FAKE_GH_LIST_JSON: JSON.stringify(entry.json) });
+
+    if (entry.ci === 'ci_pending') {
+      assert.equal(next.action, null, id);
+      assert.match(next.idle, /CI is running/);
+      assert.match(next.idle, /C1/);
+      return;
+    }
+    assert.ok(next.action, id);
+    assert.equal(next.action.item, 'C1', id);
+    if (entry.ci === 'no_pr') {
+      if (auto) {
+        assert.equal(next.action.actor, 'agent', id);
+        assert.match(next.action.command, /workstream advance C1/);
+      } else {
+        assert.equal(next.action.actor, 'operator', id);
+        assert.equal(next.action.text, 'push and open the pull request');
+      }
+    } else if (entry.ci === 'ci_failed') {
+      assert.equal(next.action.actor, 'agent', id);
+      assert.match(next.action.text, /fix the failing checks/);
+      assert.match(next.action.text, new RegExp(PR_URL.replace(/[.]/g, '\\.')));
+    } else if (entry.ci === 'ci_green') {
+      if (auto) {
+        assert.equal(next.action.actor, 'agent', id);
+        assert.match(next.action.command, /workstream advance C1/);
+      } else {
+        assert.equal(next.action.actor, 'operator', id);
+        assert.equal(next.action.text, 'merge');
+      }
+    } else if (entry.ci === 'merged') {
+      assert.equal(next.action.actor, 'operator', id);
+      assert.match(next.action.text, /merged/);
+    } else if (entry.ci === 'closed') {
+      assert.equal(next.action.actor, 'operator', id);
+      assert.match(next.action.text, /closed/);
+    }
+  }
+
+  it('gives the listed next action under both policy settings', () => {
+    for (const entry of PR_CASES) {
+      checkNext(entry, false);
+      checkNext(entry, true);
+    }
+  });
+
+  it('gives an operator action naming an unknown pull request state', () => {
+    for (const auto of [false, true]) {
+      const id = auto ? 'W-unknown-auto' : 'W-unknown-manual';
+      init(id, auto ? ['--push', 'always', '--agent-does', 'merge_on_green_ci'] : []);
+      addCard(id, 'C1');
+      delivered(id, 'C1');
+      const next = nextJson(id, { FAKE_GH_LIST_EXIT: '1' });
+      assert.ok(next.action, id);
+      assert.equal(next.action.actor, 'operator', id);
+      assert.match(next.action.text, /unknown/, id);
+    }
+  });
+
+  it('advance opens the pull request when the policy pushes', () => {
+    const origin = makeOrigin();
+    const worktree = join(root, 'wt-C1');
+    makeWorktree('feat/C1', worktree);
+    init('WS', ['--push', 'always']);
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+    const res = ok(['advance', 'C1', '--workstream', 'WS'], {
+      FAKE_GH_LIST_JSON: '[]',
+      FAKE_GH_CREATE_URL: 'https://example.test/pr/9',
+    });
+    assert.match(res.stdout, /opened_pr/);
+    const found = advanced('WS');
+    assert.equal(found.length, 1);
+    assert.deepEqual(found[0].data,
+      { item: 'C1', step: 'opened_pr', result: 'https://example.test/pr/9' });
+    const calls = ghCalls('pr create');
+    assert.equal(calls.length, 1);
+    const args = calls[0];
+    assert.ok(args.includes('--head') && args.includes('feat/C1'));
+    assert.ok(args.includes('--base') && args.includes('main'));
+    assert.ok(args.includes('--title') && args.includes('card C1'));
+    assert.ok(args.includes('--body') && args.includes('Workstream WS, item C1.'));
+    assert.ok(git(origin, 'rev-parse', '--verify', 'refs/heads/feat/C1'));
+  });
+
+  it('advance merges a green pull request when the policy allows it', () => {
+    init('WS', ['--agent-does', 'merge_on_green_ci']);
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+    const res = ok(['advance', 'C1', '--workstream', 'WS'], {
+      FAKE_GH_LIST_JSON: JSON.stringify([pullRequest('OPEN', [CHECK_GREEN])]),
+    });
+    assert.match(res.stdout, /merged/);
+    const found = advanced('WS');
+    assert.equal(found.length, 1);
+    assert.equal(found[0].data.item, 'C1');
+    assert.equal(found[0].data.step, 'merged');
+    const calls = ghCalls('pr merge');
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0], ['pr', 'merge', String(PR_NUMBER), '--merge']);
+    assert.equal(ghCalls('pr create').length, 0);
+  });
+
+  it('advance removes an integrated worktree and its branch when the policy allows it', () => {
+    const worktree = join(root, 'wt-C1');
+    makeWorktree('feat/C1', worktree);
+    git(repoDir, 'merge', '--no-ff', '-q', '-m', 'merge C1', 'feat/C1');
+    init('WS', ['--agent-does', 'remove_integrated_worktree']);
+    addCard('WS', 'C1');
+    const res = ok(['advance', 'C1', '--workstream', 'WS'], { FAKE_GH_LIST_JSON: '[]' });
+    assert.match(res.stdout, /cleaned/);
+    const found = advanced('WS');
+    assert.equal(found.length, 1);
+    assert.equal(found[0].data.item, 'C1');
+    assert.equal(found[0].data.step, 'cleaned');
+    assert.equal(existsSync(worktree), false);
+    assert.equal(git(repoDir, 'branch', '--list', 'feat/C1'), '');
+    assert.deepEqual(readLog(), []);
+  });
+
+  it('advance refuses a state or policy that calls for no step', () => {
+    const cases = [
+      {
+        id: 'WS-pending',
+        setup: () => {
+          init('WS-pending');
+          addCard('WS-pending', 'C1');
+          delivered('WS-pending', 'C1');
+        },
+        env: { FAKE_GH_LIST_JSON: JSON.stringify([pullRequest('OPEN', [CHECK_PENDING])]) },
+        forbidden: 'pr create',
+      },
+      {
+        id: 'WS-manual',
+        setup: () => {
+          init('WS-manual');
+          addCard('WS-manual', 'C1');
+          delivered('WS-manual', 'C1');
+        },
+        env: { FAKE_GH_LIST_JSON: '[]' },
+        forbidden: 'pr create',
+      },
+      {
+        id: 'WS-green',
+        setup: () => {
+          init('WS-green');
+          addCard('WS-green', 'C1');
+          delivered('WS-green', 'C1');
+        },
+        env: { FAKE_GH_LIST_JSON: JSON.stringify([pullRequest('OPEN', [CHECK_GREEN])]) },
+        forbidden: 'pr merge',
+      },
+      {
+        id: 'WS-integrated',
+        setup: () => {
+          const worktree = join(root, 'wt-C1');
+          makeWorktree('feat/C1', worktree);
+          git(repoDir, 'merge', '--no-ff', '-q', '-m', 'merge C1', 'feat/C1');
+          init('WS-integrated');
+          addCard('WS-integrated', 'C1');
+        },
+        env: { FAKE_GH_LIST_JSON: '[]' },
+        forbidden: null,
+      },
+    ];
+    for (const entry of cases) {
+      entry.setup();
+      const before = events(entry.id).length;
+      const res = ws(['advance', 'C1', '--workstream', entry.id], entry.env);
+      assert.equal(res.status, 2, entry.id);
+      assert.match(res.stderr, /action:/);
+      assert.equal(advanced(entry.id).length, 0);
+      assert.equal(events(entry.id).length, before);
+      if (entry.forbidden) assert.equal(ghCalls(entry.forbidden).length, 0);
+    }
+  });
+
+  it('advance exits 1 and writes no event when a step command fails', () => {
+    const origin = makeOrigin();
+    const worktree = join(root, 'wt-C1');
+    makeWorktree('feat/C1', worktree);
+    init('WS', ['--push', 'always']);
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+    const before = events('WS').length;
+    const res = ws(['advance', 'C1', '--workstream', 'WS'], {
+      FAKE_GH_LIST_JSON: '[]',
+      FAKE_GH_CREATE_EXIT: '1',
+      FAKE_GH_CREATE_ERR: 'the pull request could not be opened',
+    });
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /the pull request could not be opened/);
+    assert.equal(advanced('WS').length, 0);
+    assert.equal(events('WS').length, before);
+    assert.ok(git(origin, 'rev-parse', '--verify', 'refs/heads/feat/C1'));
+  });
+
+  it('the hook reads no pull request, while status does', () => {
+    init('WS');
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+    for (const payload of [
+      { hook_event_name: 'SessionStart', cwd: repoDir, session_id: 's1' },
+      { hook_event_name: 'Stop', cwd: repoDir, session_id: 's1' },
+    ]) {
+      const res = runDelegate(['workstream', 'hook'], baseEnv, repoDir, JSON.stringify(payload));
+      assert.equal(res.status, 0, res.stderr);
+    }
+    assert.deepEqual(readLog(), []);
+    statusJson('WS', { FAKE_GH_LIST_JSON: '[]' });
+    assert.equal(ghCalls('pr list').length, 1);
+  });
+});

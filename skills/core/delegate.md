@@ -196,7 +196,7 @@ Every command that changes an item takes `--workstream <id>`; an unregistered id
 
 | Command | What it does, and what it refuses |
 | --- | --- |
-| `python3 {{ASSETS_PATH}}/delegate.py workstream init <id> --goal <text> --done-when <text> [--home <worktree>] [--integration-ref <ref>] [--max-parallel <n>]` | Registers the workstream and the worktree that keeps its folder; refuses an id already registered, `--max-parallel` below 1, and a `--home` outside this repository. |
+| `python3 {{ASSETS_PATH}}/delegate.py workstream init <id> --goal <text> --done-when <text> [--home <worktree>] [--integration-ref <ref>] [--max-parallel <n>] [--push {manual,always}] [--agent-does <name>]` | Registers the workstream and the worktree that keeps its folder; stores `push` and the repeatable `agent_does` in `policy` (`merge_on_green_ci` and `remove_integrated_worktree` are the accepted names); refuses an id already registered, `--max-parallel` below 1, and a `--home` outside this repository. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream add <type> --id <id> --title <text> [--workstream <id>] [--origin <id>] [--deps <ids>] [--files <pattern>] [--role <role>] [--route <profiles>] [--review-route <profiles>] [--gate <command>] [--card <path>] [--review-card <path>] [--branch <name>] [--worktree <path>] [--milestone-card <id>] [--option <text>] [--recommendation <text>] [--every-round] [--until-date <date>] [--until-item <id>] [--condition <text>] [--text <text>]` | Adds one item of a type; refuses a repeated or malformed id, an unknown type, an option the type does not take or a required one it lacks, a dependency on an unknown item or a cycle, and a card file that does not exist. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream card <item> --card <path> [--review-card <path>] [--workstream <id>]` | Copies the card and the review card into the workstream folder; refuses an item that is not a card, an item already closed, and a file that does not exist. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream triage <ids...> --no-demand \| --covered-by <item> \| --other-workstream <id> [--workstream <id>]` | Gives every named inbox item its destination; refuses no destination or more than one, an id already triaged or closed, and one that names neither an inbox item nor an entry in `inbox.jsonl`. |
@@ -206,6 +206,7 @@ Every command that changes an item takes `--workstream <id>`; an unregistered id
 | `python3 {{ASSETS_PATH}}/delegate.py workstream drop <item> --reason <text> [--workstream <id>]` | Drops any open item; refuses an unknown item and one already closed. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream status [--workstream <id>] [--json]` | Prints every item with its state, the untriaged count and the skipped events, as JSON with `--json`; refuses a workstream that is not registered. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream next [--workstream <id>] [--json]` | Prints the one next action with its command, the other actions that can run in parallel and what waits for the operator, as JSON with `--json`; same refusal as `status`. |
+| `python3 {{ASSETS_PATH}}/delegate.py workstream advance <item> [--workstream <id>]` | Performs the one mechanical step the card's state calls for: pushes and opens the pull request when there is none and `push` is `always`, merges a green pull request when `agent_does` has `merge_on_green_ci`, or removes the worktree and deletes the branch of an integrated card when `agent_does` has `remove_integrated_worktree`; commits one `advanced` event. Refuses, exits 2 and prints `next` when the state or the policy calls for no step, and exits 1 without an event when the command fails. |
 | `python3 {{ASSETS_PATH}}/delegate.py pipeline --workstream <id> --item <item> [--resume-interrupted]` | Runs the card: fills `--id`, `--task`, `--role`, `--cwd`, `--card`, `--route`, `--gate`, `--review-card` and `--review-route` from the item, takes `--confirmed` and `--allow-claude-review` from the approval, creates the missing worktree and records `run_started`, `step_done` and `run_ended`. Refuses a draft, a card blocked by open dependencies, one running or running elsewhere, one outside the approved route, an interrupted one without `--resume-interrupted`, an integrated, clean or dropped one, an unknown item or workstream, and any of those filling options on the same command. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream bind <id> [--session <id>]` | Binds this session (the flag, else `ATOMIC_SKILLS_SESSION`) to an open workstream; refuses an id that is not open for this repository and a missing session. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream hook` | Reads one hook payload from stdin and serves `SessionStart`, `UserPromptSubmit` and `Stop`; always exits 0 and prints one answer at most. |
@@ -217,6 +218,8 @@ The hooks use one command, `python3 {{ASSETS_PATH}}/delegate.py workstream hook`
 - `Stop` blocks the end of the turn once while a message or pending review has no destination, and reads only local facts.
 
 Loose ends are computed on every `status` and `next` (a run without a verdict, a pending review, a major or medium finding a pipeline left), `next` shows them first, and `workstream triage <key> --no-demand` closes one.
+
+`policy` holds `max_parallel`, `push`, `store_messages` and `agent_does`; a workstream created before these fields existed behaves as `push: manual` with an empty `agent_does`. `status` and `next` read the pull request of every delivered card with a branch through one `gh` call; the hook and `STATUS.md` never do.
 
 Item types:
 
@@ -234,6 +237,7 @@ Card states:
 - `running_elsewhere`: a run on another machine is in progress.
 - `interrupted`: a run started and no live process is left.
 - `passed`: the last run ended `reviewed` or `fixed`.
+- `ci`: the pipeline delivered the card and its pull request was read from `gh`; `status --json` carries `ci` (`no_pr`, `ci_pending`, `ci_failed`, `ci_green`, `merged`, `closed` or `unknown`), `url` and `number`, and a failed or missing `gh` is `unknown`.
 - `gate_failed`, `executor_failed`, `no_changes`, `open_majors`, `no_reviewer`, `review_pending`, `paused`, `fix_failed`, `no_executor`, `unknown`: the last run ended with that outcome.
 - `integrated`: on the integration ref, and the worktree or branch still exists.
 - `clean`: on the integration ref, with no worktree and no branch left.
