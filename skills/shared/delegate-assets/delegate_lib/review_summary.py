@@ -4,7 +4,7 @@ from delegate_lib.config import (
     NOT_CLOSED,
 )
 from delegate_lib.findings import (
-    parse_review,
+    finding_lines, parse_review, ran_lines, rename_dup, renumber_finding_line,
 )
 from delegate_lib.severity_data import (
     COUNTED,
@@ -14,6 +14,48 @@ from delegate_lib.severity_data import (
 def review_findings(review_file):
     """The runner's reading of a reviewer's answer file (see parse_review)."""
     return parse_review(Path(review_file).read_text(errors="replace"))
+
+
+def merge_reviews(first_file, second_file, merged_file):
+    """Write the two review passes as one review file: the first answer's
+    finding lines, then the second's renumbered from the first's last id, then
+    every `RAN` line of both and the `FINDINGS` total.
+
+    A finding of the second answer at the same `file:line` as a finding of the
+    first is left out, and a `dup=` answer that names any second-pass finding is
+    rewritten to the id the merged file gives it. Returns (added, repeated)."""
+    first_text = Path(first_file).read_text(errors="replace")
+    second_text = Path(second_file).read_text(errors="replace")
+    first, second = parse_review(first_text), parse_review(second_text)
+    first_rows, second_rows = finding_lines(first_text), finding_lines(second_text)
+    by_location = {finding["location"]: finding["id"]
+                   for finding in first["findings"] if finding["location"]}
+    numbers = [int(finding["id"][1:]) for finding in first["findings"]
+               if finding["id"][1:].isdigit()]
+    next_number = max(numbers, default=0) + 1
+    renamed, kept, repeated = {}, [], 0
+    for (old_id, line), finding in zip(second_rows, second["findings"]):
+        location = finding["location"]
+        if location and location in by_location:
+            # The first pass already names this place: its finding stands.
+            renamed[old_id] = by_location[location]
+            repeated += 1
+            continue
+        new_id = f"F{next_number:02d}"
+        next_number += 1
+        renamed[old_id] = new_id
+        kept.append((finding, old_id, line, new_id))
+    out = [line for _, line in first_rows]
+    for finding, old_id, line, new_id in kept:
+        line = renumber_finding_line(line, new_id)
+        dup = finding["answers"].get("dup", "none")
+        if dup != "none" and dup in renamed:
+            line = rename_dup(line, dup, renamed[dup])
+        out.append(line)
+    out += ran_lines(first_text) + ran_lines(second_text)
+    out.append(f"FINDINGS {len(first_rows) + len(kept)}")
+    Path(merged_file).write_text("\n".join(out) + "\n", encoding="utf-8")
+    return len(kept), repeated
 
 
 def review_summary(review, review_file, lines, closing=None, reserve=0):
@@ -42,6 +84,20 @@ def review_summary(review, review_file, lines, closing=None, reserve=0):
     if len(finding_lines) > budget:
         lines.append(f"- {len(finding_lines) - budget} findings omitted; full review: {review_file}")
     lines.append(review["total_line"] if closing is None else closing)
+
+
+def reviewer_ran_line(rec):
+    """The summary line of the commands the review says it ran, or None when no
+    review ran. Three answers, none of them a failure: the commands, `none`
+    with the reason a `RAN none` line gives, or `not reported`."""
+    if not rec or rec.get("role") != "review" or rec.get("failure") != "none":
+        return None
+    ran = rec.get("review_ran")
+    if ran is None:
+        return "- reviewer ran: not reported"
+    if not ran:
+        return f"- reviewer ran: none ({rec.get('review_ran_none') or 'no reason given'})"
+    return f"- reviewer ran: {len(ran)} command{'' if len(ran) == 1 else 's'}"
 
 
 def review_pipeline_fields(review):

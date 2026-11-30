@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Codex is the first reviewer of Flash work, and Muse Spark is the last.** On a
+  measured diff with a race, Muse reported it in none of six reviews and Codex
+  in its one run. Muse still reviews when the others are out of quota.
+- **Muse Spark always runs with a fixed reasoning level.** `xhigh` to review,
+  `high` for every other role; the run record shows it as `variant`.
+- **Every review prompt asks the reviewer to run the author's tests.** The
+  reviewer lists each command as a `RAN` line, and the record and the pipeline
+  summary show how many it ran, or that it ran none.
+- **Pipeline output files are named by step.** The first review is
+  `<ID>.step2.out.md`, no longer `<ID>.attempt2.out.md`, and its record carries
+  `pipeline_step`.
+- **A Muse Spark review follows a written method, and a pipeline runs it twice.**
+  The prompt makes Muse list what changed, trace hostile cases and only then
+  report; in a pipeline a second pass uses another method and the findings are
+  merged. Over 27 known defects this took Muse from 2 found to 10.
+- **A run records what changed in the repository outside its `--cwd`.** New or
+  moved branches and new worktrees go in `outside_cwd`; a run that left its own
+  worktree untouched and wrote elsewhere fails with `wrote_outside_cwd`.
+- **The card template names the worktree path.** It also forbids creating a
+  branch or a worktree and signalling a process the executor did not start.
+- **`status` warns when more local runs are active than the machine has cores.**
+
+### Fixed
+
+- **A local executor starts in the `--cwd` directory.** It used to open in the
+  folder the runner was launched from when that was another worktree.
+
 ## [2.6.0] - 2026-11-29
 
 ### Added

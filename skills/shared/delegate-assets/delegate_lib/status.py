@@ -14,8 +14,8 @@ from delegate_lib.availability import (
     agy_claude_model,
 )
 from delegate_lib.config import (
-    FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, PAUSED,
-    TRAINS_ON_REQUESTS,
+    FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, MUSE_MODEL, PAUSED,
+    TRAINS_ON_REQUESTS, model_variant,
 )
 from delegate_lib.core import (
     find_optional, local_machine, now,
@@ -152,6 +152,20 @@ def print_provider_limits(limits):
             print(f"{ex}: provider_limit at {s_dt.strftime('%H:%M:%S UTC')}")
 
 
+def cpu_count():
+    """The core count `status` compares the local runs against.
+
+    `DELEGATE_CPU_COUNT` wins when it is a positive integer; anything else is
+    ignored in favour of the platform's count, which may be unknown (None).
+    """
+    override = os.environ.get("DELEGATE_CPU_COUNT", "")
+    try:
+        cores = int(override)
+    except (TypeError, ValueError):
+        cores = 0
+    return cores if cores > 0 else os.cpu_count()
+
+
 def print_orphan_warning(records):
     """Warn when the last runs left orphan processes behind."""
     recent = records[-10:]
@@ -164,8 +178,12 @@ def print_orphan_warning(records):
 
 def cmd_status(a):
     runs = active_runs()
+    cores = cpu_count()
+    local_runs = sum(1 for run in runs if not run["remote"])
     if getattr(a, "json", False):
-        print(json.dumps({"paused": PAUSED.exists(), "active": runs}, ensure_ascii=False, indent=1))
+        print(json.dumps({"paused": PAUSED.exists(), "active": runs,
+                          "load": {"local_runs": local_runs, "cores": cores}},
+                         ensure_ascii=False, indent=1))
         return
     if PAUSED.exists():
         print("paused")
@@ -175,6 +193,10 @@ def cmd_status(a):
     now_dt = now()
     for run in runs:
         print_run_status(run)
+
+    if cores is not None and local_runs > cores:
+        print(f"warning: {local_runs} local runs on {cores} cores; "
+              "a slow test suite can hit the idle limit (--idle-timeout)")
 
     pending = len(pending_files())
     if pending:
@@ -240,6 +262,14 @@ def format_access(access):
             f"extra_read={reads} | limits={limits}")
 
 
+def profile_level(name, model):
+    """The fixed reasoning level a Muse profile line shows, or '' for another model."""
+    if model != MUSE_MODEL:
+        return ""
+    role = "review" if name == "muse-review" else "implement"
+    return f" | level={model_variant(model, role)}"
+
+
 def cmd_profiles(a):
     host = getattr(a, "host", None)
     checks, host_error = ({}, None)
@@ -284,7 +314,8 @@ def cmd_profiles(a):
                 remote_state = f" | host={host} {ready}"
         trains = (f" | WARNING: trains on request data ({TRAINS_ON_REQUESTS[model]})"
                   if model in TRAINS_ON_REQUESTS else "")
-        print(f"{name} | {executor} | {model} | {family} | {status}{trains}{remote_state}")
+        print(f"{name} | {executor} | {model} | {family} | {status}"
+              f"{profile_level(name, model)}{trains}{remote_state}")
         cwd = str(Path.cwd())
         for label, role in (("implement, fix, mechanical, test", "implement"), ("review", "review")):
             if (executor == "claude" or agy_claude_model(executor, model)) and role != "review":

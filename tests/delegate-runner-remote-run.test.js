@@ -720,6 +720,30 @@ print(d.process_identity(${Number(pid)}))
     assert.deepEqual(remoteActiveLeftovers(), []);
   });
 
+  it('names every step of a --host pipeline as a step and records pipeline_step with attempt 1', () => {
+    const seq = join(root, 'remote-seq');
+    mkdirSync(seq, { recursive: true });
+    const review = 'Reviewed the remote work.\nTOTAL major=0 medium=0 minor=0\n';
+    writeFileSync(join(seq, 'step_0.json'), JSON.stringify({ FAKE_COMMIT_FILE: 'pipeline-remote.txt' }));
+    writeFileSync(join(seq, 'step_1.json'), JSON.stringify({ FAKE_STDOUT: review, FAKE_LAST_MESSAGE: review }));
+    const res = runDelegate(pipelineArgs(), remoteEnv({ FAKE_SEQ_DIR: seq }));
+    assert.equal(res.status, 0, res.stderr);
+    const records = readLogRecords(atomicHome);
+    const runs = records.filter(r => r.kind === 'run');
+    assert.deepEqual(runs.map(r => [r.pipeline_step, r.attempt]), [[1, 1], [2, 1]],
+      JSON.stringify(runs));
+    assert.match(runs[0].stdout, /PIPE-RMT\.step1\.out\.md$/);
+    assert.match(runs[1].stdout, /PIPE-RMT\.step2\.out\.md$/);
+    for (const rec of runs) {
+      assert.ok(existsSync(rec.stdout), rec.stdout);
+      assert.ok(existsSync(rec.stderr), rec.stderr);
+    }
+    const pipeRec = records.at(-1);
+    assert.equal(pipeRec.kind, 'pipeline');
+    assert.deepEqual(pipeRec.attempts.map(a => [a.pipeline_step, a.attempt]), [[1, 1], [2, 1]]);
+    assert.deepEqual(remoteActiveLeftovers(), []);
+  });
+
   it('a --host run is visible in running-remote while it works, takes no local slot and is gone after success', async () => {
     const ready = join(root, 'ready');
     const release = join(root, 'release');

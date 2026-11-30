@@ -256,16 +256,35 @@ import json
 env = {"PATH": "/bin", "HOME": "/h", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "x",
        "CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_OAUTH_TOKEN": "t",
        "ANTHROPIC_BASE_URL": "https://gateway", "ANTHROPIC_CUSTOM_HEADERS": "h",
-       "ANTHROPIC_API_KEY": "k", "ANTHROPIC_AUTH_TOKEN": "t", "CLAUDE_CONFIG_DIR": "/cfg"}
-print(json.dumps(d.child_environment("claude", env, {}), sort_keys=True))
-print(json.dumps(d.child_environment("codex", env, {"X": "1"}), sort_keys=True))
+       "ANTHROPIC_API_KEY": "k", "ANTHROPIC_AUTH_TOKEN": "t", "CLAUDE_CONFIG_DIR": "/cfg",
+       "PWD": "/launcher", "OLDPWD": "/before"}
+print(json.dumps(d.child_environment("claude", env, {}, "/worktree"), sort_keys=True))
+print(json.dumps(d.child_environment("codex", env, {"X": "1"}, "/worktree"), sort_keys=True))
 `);
     assert.equal(parsed.status, 0, parsed.stderr);
     const [claude, codex] = parsed.stdout.trim().split('\n').map(line => JSON.parse(line));
-    assert.deepEqual(claude, { PATH: '/bin', HOME: '/h', CLAUDE_CONFIG_DIR: '/cfg' });
-    // Other executors keep the whole environment.
+    assert.deepEqual(claude, { PATH: '/bin', HOME: '/h', CLAUDE_CONFIG_DIR: '/cfg', PWD: '/worktree' });
+    // Other executors keep the whole environment, with the same working directory.
     assert.equal(codex.ANTHROPIC_API_KEY, 'k');
     assert.equal(codex.X, '1');
+    assert.equal(codex.PWD, '/worktree');
+    assert.equal('OLDPWD' in codex, false);
+  });
+
+  it('a variable in the access policy env wins over the working directory handling', () => {
+    const parsed = pythonHarness(`
+import json
+env = {"PATH": "/bin", "PWD": "/launcher", "OLDPWD": "/before"}
+print(json.dumps(d.child_environment("claude", env, {"PWD": "/policy", "OLDPWD": "/policy-before"}, "/worktree"), sort_keys=True))
+print(json.dumps(d.child_environment("codex", env, {"PWD": "/policy", "OLDPWD": "/policy-before"}, "/worktree"), sort_keys=True))
+`);
+    assert.equal(parsed.status, 0, parsed.stderr);
+    const [claude, codex] = parsed.stdout.trim().split('\n').map((line) => JSON.parse(line));
+    for (const [executor, child] of [['claude', claude], ['codex', codex]]) {
+      assert.equal(child.PWD, '/policy', `${executor}: the policy env names PWD after the working directory`);
+      assert.equal(child.OLDPWD, '/policy-before',
+        `${executor}: the policy env may name OLDPWD after the pop`);
+    }
   });
 
   it('a Claude that is not logged in fails with the command that fixes it', () => {
@@ -385,7 +404,7 @@ print(json.dumps(d.child_environment("codex", env, {"X": "1"}), sort_keys=True))
     const out = JSON.parse(runDelegate(['route', '--role', 'implement', '--json'], env()).stdout);
     assert.equal(out.profiles['claude-review'].found, true);
     assert.deepEqual(out.review_routes.deepseek,
-      ['muse-review', 'codex-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review']);
+      ['codex-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review', 'muse-review']);
     assert.match(out.warnings[0], /claude-review can review with the operator's yes \(--allow-claude-review\)/);
     const profiles = runDelegate(['profiles'], env());
     assert.match(profiles.stdout, /^claude-review \| claude \| claude-sonnet-5-5 \| anthropic \| found \| login=claude\.ai \(max\)$/m);

@@ -13,7 +13,7 @@ from delegate_lib.checkpoint import (
     CheckpointSpec, write_checkpoint,
 )
 from delegate_lib.config import (
-    AGY_GIT_GLOBAL_LIMIT, ATTRIBUTION, CLAUDE_REVIEW, RUNNING,
+    AGY_GIT_GLOBAL_LIMIT, ATTRIBUTION, CLAUDE_REVIEW, RUNNING, model_variant, review_method,
 )
 from delegate_lib.core import (
     append, git, local_machine, now, set_attribution,
@@ -22,6 +22,9 @@ from delegate_lib.core import (
 from delegate_lib.failures import (
     FailureInput, agy_denied_permission, check_claude_login, child_environment, classify_failure,
     claude_login_help, claude_login_missing, review_severity_fields,
+)
+from delegate_lib.outside import (
+    outside_changes, outside_snapshot,
 )
 from delegate_lib.process import (
     ParentGone, ProgressWatch, Stalled, stop_process, terminate_process,
@@ -36,15 +39,25 @@ from delegate_lib.slots import (
 )
 
 
+OUTSIDE_KEYS = ("branches_new", "branches_moved", "worktrees_new")
+
+
+def _outside_changed(outside):
+    return bool(outside) and any(outside.get(key) for key in OUTSIDE_KEYS)
+
+
 def _publish_slot(run):
     """Write this run's slot file atomically under the caller's slot lock."""
     setup, identity = run.setup, run.setup.identity
+    method = review_method(identity.family, setup.role, setup.options.review_method)
     run.slot_file = RUNNING / f"{identity.executor}-{setup.task_id}-{run.p.pid}.json"
     run.slot_data = {
         "id": setup.task_id,
         "project": setup.project,
         "profile": identity.profile,
         "role": setup.role,
+        "cwd": str(Path(setup.cwd).resolve()),
+        **({"review_method": method} if method else {}),
         "machine": local_machine(),
         **ATTRIBUTION,
         "pid": run.p.pid,
@@ -79,12 +92,15 @@ def _acquire_and_wait(run):
                 if len(active) < run.max_slots:
                     check_paused()
                     run.snap0 = tree_snapshot(cwd)
+                    # SlotLock is held here and flock is not re-entrant.
+                    run.outside0 = (outside_snapshot(cwd, slots_locked=True)
+                                    if setup.role != "review" else {})
                     run.head0 = run.snap0[0]
                     run.dirty_before = bool(run.snap0[1])
                     run.started = now().isoformat(timespec="microseconds")
                     run.t0 = time.monotonic()
                     run.wait_duration_s = run.t0 - run.queued_at
-                    child_env = child_environment(executor, os.environ, setup.policy["env"])
+                    child_env = child_environment(executor, os.environ, setup.policy["env"], cwd)
                     run.p = subprocess.Popen(
                         run.argv, cwd=cwd, stdout=so, stderr=se,
                         stdin=run.si if run.si is not None else subprocess.DEVNULL,
@@ -215,7 +231,7 @@ def _run_local_executor(task, role, setup):
     return _complete_local_run(task, role, run)
 
 
-def _local_outcome(run, role, snap1):
+def _local_outcome(run, role, snap1, outside=None):
     """Classify the finished local run from the tree before and after it."""
     setup = run.setup
     head1 = snap1[0]
@@ -225,6 +241,8 @@ def _local_outcome(run, role, snap1):
     failure = run.orphan_failure or ("stalled" if run.stalled else classify_failure(
         FailureInput(run.timed_out, run.p.returncode, setup.stdout, setup.stderr, review_wrote,
                      review_output, setup.identity.executor)))
+    if failure == "none" and role != "review" and snap1 == run.snap0 and _outside_changed(outside):
+        failure = "wrote_outside_cwd"
     commits = (git(setup.cwd, "rev-list", "--count", f"{run.head0}..{head1}")
                if run.head0 and head1 else "")
     files = (git(setup.cwd, "diff", "--name-only", f"{run.head0}..{head1}")
@@ -234,12 +252,16 @@ def _local_outcome(run, role, snap1):
                         commits, files)
 
 
-def _local_run_record(task, role, run, outcome):
+def _local_run_record(task, role, run, outcome, outside=None):
     """Build the run record of a finished local run, in the log's key order."""
     setup, identity, options = run.setup, run.setup.identity, run.setup.options
+    variant = model_variant(identity.model, role)
+    method = review_method(identity.family, role, options.review_method)
     rec = {
         "kind": "run", "id": setup.task_id, "project": setup.project,
         "task": task, "role": role, "executor": identity.executor, "model": identity.model,
+        **({"variant": variant} if variant else {}),
+        **({"review_method": method} if method else {}),
         "family": identity.family, "user_confirmed": bool(options.confirmed),
         "started": run.started, "duration_s": round(time.monotonic() - run.t0),
         "exit_code": run.p.returncode, "timed_out": run.timed_out,
@@ -250,8 +272,11 @@ def _local_run_record(task, role, run, outcome):
         "files_changed": len([f for f in outcome.files.splitlines() if f]),
         "dirty_before": run.dirty_before, "dirty_after": outcome.dirty_after,
         "uncommitted": outcome.uncommitted,
+        **({"outside_cwd": outside} if _outside_changed(outside) else {}),
         "card": str(Path(options.card).resolve()), "stdout": str(setup.stdout),
-        "stderr": str(setup.stderr), "attempt": setup.attempt, "prompt": str(setup.prompt),
+        "stderr": str(setup.stderr), "attempt": setup.attempt,
+        **({"pipeline_step": options.pipeline_step} if options.pipeline_step is not None else {}),
+        "prompt": str(setup.prompt),
         "access": setup.policy["access"], **setup.input_sizes,
         "orphans": setup.pending["orphans"],
     }
@@ -280,8 +305,12 @@ def _local_run_record(task, role, run, outcome):
 def _complete_local_run(task, role, run):
     """Write the record of a finished local run and keep the signal exit semantics."""
     checkpoint = _checkpoint_stopped_run(role, run)
-    outcome = _local_outcome(run, role, tree_snapshot(run.setup.cwd))
-    rec = _local_run_record(task, role, run, outcome)
+    snap1 = tree_snapshot(run.setup.cwd)
+    outside = None
+    if role != "review":
+        outside = outside_changes(run.outside0, outside_snapshot(run.setup.cwd), run.setup.cwd)
+    outcome = _local_outcome(run, role, snap1, outside)
+    rec = _local_run_record(task, role, run, outcome, outside)
     if checkpoint is not None:
         rec["checkpoint"] = checkpoint
     append(rec)

@@ -2,7 +2,7 @@ import dataclasses, json, os, re, subprocess, sys
 from pathlib import Path
 
 from delegate_lib.config import (
-    FORBIDDEN_ARGV_FLAGS, HOME,
+    FORBIDDEN_ARGV_FLAGS, HOME, model_with_variant,
 )
 from delegate_lib.core import (
     find, git_common_dir, is_within, unique_paths,
@@ -399,7 +399,8 @@ def build_argv(request):
         # element: the CLI has no stdin prompt, only "--file File to attach to
         # the message". The runner never passes an auto-approve flag.
         return guard_argv(
-            [find("opencode"), "run", "--standalone", "--archived", "-m", model, card],
+            [find("opencode"), "run", "--standalone", "--archived", "-m",
+             model_with_variant(model, role), card],
             executor)
     if executor == "claude":
         # The shape proven for external reviews in

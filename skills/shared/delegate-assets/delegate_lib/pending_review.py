@@ -38,7 +38,7 @@ from delegate_lib.review_routes import (
 )
 from delegate_lib.review_summary import (
     conclude, final_lines, fix_record, fix_step_lines, review_findings,
-    review_pipeline_fields, reviews_summary,
+    review_pipeline_fields, reviewer_ran_line, reviews_summary,
 )
 from delegate_lib.severity_data import (
     COUNTED,
@@ -146,15 +146,20 @@ def pending_route(a, ctx):
 def pending_run_step(ctx, request):
     """Run one step of a pending review and return its record."""
     profile, role, card = request.profile, request.role, request.card
-    number = ctx.p["attempts"] + len(ctx.attempts) + 1
-    rec = {"profile": profile, "role": role, "failure": "interrupted", "duration_s": 0}
+    # The steps continue the numbering of the pipeline that left the review
+    # pending; the run itself starts at attempt 1, as every pipeline step does.
+    step_number = ctx.p["attempts"] + len(ctx.attempts) + 1
+    rec = {"profile": profile, "role": role, "pipeline_step": step_number,
+           "failure": "interrupted", "duration_s": 0}
     ctx.attempts.append(rec)
     try:
         rec.update(execute_run(
             task_id=ctx.task_id, task=ctx.task, role=role, profile=profile, cwd=ctx.cwd,
-            card=card, out=str(ctx.attempt_root / f"{number}-{role}-{profile}"), project=ctx.project,
+            card=card, out=str(ctx.attempt_root / f"{step_number}-{role}-{profile}"),
+            project=ctx.project,
             timeout=(ctx.a.review_timeout or ctx.p["timeout"]) if role == "review" else ctx.executor_timeout,
-            wait_s=ctx.a.wait, confirmed=True, attempt=number, diff_range=request.diff_range,
+            wait_s=ctx.a.wait, confirmed=True, attempt=1, pipeline_step=step_number,
+            diff_range=request.diff_range,
             attachments=request.attachments, access_mode=ctx.p["access"], host=ctx.p["host"],
             idle_timeout=ctx.p["idle_timeout"], allow_claude_review=ctx.a.allow_claude_review,
             author_family=request.author_family or ctx.executor_family,
@@ -236,6 +241,10 @@ def pending_summary(ctx, c):
                            if rec.get(key) and Path(rec[key]).is_file())
         lines.append(f"- {rec['role']}: {rec['profile']} | {rec['duration_s']}s | "
                      f"{attempt_failure(rec)} | {paths}")
+        if rec is ctx.review_rec:
+            ran = reviewer_ran_line(rec)
+            if ran:
+                lines.append(ran)
     lines.append(f"- gate (before the wait): `{ctx.p['gate']}` | exit {ctx.p['gate_exit']}")
     lines += fix_step_lines(ctx.fix, ctx.p["gate"])
     lines = [" ".join(str(line).splitlines()) for line in lines]

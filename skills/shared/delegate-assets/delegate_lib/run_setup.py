@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 import subprocess
@@ -17,7 +17,8 @@ from delegate_lib.checkpoint import (
 from delegate_lib.config import (
     AGY_OPUS_MAX_INPUT_BYTES, ALIASES, ARGV_PROMPT_EXECUTORS, DEFAULT_IDLE_TIMEOUT_S, DEFAULT_TIMEOUT_S,
     EXECUTOR_FLAGS, HOME, MAX_ARG_BYTES, MAX_REVIEW_INPUT_BYTES, MODELS,
-    OVER_MODEL_CAP, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE, RESUME_SECTION, REVIEW_PROFILES,
+    OVER_MODEL_CAP, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE, RESUME_SECTION, REVIEW_CHECKS,
+    REVIEW_METHODS, REVIEW_PROFILES, model_variant, review_method,
 )
 from delegate_lib.core import (
     append, find_optional, git, in_peak, local_machine, now,
@@ -31,7 +32,7 @@ from delegate_lib.process import (
     ProcessTracker, ProgressWatch,
 )
 from delegate_lib.prompts import (
-    compose_prompt, fenced, read_severity_rubric,
+    DiffInput, compose_prompt, fenced, read_severity_rubric,
 )
 from delegate_lib.remote_run import (
     RemoteRunRequest, execute_remote_run,
@@ -54,6 +55,10 @@ class RunOptions:
     timeout: float = DEFAULT_TIMEOUT_S
     wait_s: float = 3600
     attempt: int = 1
+    pipeline_step: Optional[int] = None
+    # Which reviewed method this run uses; a pipeline's second pass asks for
+    # "second". Not a CLI flag of `run`.
+    review_method: str = "first"
     confirmed: bool = False
     allow_peak: bool = False
     diff_range: Optional[str] = None
@@ -140,6 +145,7 @@ class LocalRun:
     pending_return: bool = False
     pending_error: Optional[SlotTimeoutError] = None
     snap0: tuple = ()
+    outside0: dict = field(default_factory=dict)
     head0: str = ""
     dirty_before: bool = False
     started: str = ""
@@ -180,6 +186,9 @@ def _resolve_run_identity(role, options):
         family = "anthropic" if agy_claude_model(executor, model) else None
     if not executor or not model:
         sys.exit("delegate: give --profile, or both --executor and --model")
+    if executor == "opencode" and options.model and "#" in options.model:
+        usage_error("OpenCode takes no reasoning level in --model: the level of Muse is fixed "
+                    "(xhigh to review, high otherwise); pass the bare model name")
     check_model_allowed(role, executor, model, profile)
     check_claude_review(executor, role, options.allow_claude_review, options.author_family,
                         options.host)
@@ -198,16 +207,23 @@ def _prepare_run_paths(task, role, options, identity, prompt):
     policy = access_policy(AccessRequest(
         identity.executor, role, prompt.cwd, out_path,
         strict=options.access_mode == "strict"))
-    stdout, stderr, last_msg, prompt_path = run_output_paths(out_path, task_id, prompt.attempt)
+    stdout, stderr, last_msg, prompt_path = run_output_paths(
+        out_path, task_id, prompt.attempt, step=options.pipeline_step)
     prompt_path.write_text(prompt.card_content, encoding="utf-8")
     tracker = ProcessTracker()
     orphans = {"found": 0, "killed": 0, "sample": [],
                "tracked": False, "polls": 0, "method": tracker.method}
+    variant = model_variant(identity.model, role)
+    method = review_method(identity.family, role, options.review_method)
     # A refused input or a queue timeout has an audit record, but no child snapshot.
     pending = {
         "kind": "run", "id": task_id, "project": prompt.project, "task": task, "role": role,
-        "executor": identity.executor, "model": identity.model, "family": identity.family,
-        "attempt": prompt.attempt, "user_confirmed": bool(options.confirmed),
+        "executor": identity.executor, "model": identity.model,
+        **({"variant": variant} if variant else {}),
+        **({"review_method": method} if method else {}), "family": identity.family,
+        "attempt": prompt.attempt,
+        **({"pipeline_step": options.pipeline_step} if options.pipeline_step is not None else {}),
+        "user_confirmed": bool(options.confirmed),
         "duration_s": 0, "exit_code": None, "timed_out": False,
         "card": str(Path(options.card).resolve()), "prompt": str(prompt_path),
         "stdout": str(stdout), "stderr": str(stderr), "access": policy["access"],
@@ -293,19 +309,25 @@ def _prepare_local_run(setup):
 
 
 def _prepare_prompt(task_id, role, options, identity):
-    """Compose the card prompt, attach the review rubric or resume note, and check its size."""
+    """Compose the card prompt, attach the checks section and the review rubric
+    (or the resume note), and check its size."""
     cwd = str(Path(options.cwd).resolve())
     if (role == "review" and EXECUTOR_FLAGS.get(identity.executor, {}).get("requires_review_diff")
             and not options.diff_range):
         usage_error(f"{identity.executor} review requires --diff-range; the runner attaches the exact diff")
+    method = review_method(identity.family, role, options.review_method)
     card_content, input_sizes, input_failure = compose_prompt(
-        options.card, options.attachments, options.diff_range, cwd, options.diff_exclude)
+        options.card, options.attachments, DiffInput(options.diff_range, options.diff_exclude), cwd,
+        before_diff=REVIEW_METHODS[identity.family][method] if method else "")
     if role == "review" and not options.diff_range and "{{DIFF_RANGE}}" in Path(options.card).read_text(encoding="utf-8"):
         usage_error("review card contains {{DIFF_RANGE}} but no --diff-range was given; "
                     "pass --diff-range <base>...<head>")
     if role == "review":
-        # The reviewer answers the rubric's questions; the runner computes the severity.
-        card_content += "\n" + read_severity_rubric()
+        # The reviewer answers the rubric's questions; the runner computes the
+        # severity. The checks section goes immediately before the rubric, in
+        # every review prompt: a `run`, a `pipeline` review (first and
+        # follow-up) and `review-pending` all compose their prompt here.
+        card_content += "\n" + REVIEW_CHECKS + "\n" + read_severity_rubric()
         input_sizes["prompt_bytes"] = len(card_content.encode("utf-8"))
     top = git(cwd, "rev-parse", "--show-toplevel") or cwd
     project = options.project or Path(top).name
@@ -347,4 +369,4 @@ def _dispatch_remote(task, role, setup):
         options.wait_s, setup.attempt,
         options.confirmed, options.allow_peak, options.diff_range, options.attachments,
         options.access_mode, options.host, setup.prompt, setup.stdout, setup.stderr,
-        setup.last_msg))
+        setup.last_msg, options.pipeline_step, options.review_method))

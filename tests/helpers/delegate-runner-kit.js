@@ -90,6 +90,18 @@ stdin_file = os.environ.get("FAKE_STDIN_FILE")
 if stdin_file:
     pathlib.Path(stdin_file).write_text(stdin_content)
 
+# A pipeline step's prompt arrives as stdin (codex, agy, claude) or as one
+# argv element (opencode). A rule whose text the prompt carries overrides the
+# fake's answer, so a test can answer by what the runner asked.
+prompt_rules = os.environ.get("FAKE_PROMPT_RULES")
+if prompt_rules:
+    prompt_seen = stdin_content + "\\n" + " ".join(sys.argv)
+    for rule in json.loads(prompt_rules):
+        if rule.get("contains") and rule["contains"] in prompt_seen:
+            for key, value in rule.get("env", {}).items():
+                os.environ[key] = str(value)
+            break
+
 git_global_file = os.environ.get("FAKE_GIT_GLOBAL_FILE")
 if git_global_file:
     listed = subprocess.run(["git", "config", "--global", "--list"], capture_output=True, text=True)
@@ -98,6 +110,14 @@ if git_global_file:
         "exit": listed.returncode,
         "list": listed.stdout,
     }))
+
+pwd_seen = os.environ.get("FAKE_PWD_OUTPUT")
+if pwd_seen:
+    # What the executor believes its working directory is: the inherited PWD
+    # and the directory the kernel reports.
+    real_pwd = subprocess.run(["pwd", "-P"], capture_output=True, text=True).stdout.strip()
+    sys.stdout.write(f"PWD={os.environ.get('PWD')}\\nPWD_REAL={real_pwd}\\n")
+    sys.stdout.flush()
 
 out_text = os.environ.get("FAKE_STDOUT", "")
 if out_text:
@@ -163,6 +183,13 @@ if commit_rel:
     p.write_text("committed by fake\\n")
     subprocess.run(["git", "add", str(p)], check=True)
     subprocess.run(["git", "commit", "-m", "fake commit"], check=True)
+
+# Arbitrary git commands (argv lists) for the fake executor, in order. The
+# work-outside tests use this to create branches and worktrees elsewhere.
+git_cmds = os.environ.get("FAKE_GIT_CMDS")
+if git_cmds:
+    for command in json.loads(git_cmds):
+        subprocess.run(["git", *command], check=True)
 
 if os.environ.get("FAKE_PAUSE"):
     pathlib.Path(os.environ["ATOMIC_SKILLS_HOME"], "delegate", "PAUSED").touch()

@@ -41,6 +41,13 @@ const NEW_REVIEW = [
   'FINDINGS 6',
 ].join('\n') + '\n';
 const OLD_WRONG_TOTAL = 'R01 | medium | a.js:3 | issue | saw | fix\nTOTAL major=3 medium=0 minor=0\n';
+// The section every review prompt carries immediately before the rubric: the
+// reviewer runs the checks and writes one RAN line per command it ran.
+const CHECKS = [
+  '## Checks you run',
+  '',
+  "Before you answer, run the tests the author's card names (its \"How to check\" lines, or the test command of the area it touches) and any command that proves or disproves a finding. Before the `FINDINGS` line write one line for each command you ran, in this format: `RAN | <command> | <exit code and the line that shows the result>`. If your sandbox cannot run commands, or the card names no test, write one line `RAN none | <why>` instead. Never state that a test, a function or a file did not change without finding it in the file at HEAD by its line number.",
+].join('\n');
 // The follow-up review after the one fix round of NEW_REVIEW's only major.
 const FIXED_F02 = 'MAJOR F02 fixed | README.md:4 says --every now\nFINDINGS 0\n';
 
@@ -333,6 +340,82 @@ print(json.dumps([d.claude_limit(pathlib.Path(p)) for p in sys.argv[1:]]))`, fin
       assert.match(summary(), /^major \| F02 \| README\.md:4 \| /m);
       assert.deepEqual(summary().split('\n').filter((line) => line.includes('TOTAL major=')),
         ['- first review: TOTAL major=1 medium=2 minor=1', 'TOTAL major=0 medium=2 minor=1']);
+    });
+  });
+
+  describe('the checks a reviewer ran', () => {
+    const LONG = 'node scripts/check.js --path ' + 'a'.repeat(240);
+
+    it('puts the checks section once, before the rubric, in a standalone review prompt', () => {
+      const res = runDelegate(reviewArgs(), baseEnv);
+      assert.equal(res.status, 0, res.stderr);
+      const prompt = readFileSync(lastRun().prompt, 'utf8');
+      assert.equal(prompt.split(CHECKS).length - 1, 1, 'the section appears once');
+      assert.ok(prompt.indexOf(CHECKS) < prompt.indexOf(RUBRIC.trimEnd()),
+        'the section goes immediately before the rubric');
+      assert.ok(prompt.trimEnd().endsWith(`${CHECKS}\n\n${RUBRIC.trimEnd()}`),
+        'nothing sits between the checks section and the rubric');
+      assert.ok(prompt.trimEnd().endsWith(RUBRIC.trimEnd()));
+    });
+
+    it('puts the checks section once, before the rubric, in a pipeline review prompt', () => {
+      const res = runDelegate(pipelineArgs(),
+        steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, reviewStep(CLEAN)]));
+      assert.equal(res.status, 0, res.stderr);
+      const reviewRun = readLogRecords(atomicHome).find((r) => r.kind === 'run' && r.role === 'review');
+      const prompt = readFileSync(reviewRun.prompt, 'utf8');
+      assert.equal(prompt.split(CHECKS).length - 1, 1, 'the section appears once');
+      assert.ok(prompt.indexOf(CHECKS) < prompt.indexOf(RUBRIC.trimEnd()));
+      assert.ok(prompt.trimEnd().endsWith(`${CHECKS}\n\n${RUBRIC.trimEnd()}`),
+        'nothing sits between the checks section and the rubric');
+      assert.ok(prompt.trimEnd().endsWith(RUBRIC.trimEnd()));
+    });
+
+    it('leaves the checks section out of an implement prompt', () => {
+      const res = runDelegate(implementArgs(), baseEnv);
+      assert.equal(res.status, 0, res.stderr);
+      assert.ok(!readFileSync(lastRun().prompt, 'utf8').includes('## Checks you run'));
+    });
+
+    it('records the commands a reviewer says it ran and counts them in the summary', () => {
+      const answer = [
+        'RAN | npm run test:delegate | exit 0, 231 tests pass',
+        `**RAN** | ${LONG} | exit 1, one failure`,
+        'FINDINGS 0',
+      ].join('\n') + '\n';
+      const res = runDelegate(pipelineArgs(),
+        steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, reviewStep(answer)]));
+      assert.equal(res.status, 0, res.stderr);
+      const reviewRun = readLogRecords(atomicHome).find((r) => r.kind === 'run' && r.role === 'review');
+      assert.equal(reviewRun.failure, 'none');
+      assert.deepEqual(reviewRun.review_ran, ['npm run test:delegate', LONG.slice(0, 200)]);
+      assert.equal(reviewRun.review_ran_none, undefined);
+      const lines = summary().trimEnd().split('\n');
+      const reviewIndex = lines.findIndex((line) => line.startsWith('- review: '));
+      assert.ok(reviewIndex >= 0, summary());
+      assert.equal(lines[reviewIndex + 1], '- reviewer ran: 2 commands');
+    });
+
+    it('records why a reviewer ran nothing', () => {
+      const res = runDelegate(pipelineArgs(),
+        steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, reviewStep('RAN none | read-only sandbox\nFINDINGS 0\n')]));
+      assert.equal(res.status, 0, res.stderr);
+      const reviewRun = readLogRecords(atomicHome).find((r) => r.kind === 'run' && r.role === 'review');
+      assert.equal(reviewRun.failure, 'none');
+      assert.deepEqual(reviewRun.review_ran, []);
+      assert.equal(reviewRun.review_ran_none, 'read-only sandbox');
+      assert.match(summary(), /^- reviewer ran: none \(read-only sandbox\)$/m);
+    });
+
+    it('records no commands and says not reported when the answer has no RAN line', () => {
+      const res = runDelegate(pipelineArgs(),
+        steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, reviewStep(CLEAN)]));
+      assert.equal(res.status, 0, res.stderr);
+      const reviewRun = readLogRecords(atomicHome).find((r) => r.kind === 'run' && r.role === 'review');
+      assert.equal(reviewRun.failure, 'none');
+      assert.equal(reviewRun.review_ran, null);
+      assert.equal(reviewRun.review_ran_none, undefined);
+      assert.match(summary(), /^- reviewer ran: not reported$/m);
     });
   });
 });

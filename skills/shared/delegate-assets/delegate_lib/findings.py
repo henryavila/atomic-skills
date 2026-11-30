@@ -1,6 +1,11 @@
+import re
+
 from delegate_lib.severity_data import (
     ANOTHER_FINDING, ANSWER_RE, A_QUOTE, COUNTED, FINDINGS_RE,
-    FINDING_ID_RE, FINDING_LINE_RE, QUOTE_MARKS, SEVERITY_RUBRIC, TOTAL_RE,
+    FINDING_ID_RE, FINDING_LINE_RE, QUOTE_MARKS, RAN_LINE_RE, SEVERITY_RUBRIC, TOTAL_RE,
+)
+from delegate_lib.config import (
+    RAN_COMMAND_CHARS,
 )
 
 
@@ -193,6 +198,58 @@ def reviewer_finding(fid, parts, line):
     return finding, line
 
 
+def parse_ran(lines):
+    """(commands, why) from the answer's `RAN` lines: the commands the reviewer
+    says it ran, each cut at RAN_COMMAND_CHARS, and the reason a `RAN none`
+    line gives. commands is None when the answer has no `RAN` line at all,
+    which is not a failure: it only says the reviewer reported nothing."""
+    commands, why = None, None
+    for line in lines:
+        match = RAN_LINE_RE.match(line)
+        if not match:
+            continue
+        if commands is None:
+            commands = []
+        if match.group(1):
+            why = why or match.group(2).strip()
+            continue
+        command = match.group(2).split("|")[0].strip()
+        if command:
+            commands.append(command[:RAN_COMMAND_CHARS])
+    return commands, why
+
+
+def finding_lines(text):
+    """(id, raw line) of each finding line of an answer, in order, read with the
+    same pattern parse_review uses (never a second reading of the format)."""
+    found = []
+    for line in text.splitlines():
+        match = FINDING_LINE_RE.match(line)
+        if match:
+            found.append((match.group(1), line))
+    return found
+
+
+def ran_lines(text):
+    """The raw `RAN` lines of an answer, in order."""
+    return [line for line in text.splitlines() if RAN_LINE_RE.match(line)]
+
+
+def renumber_finding_line(line, new_id):
+    """A finding line with `new_id` in place of the id it carries, its leading
+    decoration kept."""
+    match = FINDING_LINE_RE.match(line)
+    if not match:
+        return line
+    return line[:match.start(1)] + new_id + line[match.end(1):]
+
+
+def rename_dup(line, old_id, new_id):
+    """A finding line whose `dup=` answer names `old_id` now naming `new_id`."""
+    return re.sub(r"(?<!\w)(dup\s*=\s*)" + re.escape(old_id) + r"(?!\w)",
+                  lambda match: match.group(1) + new_id, line)
+
+
 def parse_review(text):
     """The runner's reading of a reviewer's answer.
 
@@ -250,12 +307,14 @@ def parse_review(text):
     # FINDINGS above 0 with no finding line the runner can read is not a clean
     # review: it is incomplete, like an answer without its closing line.
     complete = (marks[-1] == 0 or bool(rows)) if marks else bool(totals)
+    ran, ran_none = parse_ran(lines)
     review: dict[str, object] = {
         "severity_source": "computed" if computed else "reviewer",
         "complete": complete,
         "findings": findings, "counts": counts, "findings_mismatch": mismatch,
         "summary_lines": summary,
         "total_line": "TOTAL major={major} medium={medium} minor={minor}".format(**counts),
+        "ran": ran, "ran_none": ran_none,
     }
     if mismatch:
         review["findings_claimed"] = claimed
