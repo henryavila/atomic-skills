@@ -127,8 +127,11 @@ describe('delegate.py workstream store', () => {
     });
 
     const touched = git(repoDir, 'show', '--name-only', '--format=', 'HEAD')
-      .split('\n').filter(Boolean);
-    assert.deepEqual(touched, [`.atomic-skills/workstreams/WS1/events/${names[0]}`]);
+      .split('\n').filter(Boolean).sort();
+    assert.deepEqual(touched, [
+      '.atomic-skills/workstreams/WS1/STATUS.md',
+      `.atomic-skills/workstreams/WS1/events/${names[0]}`,
+    ]);
 
     const porcelain = git(repoDir, 'status', '--porcelain').split('\n');
     assert.ok(porcelain.includes('M README.md'));
@@ -244,8 +247,11 @@ describe('delegate.py workstream store', () => {
     assert.equal(readFileSync(join(wsFolder('WS1'), 'cards', 'C1.review.md'), 'utf8'),
       '# review body\n');
     const lastAdd = git(repoDir, 'show', '--name-only', '--format=', 'HEAD')
-      .split('\n').filter(Boolean);
-    assert.deepEqual(lastAdd, [`.atomic-skills/workstreams/WS1/events/${eventNames('WS1').pop()}`]);
+      .split('\n').filter(Boolean).sort();
+    assert.deepEqual(lastAdd, [
+      '.atomic-skills/workstreams/WS1/STATUS.md',
+      `.atomic-skills/workstreams/WS1/events/${eventNames('WS1').pop()}`,
+    ]);
     const c1EventName = eventNames('WS1').find((name) => {
       const event = readEvent('WS1', name);
       return event.type === 'item_created' && event.data.item.id === 'C1';
@@ -262,9 +268,12 @@ describe('delegate.py workstream store', () => {
     const text = ws(['status', '--workstream', 'WS1']);
     assert.equal(text.status, 0, text.stderr);
     const lines = text.stdout.trim().split('\n');
-    assert.equal(lines.length, 6);
-    assert.equal(lines[0], 'IN1\tinbox\tnew tip');
-    assert.equal(lines[5], 'O1\toperator_task\tsign the form');
+    assert.equal(lines[0], 'goal: ship it');
+    assert.equal(lines[1], 'done-when: tests pass');
+    assert.equal(lines[2], 'IN1\tinbox\tnew tip\tuntriaged');
+    assert.equal(lines[7], 'O1\toperator_task\tsign the form\topen');
+    assert.match(lines[8], /^untriaged messages: /);
+    assert.match(lines[9], /^skipped events: 0/);
   });
 
   it('each invalid item exits 2 and writes no event and no commit', () => {
