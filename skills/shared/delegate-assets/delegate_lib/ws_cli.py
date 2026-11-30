@@ -484,10 +484,8 @@ def cmd_advance(a):
     print("advanced %s: %s %s" % (a.item, step, result))
 
 
-def add_workstream_parser(sub):
-    workstream = sub.add_parser("workstream")
-    commands = workstream.add_subparsers(dest="workstream_cmd", required=True)
-
+def _add_definition_parsers(commands):
+    """Register `init` and `add`, the two commands that define the workstream."""
     init = commands.add_parser("init")
     init.add_argument("id")
     init.add_argument("--goal", required=True)
@@ -526,6 +524,13 @@ def add_workstream_parser(sub):
     add.add_argument("--condition")
     add.add_argument("--text")
     add.set_defaults(f=cmd_add)
+
+
+def add_workstream_parser(sub):
+    workstream = sub.add_parser("workstream")
+    commands = workstream.add_subparsers(dest="workstream_cmd", required=True)
+
+    _add_definition_parsers(commands)
 
     status = commands.add_parser("status")
     status.add_argument("--workstream")
