@@ -214,7 +214,9 @@ Every command that changes an item takes `--workstream <id>`; an unregistered id
 | `python3 {{ASSETS_PATH}}/delegate.py workstream close [--workstream <id>]` | Closes the workstream; exits 1 and names them while an item is open or an inbox message is untriaged. |
 
 A card names a map card with `--milestone-card <id>`: the runner reads `git show <integration-ref>:.atomic-skills/marcos.json` and
-takes its `deps` instead of `--deps`. When the map cannot be read, the item stays `blocked` and its line says `milestone map unreadable`.
+takes its `deps` instead of `--deps`. `workstream add` refuses (exit 2) a map it cannot read, a card missing from it, and
+`--deps` together with `--milestone-card`. When the map cannot be read, the item stays `blocked` and its line says
+`milestone map unreadable`. A commit subject integrates a card by the same rule as `progress`: an id with a hyphen ignores case.
 
 The explicit `pipeline` and `run`, called without `--workstream`, refuse to launch (exit 2) when `ATOMIC_SKILLS_SESSION` names a session bound to an open workstream of the repository of `--cwd`, and print the `workstream add card` and `pipeline --workstream` forms; an unbound session in a repository with an open workstream runs and gets one warning line naming it; a repository with no open workstream prints nothing. `run --role review` and `review-pending` are never refused.
 

@@ -26,8 +26,8 @@ import time
 from pathlib import Path
 
 # The card match lives beside the workstream so both read the same rule. In the
-# repository it is one level up, in `delegate-assets`; an installed tree has it
-# beside this script. The failure names both places instead of a traceback.
+# repository `delegate_lib` is in the sibling `delegate-assets`; an installed
+# tree flattens the groups, so it is beside this script. The error names both.
 _HERE = Path(__file__).resolve().parent
 for _candidate in (_HERE, _HERE.parent / "delegate-assets"):
     if (_candidate / "delegate_lib" / "card_match.py").is_file():

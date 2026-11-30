@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A body of work keeps its open items in a workstream.** The `workstream`
   commands record every demand, decision and wait in files under the repository;
   a card shows its pull request and CI state, `workstream next` prints the next
-  action, and `workstream advance` runs the next mechanical step.
+  action, and `workstream advance` runs the next mechanical step. A card id with
+  a hyphen is now matched in commit subjects without regard to case.
 - **A workstream card can point to a milestone map card.** `--milestone-card`
   takes its dependencies and integration from `.atomic-skills/marcos.json`.
 - **The runner enforces the batch limits.** `pipeline` refuses a card that would
