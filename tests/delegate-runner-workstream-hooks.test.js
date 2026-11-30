@@ -1,7 +1,9 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -282,6 +284,75 @@ describe('delegate.py workstream hook and bind', () => {
       data: { ids: ['pending:T1'], to: { no_demand: true } },
     }));
     assert.equal(hook('Stop').stdout, '');
+  });
+
+  it('triage accepts exactly the pending key Stop printed, and then Stop is silent', () => {
+    init('WS');
+    const pendingDir = join(atomicHome, 'delegate', 'pending', 'repo');
+    mkdirSync(pendingDir, { recursive: true });
+    writeFileSync(join(pendingDir, 'T1.json'), JSON.stringify({
+      id: 'T1', project: 'repo', cwd: repoDir,
+    }));
+    const reason = stopReason(hook('Stop'));
+    const found = reason.match(/pending:[A-Za-z0-9._-]+/);
+    assert.ok(found, reason);
+    assert.equal(found[0], 'pending:T1');
+    assert.ok(reason.includes('workstream triage <ids...> --no-demand'), reason);
+
+    ok(['triage', found[0], '--no-demand']);
+    assert.equal(hook('Stop').stdout, '');
+    assert.deepEqual(statusJson('WS').loose_ends, []);
+  });
+
+  function installGitLogger() {
+    const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const binDir = join(root, 'fake-bin');
+    const logPath = join(root, 'git-calls.log');
+    mkdirSync(binDir, { recursive: true });
+    const script = join(binDir, 'git');
+    writeFileSync(script, `#!/bin/sh\nprintf '%s\\n' "$*" >> "$FAKE_GIT_LOG"\nexec "${realGit}" "$@"\n`);
+    chmodSync(script, 0o755);
+    return {
+      logPath,
+      env: { PATH: `${binDir}:${process.env.PATH || '/usr/bin:/bin'}`, FAKE_GIT_LOG: logPath },
+    };
+  }
+
+  function gitCalls(logPath) {
+    return readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean);
+  }
+
+  function assertOnlyRepoDiscovery(logPath) {
+    const lines = gitCalls(logPath);
+    assert.ok(lines.length > 0, 'the hook asked git where the repository is');
+    for (const line of lines) {
+      const args = line.split(' ');
+      assert.equal(args[0], '-C', line);
+      assert.ok(['rev-parse', 'remote'].includes(args[2]), `unexpected git call: ${line}`);
+    }
+    return lines;
+  }
+
+  it('Stop, and any hook outside a workstream, makes no git call beyond finding the repository', () => {
+    init('WS');
+    const logger = installGitLogger();
+    const stop = hook('Stop', {}, logger.env);
+    assert.equal(stop.status, 0, stop.stderr);
+    assert.equal(stop.stdout, '');
+    assertOnlyRepoDiscovery(logger.logPath);
+
+    const emptyRepo = join(root, 'empty-hook-repo');
+    mkdirSync(emptyRepo);
+    initGitRepo(emptyRepo);
+    rmSync(logger.logPath, { force: true });
+    for (const [event, extra] of [['SessionStart', { source: 'startup' }],
+      ['UserPromptSubmit', { prompt: 'nobody' }], ['Stop', {}]]) {
+      const res = runDelegate(['workstream', 'hook'], { ...baseEnv, ...logger.env }, emptyRepo,
+        JSON.stringify({ hook_event_name: event, session_id: 's', cwd: emptyRepo, ...extra }));
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(res.stdout, '');
+    }
+    assertOnlyRepoDiscovery(logger.logPath);
   });
 
   it('truncates each message to 80 characters in the Stop reason', () => {
