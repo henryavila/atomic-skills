@@ -192,7 +192,7 @@ The rule of use: at the start of a turn, and after every action, run
 `python3 {{ASSETS_PATH}}/delegate.py workstream next` and do what it prints.
 Register every new demand with `workstream add` instead of keeping it in mind, and never end a turn with `inbox` items untriaged.
 
-Every command that changes an item takes `--workstream <id>`; an unregistered id, or several open and none named, is refused.
+`--workstream <id>` names the workstream for `add`, `card`, `triage`, `decide`, `approve`, `done`, `drop`, `status`, `next`, `advance`, `wait-ci` and `close`; `init` and `bind` take the id as an argument, and `hook` takes none. An unregistered id, or several open and none named, is refused.
 
 | Command | What it does, and what it refuses |
 | --- | --- |
