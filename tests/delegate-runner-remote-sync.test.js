@@ -612,6 +612,34 @@ except delegate.RemoteError as exc:
     }
   }
 
+  it('runs a Muse review on --host at the xhigh level', async () => {
+    const museReviewCard = join(root, 'muse-review-card.md');
+    writeFileSync(museReviewCard, '# Review REMOTE-MUSE\nReview the work.\n');
+    const ready = join(root, 'muse-review-ready');
+    const release = join(root, 'muse-review-release');
+    const args = ['run', '--id', 'RMT-MUSE', '--task', 'remote muse review',
+      '--role', 'review', '--profile', 'muse-review', '--author-family', 'deepseek',
+      '--cwd', repoDir, '--card', museReviewCard, '--out', outDir,
+      '--confirmed', '--host', 'devbox'];
+    const child = spawnDelegate(args, remoteEnv({
+      FAKE_READY_FILE: ready,
+      FAKE_WAIT_FILE: release,
+    }));
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    await waitFor(() => existsSync(ready), 30000, 'remote muse review executor ready');
+    const scripts = findFiles(remote.root, file => file.endsWith('/run/exec.sh'));
+    assert.equal(scripts.length, 1, scripts.join(','));
+    const script = readFileSync(scripts[0], 'utf8');
+    assert.match(script, /-m '?opencode-go\/muse-spark-1\.3-contributor#xhigh'? "\$PROMPT"/);
+    writeFileSync(release, 'go\n');
+    const status = await new Promise(resolve => child.on('exit', resolve));
+    assert.equal(status, 0, stderr);
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(rec.model, 'opencode-go/muse-spark-1.3-contributor');
+    assert.equal(rec.variant, 'xhigh');
+  });
+
   it('profiles --host shows which executors are ready there', () => {
     const res = runDelegate(['profiles', '--host', 'devbox'], baseEnv);
     assert.equal(res.status, 0, res.stderr);

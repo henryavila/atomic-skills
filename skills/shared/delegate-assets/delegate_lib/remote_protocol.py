@@ -8,7 +8,7 @@ from delegate_lib.access import (
 )
 from delegate_lib.config import (
     REMOTE_BASE_DEFAULT, REMOTE_BASE_PLACEHOLDER, REMOTE_INTEGRATION_IDS, REMOTE_POLICY_ROOT,
-    REMOTE_RESULT_PREFIX, REMOTE_RUN_MARKER, REMOTE_WORK_MARKER,
+    REMOTE_RESULT_PREFIX, REMOTE_RUN_MARKER, REMOTE_WORK_MARKER, model_with_variant,
 )
 from delegate_lib.core import (
     append, git, now,
@@ -186,7 +186,8 @@ def remote_exec_script(executor, model, role, policy):
             lines.append(f'export {key}="${{{name}}}"')
         lines.append('PROMPT=$(cat "$R/run/prompt.md"; printf x)')
         lines.append('PROMPT=${PROMPT%x}')
-        argv = ["opencode", "run", "--standalone", "--archived", "-m", model]
+        argv = ["opencode", "run", "--standalone", "--archived", "-m",
+                model_with_variant(model, role)]
         guard_argv(argv, executor)
         lines.append("exec " + " ".join(shlex.quote(arg) for arg in argv) + ' "$PROMPT"')
     elif executor == "agy":

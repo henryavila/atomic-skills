@@ -9,6 +9,9 @@ FINDINGS_RE = re.compile(r"^[ \t`*]*FINDINGS (\d+)[ \t`*]*$")
 # `F01 |`, `- F01 |`, `**F01** |`, `` `F01` | ``.
 FINDING_LINE_RE = re.compile(r"^\W*([FR]\d+)[\s`*_]*\|(.*)$")
 FINDING_ID_RE = re.compile(r"[FR]\d+")
+# The line where the reviewer says what it ran, with the same tolerance for
+# markdown decoration: `RAN | <command> | <result>`, or `RAN none | <why>`.
+RAN_LINE_RE = re.compile(r"^\W*RAN[\s`*_]*(none)?[\s`*_]*\|(.*)$")
 
 # severity-rubric.md, the file every review prompt ends with, as data. The
 # reviewer never writes a severity: it answers six questions per finding and

@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple, Optional
 import argparse
 import re
 import subprocess
@@ -10,6 +10,12 @@ from delegate_lib.core import (
 
 if TYPE_CHECKING:
     from delegate import severity_rubric_path
+
+
+class DiffInput(NamedTuple):
+    """The diff to attach: its git range and the pathspecs left out of it."""
+    range: Optional[str] = None
+    exclude: Optional[list] = None
 
 
 def fenced(content):
@@ -36,8 +42,9 @@ def diff_exclude_arg(text):
     return text
 
 
-def compose_prompt(card, attachments, diff_range, cwd, diff_exclude=None):
+def compose_prompt(card, attachments, diff, cwd, before_diff=""):
     content = Path(card).read_text(encoding="utf-8")
+    diff_range, diff_exclude = diff.range, diff.exclude
     if diff_range:
         # Standalone runs get the same placeholder substitution as pipeline.
         content = content.replace("{{DIFF_RANGE}}", diff_range)
@@ -49,6 +56,11 @@ def compose_prompt(card, attachments, diff_range, cwd, diff_exclude=None):
         attached.append(path.name)
         attached_bytes += len(attachment.encode("utf-8"))
         content += f"\n## Attached: {path.name}\n" + fenced(attachment)
+    if before_diff:
+        # A review method sits after the attachments and before the diff; with
+        # no diff it ends the card, where the checks section and the rubric
+        # follow.
+        content += "\n" + before_diff
     diff_bytes = 0
     diff_decoded_replaced = False
     failure = None

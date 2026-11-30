@@ -269,6 +269,59 @@ spec.loader.exec_module(d)
     assert.ok(typeof pipeRec.duration_s === 'number');
   });
 
+  it('pipeline steps name their output files as steps, not as attempts', () => {
+    function walkFiles(dir) {
+      return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const path = join(dir, entry.name);
+        return entry.isDirectory() ? walkFiles(path) : [path];
+      });
+    }
+    const res = runDelegate(pipelineArgs(), steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]));
+    assert.equal(res.status, 0, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    const execRec = recs.find((r) => r.kind === 'run' && r.role === 'implement');
+    const reviewRec = recs.find((r) => r.kind === 'run' && r.role === 'review');
+    assert.equal(execRec.pipeline_step, 1);
+    assert.equal(execRec.attempt, 1);
+    assert.match(execRec.stdout, /R1\.step1\.out\.md$/);
+    assert.ok(existsSync(execRec.stdout));
+    assert.equal(reviewRec.pipeline_step, 2);
+    assert.equal(reviewRec.attempt, 1);
+    assert.match(reviewRec.stdout, /R1\.step2\.out\.md$/);
+    assert.ok(existsSync(reviewRec.stdout));
+    const names = walkFiles(outDir).map((path) => path.split('/').pop());
+    assert.ok(names.length > 0, 'the pipeline wrote no output file');
+    for (const name of names) assert.doesNotMatch(name, /attempt/, name);
+  });
+
+  it('pipeline keeps pipeline_step on a step refused for an oversized prompt', () => {
+    writeFileSync(cardPath, 'c'.repeat(140000));
+    const res = runDelegate(pipelineArgs(), baseEnv);
+    assert.equal(res.status, 1, res.stderr);
+    const runs = readLogRecords(atomicHome).filter((r) => r.kind === 'run');
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].failure, 'input_too_large');
+    assert.equal(runs[0].pipeline_step, 1);
+  });
+
+  it('pipeline keeps pipeline_step on a step refused for an incompatible CLI', () => {
+    const res = runDelegate(pipelineArgs(), { ...baseEnv, FAKE_OPENCODE_VERSION: '1.19.6' });
+    assert.equal(res.status, 1, res.stderr);
+    const runs = readLogRecords(atomicHome).filter((r) => r.kind === 'run');
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].failure, 'cli_incompatible');
+    assert.equal(runs[0].pipeline_step, 1);
+  });
+
+  it('pipeline keeps pipeline_step on a step that never got a slot', () => {
+    const res = runDelegate(pipelineArgs(['--wait', '0']), { ...baseEnv, DELEGATE_MAX_OPENCODE: '0' });
+    assert.equal(res.status, 1, res.stderr);
+    const runs = readLogRecords(atomicHome).filter((r) => r.kind === 'run');
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].failure, 'slot_timeout');
+    assert.equal(runs[0].pipeline_step, 1);
+  });
+
   it('pipeline route fallback: first profile hits provider limit, second succeeds', () => {
     writeFileSync(
       join(seqDir, 'step_0.json'),
@@ -773,12 +826,200 @@ spec.loader.exec_module(d)
     assert.equal(res.status, 0, res.stderr);
     const recs = readLogRecords(atomicHome);
     const revRecs = recs.filter((r) => r.role === 'review');
-    assert.equal(revRecs.length, 1);
+    // A Muse reviewer runs its two methods: the first pass, then the second.
+    assert.equal(revRecs.length, 2);
     assert.equal(revRecs[0].family, 'meta');
     assert.equal(revRecs[0].model, 'opencode-go/muse-spark-1.3-contributor');
+    assert.equal(revRecs[0].review_method, 'first');
+    assert.equal(revRecs[1].review_method, 'second');
     const pipeRec = recs.find((r) => r.kind === 'pipeline');
     assert.equal(pipeRec.reviewer_profile, 'muse-review');
     assert.equal(pipeRec.outcome, 'reviewed');
+    assert.equal(pipeRec.review_passes, 2);
+  });
+
+  // DG-12: the reviewer of a family with a `second` method reviews twice and
+  // the pipeline reads the merged answer. The fake answers by prompt content:
+  // a rule whose text the prompt carries replaces the fake's output.
+  const METHOD_FIRST_TEXT = '## Method — follow it in this order and write each step in the report';
+  const METHOD_SECOND_TEXT = '## Two passes — write both in the report';
+  const FIRST_PASS_ANSWER = [
+    'F01 | feature.txt:1 | origin=diff | dup=none | card=none | kind=test-gap | reach=- | proof=shown | the test proves nothing',
+    'RAN | node --test tests/first.test.js | exit 0',
+    'FINDINGS 1',
+  ].join('\n') + '\n';
+  function musePipelineArgs() {
+    return ['pipeline', '--id', 'R1', '--task', 'second pass', '--role', 'implement',
+      '--cwd', repoDir, '--card', cardPath, '--route', 'flash', '--gate', 'true',
+      '--review-card', reviewCardPath, '--review-route', 'muse', '--out', outDir, '--confirmed'];
+  }
+  function promptRules(rules) {
+    return JSON.stringify(rules);
+  }
+  function mergedReviewFile() {
+    const stack = [outDir];
+    while (stack.length) {
+      const dir = stack.pop();
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) stack.push(path);
+        else if (entry.name === 'review-merged.md') return path;
+      }
+    }
+    return null;
+  }
+
+  it('pipeline merges a second Muse pass and a merged major opens the fix round', () => {
+    const secondAnswer = [
+      'H1 | feature.txt:1 | maybe the rule is not enforced',
+      'H1 CONFIRMED | feature.txt:1',
+      'F01 | feature.txt:1 | origin=diff | dup=none | card=none | kind=doc-false | reach=- | proof=shown | same place as the first pass',
+      'F02 | feature.txt:2 | origin=diff | dup=none | card=none | kind=behaviour | reach=normal | proof=shown | only the second pass saw this',
+      'RAN | node --test tests/second.test.js | exit 1',
+      'FINDINGS 2',
+    ].join('\n') + '\n';
+    const followUp = 'MAJOR F02 fixed | feature.txt:2 now checks it\nFINDINGS 0\n';
+    const env = {
+      ...steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}, {}, { FAKE_COMMIT_FILE: 'fix.txt' }, {}]),
+      FAKE_PROMPT_RULES: promptRules([
+        { contains: 'Follow-up review', env: { FAKE_STDOUT: followUp, FAKE_LAST_MESSAGE: followUp } },
+        { contains: METHOD_SECOND_TEXT, env: { FAKE_STDOUT: secondAnswer, FAKE_LAST_MESSAGE: secondAnswer } },
+        { contains: METHOD_FIRST_TEXT, env: { FAKE_STDOUT: FIRST_PASS_ANSWER, FAKE_LAST_MESSAGE: FIRST_PASS_ANSWER } },
+      ]),
+    };
+    const res = runDelegate(musePipelineArgs(), env);
+    assert.equal(res.status, 0, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    const reviews = recs.filter((r) => r.kind === 'run' && r.role === 'review');
+    assert.equal(reviews.length, 3, 'first pass, second pass and the follow-up review');
+    const [first, second, followUpRec] = reviews;
+    assert.equal(first.review_method, 'first');
+    assert.equal(second.review_method, 'second');
+    assert.equal(followUpRec.review_method, 'first');
+    const firstPrompt = readFileSync(first.prompt, 'utf8');
+    const secondPrompt = readFileSync(second.prompt, 'utf8');
+    assert.ok(firstPrompt.includes(METHOD_FIRST_TEXT));
+    assert.equal(firstPrompt.includes(METHOD_SECOND_TEXT), false);
+    assert.ok(secondPrompt.includes(METHOD_SECOND_TEXT), 'the second pass gets text B');
+    assert.equal(secondPrompt.includes(METHOD_FIRST_TEXT), false, 'and not text A');
+    // The same profile, card, diff range and attachments for both passes.
+    assert.equal(second.model, first.model);
+    assert.equal(second.pipeline_step, 3);
+    assert.equal(second.card, first.card);
+    assert.deepEqual(second.attached, first.attached);
+    const diffRange = (prompt) => (prompt.match(/^## Diff .*$/m) || [''])[0];
+    assert.deepEqual(diffRange(secondPrompt), diffRange(firstPrompt));
+
+    const merged = readFileSync(mergedReviewFile(), 'utf8');
+    const findingLines = merged.split('\n').filter((line) => /^F\d+ \|/.test(line));
+    assert.deepEqual(findingLines.map((line) => line.split(' |')[0]), ['F01', 'F02']);
+    assert.match(merged, /^F02 \| feature\.txt:2 /m);
+    assert.match(merged, /^RAN \| node --test tests\/first\.test\.js \| exit 0$/m);
+    assert.match(merged, /^RAN \| node --test tests\/second\.test\.js \| exit 1$/m);
+    assert.match(merged, /^FINDINGS 2$/m);
+
+    const pipeRec = recs.at(-1);
+    assert.equal(pipeRec.review_passes, 2);
+    assert.equal(pipeRec.outcome, 'fixed');
+    assert.deepEqual(pipeRec.first_findings, { major: 1, medium: 1, minor: 0 });
+    assert.equal(pipeRec.fix_round.state, 'reviewed');
+    assert.ok(readFileSync(pipeRec.fix_round.card, 'utf8').includes('F02'),
+      'the major found only by the second pass opens the fix round');
+    assert.match(summary(), /^- second review pass: 1 finding\(s\) added, 1 left out as repeated$/m);
+  });
+
+  it('pipeline keeps the first Muse answer alone when the second pass fails', () => {
+    const env = {
+      ...steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}, {}]),
+      FAKE_PROMPT_RULES: promptRules([
+        { contains: METHOD_FIRST_TEXT, env: { FAKE_STDOUT: FIRST_PASS_ANSWER, FAKE_LAST_MESSAGE: FIRST_PASS_ANSWER } },
+        { contains: METHOD_SECOND_TEXT, env: { FAKE_EXIT: '1', FAKE_STDERR: 'Error: 5 hour usage limit reached\n' } },
+      ]),
+    };
+    const res = runDelegate(musePipelineArgs(), env);
+    assert.equal(res.status, 0, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    const reviews = recs.filter((r) => r.kind === 'run' && r.role === 'review');
+    assert.equal(reviews.length, 2);
+    assert.equal(reviews[1].failure, 'provider_limit');
+    assert.equal(mergedReviewFile(), null);
+    const pipeRec = recs.at(-1);
+    assert.equal(pipeRec.outcome, 'reviewed');
+    assert.equal(pipeRec.review_passes, 1);
+    assert.deepEqual(pipeRec.findings, { major: 0, medium: 1, minor: 0 });
+    assert.match(summary(), /^- second review pass: provider_limit$/m);
+  });
+
+  it('pipeline runs one review and takes no review_passes key for another family', () => {
+    const res = runDelegate(pipelineArgs(), steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]));
+    assert.equal(res.status, 0, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    assert.equal(recs.filter((r) => r.kind === 'run' && r.role === 'review').length, 1);
+    const pipeRec = recs.at(-1);
+    assert.equal(pipeRec.reviewer_profile, 'codex-review');
+    assert.equal('review_passes' in pipeRec, false);
+    assert.doesNotMatch(summary(), /second review pass/);
+  });
+
+  it('pipeline renumbers a second-pass finding and the dup that names it', () => {
+    const firstAnswer = [
+      'F01 | alpha.txt:1 | origin=diff | dup=none | card=none | kind=test-gap | reach=- | proof=shown | first',
+      'FINDINGS 1',
+    ].join('\n') + '\n';
+    const secondAnswer = [
+      'F01 | beta.txt:1 | origin=diff | dup=none | card=none | kind=style | reach=- | proof=shown | new place',
+      'F02 | gamma.txt:1 | origin=diff | dup=F01 | card=none | kind=style | reach=- | proof=shown | same defect as the other one',
+      'FINDINGS 2',
+    ].join('\n') + '\n';
+    const env = {
+      ...steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}, {}]),
+      FAKE_PROMPT_RULES: promptRules([
+        { contains: METHOD_FIRST_TEXT, env: { FAKE_STDOUT: firstAnswer, FAKE_LAST_MESSAGE: firstAnswer } },
+        { contains: METHOD_SECOND_TEXT, env: { FAKE_STDOUT: secondAnswer, FAKE_LAST_MESSAGE: secondAnswer } },
+      ]),
+    };
+    const res = runDelegate(musePipelineArgs(), env);
+    assert.equal(res.status, 0, res.stderr);
+    const merged = readFileSync(mergedReviewFile(), 'utf8');
+    assert.match(merged, /^F02 \| beta\.txt:1 /m);
+    assert.match(merged, /^F03 \| gamma\.txt:1 .*\| dup=F02 \|/m);
+    assert.equal(merged.includes('dup=F01'), false);
+    assert.match(merged, /^FINDINGS 3$/m);
+    assert.match(summary(), /^- second review pass: 2 finding\(s\) added, 0 left out as repeated$/m);
+  });
+
+  // DG-5: the fixed deepseek route starts with codex-review and ends with
+  // muse-review, after a measured diff where Muse missed a race six times.
+  function defaultDeepseekReviewRoute() {
+    const res = runDelegate(['route', '--role', 'implement', '--json'], baseEnv);
+    assert.equal(res.status, 0, res.stderr);
+    return JSON.parse(res.stdout).review_routes.deepseek;
+  }
+
+  it('pipeline with a flash executor and the default review route asks codex-review first', () => {
+    const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]);
+    const res = runDelegate(pipelineArgs(['--review-route', defaultDeepseekReviewRoute().join(',')]), env);
+    assert.equal(res.status, 0, res.stderr);
+    const pipeRec = readLogRecords(atomicHome).at(-1);
+    assert.equal(pipeRec.outcome, 'reviewed');
+    assert.equal(pipeRec.reviewer_profile, 'codex-review');
+  });
+
+  it('pipeline puts a limited codex-review last and muse-review takes the review', () => {
+    const logDir = join(atomicHome, 'delegate');
+    mkdirSync(logDir, { recursive: true });
+    const completed = new Date(Date.now() - 60000).toISOString().replace('Z', '+00:00');
+    writeFileSync(join(logDir, 'runs.jsonl'), JSON.stringify({ kind: 'run', id: 'OLD', role: 'review',
+      executor: 'codex', model: 'gpt-6.1-sol', completed, started: completed, duration_s: 1,
+      failure: 'provider_limit' }) + '\n');
+    const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]);
+    const res = runDelegate(pipelineArgs(['--review-route', 'codex-review,muse-review']), env);
+    assert.equal(res.status, 0, res.stderr);
+    const pipeRec = readLogRecords(atomicHome).at(-1);
+    assert.equal(pipeRec.outcome, 'reviewed');
+    assert.equal(pipeRec.reviewer_profile, 'muse-review');
+    assert.deepEqual(pipeRec.reordered, ['codex-review']);
+    assert.match(summary(), /tried last \(provider limit or missing CLI\): codex-review/);
   });
 
   // AS-D6 default reviewer routes when the executor is another family.

@@ -22,12 +22,14 @@ from delegate_lib.slots import (
 )
 
 
-def run_output_paths(out_path, task_id, attempt, reserve=True):
+def run_output_paths(out_path, task_id, attempt, reserve=True, step=None):
     """Output paths that never overwrite an earlier round of the same id.
 
     The first attempt of a fresh id keeps `<id>.<ext>`. A repeated id or an
     attempt above 1 gets `<id>.attempt<N>.<ext>`; when that name is taken too,
-    the next free number is used. With `reserve`, the prompt file is created
+    the next free number is used. A run of a pipeline step names its files
+    `<id>.step<N>.<ext>` instead, and keeps the attempt suffix only when that
+    step is resumed or repeated. With `reserve`, the prompt file is created
     with O_EXCL before the stem is chosen, so two concurrent runs of one id
     take different stems. The record names the paths chosen here.
     """
@@ -35,15 +37,16 @@ def run_output_paths(out_path, task_id, attempt, reserve=True):
         return not any((out_path / f"{stem}{suffix}").exists()
                        for suffix in RUN_OUTPUT_SUFFIXES)
 
+    root = task_id if step is None else f"{task_id}.step{step}"
     first = attempt <= 1
     number = max(2, attempt)
     while True:
         if first:
-            stem = task_id
+            stem = root
         else:
-            while not free(f"{task_id}.attempt{number}"):
+            while not free(f"{root}.attempt{number}"):
                 number += 1
-            stem = f"{task_id}.attempt{number}"
+            stem = f"{root}.attempt{number}"
         if not reserve:
             break
         prompt = out_path / f"{stem}.prompt.md"
@@ -51,7 +54,7 @@ def run_output_paths(out_path, task_id, attempt, reserve=True):
             fd = os.open(prompt, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
         except FileExistsError:
             first = False
-            if stem != task_id:
+            if stem != root:
                 number += 1
             continue
         os.close(fd)

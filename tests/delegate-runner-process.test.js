@@ -804,6 +804,27 @@ for name in stems:
     assert.equal(res.status, 0, res.stderr);
   });
 
+  it('AS-D10a names a taken pipeline step and a later attempt of a step', () => {
+    const res = pythonHarness(`
+out = pathlib.Path(${JSON.stringify(join(root, 'step-stems'))})
+out.mkdir(parents=True, exist_ok=True)
+(out / "ID.step2.prompt.md").write_text("an earlier run of this step")
+taken = [path.name for path in d.run_output_paths(out, "ID", 1, step=2)]
+later = [path.name for path in d.run_output_paths(out, "ID", 3, step=4)]
+print(json.dumps({"taken": taken, "later": later}))
+`);
+    assert.equal(res.status, 0, res.stderr);
+    const stems = JSON.parse(res.stdout.trim().split('\n').at(-1));
+    assert.deepEqual(stems.taken, [
+      'ID.step2.attempt2.out.md', 'ID.step2.attempt2.err',
+      'ID.step2.attempt2.last.md', 'ID.step2.attempt2.prompt.md',
+    ]);
+    assert.deepEqual(stems.later, [
+      'ID.step4.attempt3.out.md', 'ID.step4.attempt3.err',
+      'ID.step4.attempt3.last.md', 'ID.step4.attempt3.prompt.md',
+    ]);
+  });
+
   it('AS-D10a A4 reusing an id keeps the earlier round output and points each record at its own', () => {
     const first = runDelegate(implementArgs('T-REUSE'), { ...baseEnv, FAKE_STDOUT: 'first round\n' });
     assert.equal(first.status, 0, first.stderr);
@@ -1442,6 +1463,14 @@ print('write-fails', watch.stalled())
     assert.match(skill, /last 10 runs/);
     assert.match(skill, /`tracked`, `polls`, and `method`/);
     assert.match(skill, /codex.*SSH|SSH.*codex/);
+  });
+
+  it('DG-9 text: the card names its worktree and forbids branching, new worktrees and foreign signals', () => {
+    const card = readFileSync(join(REPO_ROOT, 'skills/shared/delegate-assets/card-template.md'), 'utf8');
+    assert.doesNotMatch(card, /already in the right worktree/);
+    assert.match(card, /Your worktree is `<absolute path of the worktree>`: if `pwd` prints anything else, `cd` there before any other command\./);
+    assert.match(card, /Do not switch branches, and do not create a branch or a worktree\./);
+    assert.match(card, /Never send a signal \(`kill`, `pkill`, `killall`\) to a process you did not start yourself\./);
   });
 
 });

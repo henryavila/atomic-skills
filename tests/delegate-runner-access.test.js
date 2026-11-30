@@ -859,8 +859,10 @@ print(json.dumps(out))
 
   it('--profile flash-review --role review builds the OpenCode argv with the Flash model', () => {
     const rubric = readFileSync(join(REPO_ROOT, 'skills/shared/delegate-assets/severity-rubric.md'), 'utf8');
-    // Every review prompt ends with the severity rubric.
-    const cardText = readFileSync(cardPath, 'utf8') + '\n' + rubric;
+    const checks = readFileSync(join(REPO_ROOT, 'skills/shared/delegate-assets/delegate_lib/config.py'), 'utf8');
+    // Every review prompt ends with the checks section and the severity rubric.
+    const section = checks.split('REVIEW_CHECKS = """')[1].split('"""')[0];
+    const cardText = readFileSync(cardPath, 'utf8') + '\n' + section + '\n' + rubric;
     const res = runDelegate(
       [
         'run',

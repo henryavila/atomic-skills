@@ -66,7 +66,7 @@ def claude_login():
     try:
         res = subprocess.run([cli, "--setting-sources", "", "auth", "status"], capture_output=True,
                              text=True, timeout=30, stdin=subprocess.DEVNULL,
-                             env=child_environment("claude", os.environ, {}))
+                             env=child_environment("claude", os.environ, {}, os.getcwd()))
         data = json.loads(res.stdout)
     except (OSError, subprocess.SubprocessError, ValueError):
         return "unknown", "the login state could not be read"
@@ -89,17 +89,22 @@ def claude_login_problem(state, detail):
     return None
 
 
-def child_environment(executor, environ, policy_env):
-    """The environment of the executor process.
+def child_environment(executor, environ, policy_env, cwd):
+    """The environment of the executor process, whose working directory is `cwd`.
 
     The Claude reviewer runs on the CLI's own login and never through an API.
     Every variable that could carry a key, a token, another endpoint or the
     state of the Claude Code session the runner was started from is removed.
+    PWD names the directory the child starts in, never the one the runner was
+    launched from: a CLI that opens its session in $PWD would otherwise work in
+    the launcher's folder. OLDPWD would name that folder too.
     """
     env = dict(environ)
     if executor == "claude":
         env = {k: v for k, v in env.items()
                if k == "CLAUDE_CONFIG_DIR" or not k.startswith(("CLAUDE", "ANTHROPIC_"))}
+    env["PWD"] = cwd
+    env.pop("OLDPWD", None)
     env.update(policy_env)
     return env
 
@@ -161,11 +166,16 @@ def review_complete(text):
 
 def review_severity_fields(review_output):
     """What a finished review run records: who chose the severities, the counts
-    the runner computed, each finding with its answers, and whether the
-    reviewer's own closing number agreed with its lines."""
+    the runner computed, each finding with its answers, whether the reviewer's
+    own closing number agreed with its lines, and the commands it says it ran
+    (`review_ran`, null when it reported none; `review_ran_none` with the why
+    of a `RAN none` line). None of these is a failure."""
     review = parse_review(Path(review_output).read_text(errors="replace"))
     fields = {"severity_source": review["severity_source"], "severity_counts": review["counts"],
-              "findings": review["findings"], "findings_mismatch": review["findings_mismatch"]}
+              "findings": review["findings"], "findings_mismatch": review["findings_mismatch"],
+              "review_ran": review["ran"]}
+    if review["ran_none"]:
+        fields["review_ran_none"] = review["ran_none"]
     if review["findings_mismatch"]:
         fields["findings_claimed"] = review["findings_claimed"]
     return fields
