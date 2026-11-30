@@ -183,6 +183,51 @@ The `run` record carries the result as `access`: `network`, `git_write`, `extra_
 
 7. **Hand off.** Push the branch and open the PR. Whether a green PR is merged without asking is the project's rule, not this skill's — follow the project instructions, and ask when there are none.
 
+## Workstreams
+
+A workstream holds a body of work with several demands and branches, where you must not lose track. Its state is files written only by the runner, under
+`<home worktree>/.atomic-skills/workstreams/<id>/`: one file per event, the cards and `STATUS.md`, one commit per change; nobody edits them by hand.
+
+The rule of use: at the start of a turn, and after every action, run
+`python3 {{ASSETS_PATH}}/delegate.py workstream next` and do what it prints.
+Register every new demand with `workstream add` instead of keeping it in mind, and never end a turn with `inbox` items untriaged.
+
+Every command but `init` takes `--workstream <id>`; an unregistered id, or several open and none named, is refused.
+
+| Command | What it does, and what it refuses |
+| --- | --- |
+| `python3 {{ASSETS_PATH}}/delegate.py workstream init <id> --goal <text> --done-when <text> [--home <worktree>] [--integration-ref <ref>] [--max-parallel <n>]` | Registers the workstream and the worktree that keeps its folder; refuses an id already registered, `--max-parallel` below 1, and a `--home` outside this repository. |
+| `python3 {{ASSETS_PATH}}/delegate.py workstream add <type> --id <id> --title <text> [--workstream <id>] [--origin <id>] [--deps <ids>] [--files <pattern>] [--role <role>] [--route <profiles>] [--review-route <profiles>] [--gate <command>] [--card <path>] [--review-card <path>] [--branch <name>] [--worktree <path>] [--milestone-card <id>] [--option <text>] [--recommendation <text>] [--every-round] [--until-date <date>] [--until-item <id>] [--condition <text>] [--text <text>]` | Adds one item of a type; refuses a repeated or malformed id, an unknown type, an option the type does not take or a required one it lacks, a dependency on an unknown item or a cycle, and a card file that does not exist. |
+| `python3 {{ASSETS_PATH}}/delegate.py workstream card <item> --card <path> [--review-card <path>] [--workstream <id>]` | Copies the card and the review card into the workstream folder; refuses an item that is not a card, an item already closed, and a file that does not exist. |
+| `python3 {{ASSETS_PATH}}/delegate.py workstream triage <ids...> --no-demand \| --covered-by <item> \| --other-workstream <id> [--workstream <id>]` | Gives every named inbox item its destination; refuses no destination or more than one, an id already triaged or closed, and one that names neither an inbox item nor an entry in `inbox.jsonl`. |
+| `python3 {{ASSETS_PATH}}/delegate.py workstream decide <decision> --answer <text> --message <id> [--workstream <id>]` | Answers an open decision with the text of the inbox message named by `--message`; no command at this HEAD writes `inbox.jsonl`, so it can name only an entry already there. Refuses an item that is not an open decision, an answered or closed one, and a message not in the inbox. |
+| `python3 {{ASSETS_PATH}}/delegate.py workstream done <item> --note <text> [--workstream <id>]` | Closes a `wait` or `operator_task`; refuses another type and an item already closed. |
+| `python3 {{ASSETS_PATH}}/delegate.py workstream drop <item> --reason <text> [--workstream <id>]` | Drops any open item; refuses an unknown item and one already closed. |
+| `python3 {{ASSETS_PATH}}/delegate.py workstream status [--workstream <id>] [--json]` | Prints every item with its state, the untriaged count and the skipped events, as JSON with `--json`; refuses a workstream that is not registered. |
+| `python3 {{ASSETS_PATH}}/delegate.py workstream next [--workstream <id>] [--json]` | Prints the one next action with its command, the other actions that can run in parallel and what waits for the operator, as JSON with `--json`; same refusal as `status`. |
+| `python3 {{ASSETS_PATH}}/delegate.py workstream close [--workstream <id>]` | Closes the workstream; exits 1 and names them while an item is open or an inbox message is untriaged. |
+
+Item types:
+
+- `card`: work for an executor; needs `--role`, `--route`, `--review-route`, `--gate`, `--branch` and `--worktree`.
+- `decision`: a question for the operator; needs two `--option` and a `--recommendation`.
+- `inbox`: a message or lead with no destination yet; needs `--text`.
+- `operator_task`: something only the operator does, and not a question.
+- `wait`: a third party, a date or another item; needs exactly one of `--until-date`, `--until-item` or `--condition`.
+
+Card states:
+
+- `draft`: no card file attached yet.
+- `written`: the card file is attached and the item has not run.
+- `running`: a run of this machine is in progress.
+- `running_elsewhere`: a run on another machine is in progress.
+- `interrupted`: a run started and no live process is left.
+- `passed`: the last run ended `reviewed` or `fixed`.
+- `gate_failed`, `executor_failed`, `no_changes`, `open_majors`, `no_reviewer`, `review_pending`, `paused`, `fix_failed`, `no_executor`, `unknown`: the last run ended with that outcome.
+- `integrated`: on the integration ref, and the worktree or branch still exists.
+- `clean`: on the integration ref, with no worktree and no branch left.
+- `dropped`: dropped with `workstream drop`.
+
 ## Several orchestrators on one machine
 
 The provider quotas are shared across the whole machine; the runner limits concurrent executors to prevent starvation (at most `DELEGATE_MAX_OPENCODE` default 10, `DELEGATE_MAX_CODEX` default 1, `DELEGATE_MAX_AGY` default 2 processes at once across all orchestrators). OpenCode runs Flash, the slowest model and the one that stretches the quota furthest, and Muse, which shares the same slots, so it gets the largest slot count; Codex stays at one.
@@ -218,4 +263,5 @@ Never edit or delete past lines. A correction is a new `verdict` line for the sa
 - "The documentation says it, so the code must do it." — Documentation written by an executor has stated flags, defaults and exit codes the code contradicts. Check every behavioural statement in a docs diff against the code; a contradiction is a `doc-false` finding.
 - "The final grep is green." — A text check is evidence, not the target. If a check can only pass by renaming a field or rewording a line, stop and report; a reviewer must look for code or tests changed only to satisfy the card's own check.
 - "I'll log it later." — The runner already wrote the `run` row, and a pipeline writes its verdict; an id without a verdict shows up in the report as "no verdict".
+- "I'll keep this demand in mind." — Do not: add it with `workstream add`; the workstream, not your memory, is where you read what is next.
 - "One more round will close it." — From the third round on, clean reviews do not get more frequent; more rounds only spend executor hours. The pipeline runs one fix round; an open major after it goes to the user.
