@@ -27,18 +27,34 @@ def first_reviewer_back(executor_family, review_route, avail):
     return f"first back: {back[0][1]} at {back[0][0]}" if back else "no reviewer CLI was found"
 
 
-def canonical_route(raw, review=False, validate=True):
-    """The profiles of a route option: aliases resolved, a list joined, and
-    review names mapped to their review profile. `validate` refuses a removed
-    or unknown profile; callers that report the reason themselves turn it off."""
+def route_profiles(raw):
+    """The profiles of a route option, aliases resolved and a list joined."""
     text = ",".join(str(part) for part in raw) if isinstance(raw, (list, tuple)) else str(raw or "")
-    route = [ALIASES.get(p.strip(), p.strip()) for p in text.split(",") if p.strip()]
-    if validate:
-        for p in route:
-            if p in REMOVED_PROFILES:
-                raise ValueError(REMOVED_PROFILE_MESSAGE.format(name=p))
-        if not route or any(p not in MODELS for p in route):
-            raise ValueError(f"invalid route: {raw}")
-    if review:
-        route = [REVIEW_PROFILES.get(p, p) for p in route]
+    return [ALIASES.get(p.strip(), p.strip()) for p in text.split(",") if p.strip()]
+
+
+def review_profiles(raw):
+    """The profiles of a review route, review names mapped to their profile."""
+    return [REVIEW_PROFILES.get(p, p) for p in route_profiles(raw)]
+
+
+def _validate_route(route, raw):
+    for profile in route:
+        if profile in REMOVED_PROFILES:
+            raise ValueError(REMOVED_PROFILE_MESSAGE.format(name=profile))
+    if not route or any(profile not in MODELS for profile in route):
+        raise ValueError(f"invalid route: {raw}")
+
+
+def canonical_route(raw):
+    """The profiles of an executor route option; an unknown one is refused."""
+    route = route_profiles(raw)
+    _validate_route(route, raw)
+    return route
+
+
+def canonical_review_route(raw):
+    """The profiles of a review route option; an unknown one is refused."""
+    route = review_profiles(raw)
+    _validate_route(route, raw)
     return route

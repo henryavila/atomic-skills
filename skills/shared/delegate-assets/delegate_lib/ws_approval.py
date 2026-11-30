@@ -4,13 +4,14 @@ import json
 
 from delegate_lib.config import MODELS
 from delegate_lib.core import usage_error
-from delegate_lib.review_routes import canonical_route
+from delegate_lib.review_routes import review_profiles, route_profiles
 
 
 def normalize_profiles(raw, review=False):
     """The profiles of a route option, with aliases and reviewer names resolved."""
+    values = review_profiles(raw) if review else route_profiles(raw)
     profiles = []
-    for value in canonical_route(raw, review=review, validate=False):
+    for value in values:
         if value not in profiles:
             profiles.append(value)
     return profiles

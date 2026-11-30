@@ -33,7 +33,7 @@ from delegate_lib.remote_protocol import (
     safe_remote_name,
 )
 from delegate_lib.review_routes import (
-    canonical_route,
+    canonical_review_route, canonical_route,
 )
 from delegate_lib.slots import (
     SlotTimeoutError, check_paused, exception_reason,
@@ -125,7 +125,7 @@ class PipelineState:
 def pipeline_route_pair(a):
     """The route and the review route as the operator wrote them."""
     try:
-        route, review_route = canonical_route(a.route), canonical_route(a.review_route, review=True)
+        route, review_route = canonical_route(a.route), canonical_review_route(a.review_route)
     except ValueError as exc:
         message = str(exc)
         sys.exit(message if message.startswith("delegate:") else f"delegate: {message}")
