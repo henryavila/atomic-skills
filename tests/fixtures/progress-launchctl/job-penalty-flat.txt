@@ -1,0 +1,24 @@
+gui/501/local.example = {
+	active count = 0
+	path = /Users/example/Library/LaunchAgents/local.example.plist
+	type = LaunchAgent
+	state = spawn scheduled
+
+	program = /bin/sh
+	arguments = {
+		/bin/sh
+		-c
+		exit 1
+	}
+
+	domain = gui/501 [100019]
+	minimum runtime = 30
+	runs = 1
+	last exit code = 78: EX_CONFIG
+
+	spawn type = daemon (3)
+	job state = spawn failed
+	sanitizer flags = 0x0
+
+	properties = keepalive | runatload | inferred program | penalty box
+}

@@ -1,0 +1,5 @@
+gui/501/local.bare = {
+	state = spawn scheduled
+	job state = spawn failed
+	penalty box
+}
