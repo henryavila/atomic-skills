@@ -146,8 +146,6 @@ def left_findings(reviews, open_majors):
             for index, review in enumerate(reviews)
             for f in review["findings"] if f["severity"] in ("medium", "minor", "unclassified")]
     findings_left = [finding_entry(m, m["line"], "major") for m in open_majors]
-    for entry, major in zip(findings_left, open_majors):
-        entry["id"] = review_finding_id(major.get("_review_index", 0), major["id"])
     for index, review in enumerate(reviews):
         for f, line in zip(review["findings"], review["summary_lines"]):
             if f["severity"] in ("medium", "minor", "unclassified"):
@@ -180,17 +178,17 @@ def conclude(outcome, first, fix):
             else:
                 status, said = NOT_CLOSED.get(state, ("not verified", "the fix round stopped"))
                 said = f"{status}: {said}" + (f" ({fix['error']})" if fix.get("error") else "")
-            open_majors.append({"id": m["id"], "location": m["location"], "status": status,
-                                "said": said, "line": m["line"]})
+            open_majors.append({"id": review_finding_id(0, m["id"]), "location": m["location"],
+                                "status": status, "said": said, "line": m["line"]})
         followup = fix.get("review")
         if followup:
             reviews.append(followup)
             round_index = len(reviews) - 1
             for f, line in zip(followup["findings"], followup["summary_lines"]):
                 if f["severity"] == "major":
-                    open_majors.append({"id": f["id"], "location": f["location"], "status": "new",
-                                        "said": "new in the fix diff", "line": line,
-                                        "_review_index": round_index})
+                    open_majors.append({"id": review_finding_id(round_index, f["id"]),
+                                        "location": f["location"], "status": "new",
+                                        "said": "new in the fix diff", "line": line})
             counts["medium"] += followup["counts"]["medium"]
             counts["minor"] += followup["counts"]["minor"]
         counts["major"] = len(open_majors)
