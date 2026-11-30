@@ -15,6 +15,9 @@ from delegate_lib.ws_cli import (
     load_workstream, next_payload, next_view, open_candidates, require_slug, resolve_workstream,
 )
 from delegate_lib.ws_items import ITEM_ID_RE, flag_name
+from delegate_lib.ws_limits import (
+    card_blockers, max_parallel, refuse_outside_workstream, running_cards,
+)
 from delegate_lib.ws_render import render_next_text
 from delegate_lib.ws_state import (
     branch_exists, open_deps, worktree_path,
@@ -56,6 +59,25 @@ def _state_refusal(a, item, state, states, by_id):
     if state in CLOSED_CARD_STATES:
         return 'card "%s" is %s' % (item_id, state)
     return None
+
+
+def _collision_refusal(item, items, states):
+    """Why a card whose files collide with unintegrated work must not run, or None."""
+    blockers = card_blockers(item, items, states)
+    if not blockers:
+        return None
+    quoted = ", ".join('"%s"' % value for value in blockers)
+    return 'card "%s" collides with %s on files' % (item["id"], quoted)
+
+
+def _parallel_refusal(item, definition, items, states):
+    """Why the workstream has no free slot for this card, or None."""
+    running = running_cards(items, states)
+    maximum = max_parallel(definition)
+    if running < maximum:
+        return None
+    return 'card "%s" is blocked: %d running card(s), max_parallel is %d' % (
+        item["id"], running, maximum)
 
 
 def _open_next_text(slug):
@@ -135,6 +157,10 @@ def prepare_workstream_pipeline(a):
     if item.get("type") != "card":
         _refuse('item "%s" is a %s, not a card' % (a.item, item.get("type")), next_text)
     reason = _state_refusal(a, item, state_of.get(a.item), state_of, by_id)
+    if reason is None:
+        reason = _collision_refusal(item, items, states)
+    if reason is None:
+        reason = _parallel_refusal(item, definition, items, states)
     if reason:
         _refuse(reason, next_text)
     approval = latest_approval(events)
@@ -164,3 +190,4 @@ def prepare_pipeline(a):
         prepare_workstream_pipeline(a)
     else:
         require_pipeline_options(a)
+        refuse_outside_workstream(a.role, a.cwd)

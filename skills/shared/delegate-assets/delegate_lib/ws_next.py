@@ -3,9 +3,8 @@
 The order is a data table: triage first, then a card that can advance or a due
 wait, then a card ready to start. Within a level, creation order wins.
 """
-from pathlib import Path
-
 from delegate_lib.ws_approval import covers, latest_approval, normalize_profiles
+from delegate_lib.ws_limits import blocked_cards, delegate_path, free_slots
 from delegate_lib.ws_state import (
     ACTIVE_RUN_STATES, CLOSED_STATES, creation_times, triaged_ids,
 )
@@ -21,10 +20,6 @@ CARD_ACTION_TEXT = {
     "paused": "the run is paused: resume it with `delegate.py resume`",
 }
 ADVANCE_STATES = frozenset(CARD_ACTION_TEXT) | frozenset({"passed", "integrated"})
-
-
-def delegate_path():
-    return str(Path(__file__).resolve().parent.parent / "delegate.py")
 
 
 def _oldest_ids(events, items, inbox, states):
@@ -129,23 +124,14 @@ def _draft_action(item):
             "command": "python3 %s workstream card %s --card PATH" % (delegate_path(), item_id)}
 
 
-def _slots(definition, items, states):
-    policy = definition.get("policy") if isinstance(definition.get("policy"), dict) else {}
-    try:
-        maximum = int(policy.get("max_parallel", 2))
-    except (TypeError, ValueError):
-        maximum = 2
-    running = sum(1 for item in items
-                  if (states.get(item.get("id")) or {}).get("state") == "running")
-    return max(0, maximum - running)
-
-
 def _parallel_candidates(items, states, definition, ws_id, approval):
     """The actions after the first one, and the approval the ready cards still need."""
-    slots = _slots(definition, items, states)
+    slots = free_slots(definition, items, states)
+    file_blocked = {entry["item"] for entry in blocked_cards(items, states)}
     ready = [item for item in items
              if not (states.get(item.get("id")) or {}).get("blocked")
-             and (states.get(item.get("id")) or {}).get("state") == "written"]
+             and (states.get(item.get("id")) or {}).get("state") == "written"
+             and item.get("id") not in file_blocked]
     uncovered = [item for item in ready if not covers(item, approval)]
     actions = []
     for item in items:
@@ -154,7 +140,7 @@ def _parallel_candidates(items, states, definition, ws_id, approval):
             continue
         state = info.get("state")
         if state == "written" and not uncovered:
-            if slots <= 0:
+            if slots <= 0 or item.get("id") in file_blocked:
                 continue
             slots -= 1
             actions.append(_pipeline_action(item, ws_id))
@@ -212,4 +198,6 @@ def next_result(definition, items, states, ctx):
         action = parallel.pop(0)
     operator = _operator_entries(items, states)
     idle = None if action is not None else _idle_reason(items, states, operator)
-    return {"action": action, "parallel": parallel, "operator": operator, "idle": idle}
+    return {"action": action, "parallel": parallel,
+            "blocked": blocked_cards(items, states),
+            "operator": operator, "idle": idle}

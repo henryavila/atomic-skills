@@ -110,6 +110,12 @@ def render_next_text(result):
         lines.append("  %s %s: %s" % (entry.get("kind"), entry.get("item"), entry.get("text")))
     if not parallel:
         lines.append("  none")
+    lines.append("blocked:")
+    blocked = result.get("blocked") or []
+    for entry in blocked:
+        lines.append("  %s: %s" % (entry.get("item"), entry.get("reason")))
+    if not blocked:
+        lines.append("  none")
     lines.append("operator:")
     operator = result.get("operator") or []
     for entry in operator:
