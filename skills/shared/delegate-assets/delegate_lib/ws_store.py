@@ -56,6 +56,38 @@ def write_registry(slug, ws_id, home):
     return target
 
 
+def local_folder(slug, ws_id):
+    """The machine-local facts folder of one workstream."""
+    return registry_dir(slug, ws_id)
+
+
+def read_jsonl(path):
+    """Read one JSON object per line; a missing file is empty and a bad line is skipped."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    rows = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            rows.append(value)
+    return rows
+
+
+def read_inbox(slug, ws_id):
+    return read_jsonl(local_folder(slug, ws_id) / "inbox.jsonl")
+
+
+def read_runs(slug, ws_id):
+    return read_jsonl(local_folder(slug, ws_id) / "runs.jsonl")
+
+
 def workstream_rel(ws_id):
     return Path(".atomic-skills") / "workstreams" / ws_id
 
@@ -114,25 +146,36 @@ def _commit_folder(home, folder, message):
         sys.exit(1)
 
 
-def write_event(home, ws_id, event_type, data):
-    """Write one event file and commit exactly the workstream folder."""
+def write_events(home, ws_id, events):
+    """Write event files, regenerate STATUS.md and commit exactly the workstream folder."""
     when = now()
-    event_id = os.urandom(4).hex()
-    name = "%s-%s.json" % (when.strftime("%Y%m%dT%H%M%S%fZ"), event_id)
     folder = event_folder(home, ws_id)
     folder.mkdir(parents=True, exist_ok=True)
-    event = {
-        "id": event_id,
-        "at": when.isoformat(),
-        "machine": local_machine(),
-        "session": os.environ.get("ATOMIC_SKILLS_SESSION") or None,
-        "type": event_type,
-        "data": data,
-    }
-    path = folder / name
-    path.write_text(json.dumps(event, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    _commit_folder(home, workstream_rel(ws_id), "chore(workstream): %s %s" % (ws_id, event_type))
-    return path
+    paths = []
+    for event_type, data in events:
+        event_id = os.urandom(4).hex()
+        name = "%s-%s.json" % (when.strftime("%Y%m%dT%H%M%S%fZ"), event_id)
+        event = {
+            "id": event_id,
+            "at": when.isoformat(),
+            "machine": local_machine(),
+            "session": os.environ.get("ATOMIC_SKILLS_SESSION") or None,
+            "type": event_type,
+            "data": data,
+        }
+        path = folder / name
+        path.write_text(json.dumps(event, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        paths.append(path)
+    from delegate_lib.ws_render import write_status_file
+    write_status_file(home, ws_id)
+    label = "+".join(event_type for event_type, _ in events)
+    _commit_folder(home, workstream_rel(ws_id), "chore(workstream): %s %s" % (ws_id, label))
+    return paths
+
+
+def write_event(home, ws_id, event_type, data):
+    """Write one event file and commit exactly the workstream folder."""
+    return write_events(home, ws_id, [(event_type, data)])[0]
 
 
 def unpushed_count(home, ws_id):
