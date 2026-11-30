@@ -158,6 +158,37 @@ describe('install→uninstall round-trip', () => {
     } finally { rmSync(home, { recursive: true, force: true }); rmSync(repo, { recursive: true, force: true }); }
   });
 
+  it('user scope with opt-in workstream hooks returns $HOME to its pre-install state', async () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), 'as-ws-rt-home-'));
+    const projectDir = mkdtempSync(join(tmpdir(), 'as-ws-rt-proj-'));
+    try {
+      await withHome(fakeHome, async () => {
+        const before = snapshotTree(fakeHome);
+        await install(projectDir, { yes: true, ide: ['claude-code'], lang: 'en', workstreamHooks: true });
+        // Guard the mutation: only a settings file carrying the three hooks
+        // makes the reversal below meaningful.
+        const settings = JSON.parse(readFileSync(join(fakeHome, '.claude/settings.json'), 'utf8'));
+        for (const event of ['SessionStart', 'UserPromptSubmit', 'Stop']) {
+          const commands = (settings.hooks?.[event] ?? [])
+            .flatMap((entry) => (entry.hooks ?? []).map((hook) => hook.command));
+          assert.equal(
+            commands.filter((command) => /delegate\.py"? workstream hook$/.test(command)).length,
+            1,
+            `${event} must carry exactly one workstream hook after install`,
+          );
+        }
+        await uninstall(projectDir, { scope: 'user', yes: true });
+        const { added, removed, modified } = diffTree(before, snapshotTree(fakeHome));
+        assert.deepEqual(added, [], `residue after workstream-hooks uninstall: ${added.join(', ')}`);
+        assert.deepEqual(removed, [], `workstream-hooks uninstall deleted pre-existing: ${removed.join(', ')}`);
+        assert.deepEqual(modified, [], `workstream-hooks uninstall modified pre-existing: ${modified.join(', ')}`);
+      });
+    } finally {
+      rmSync(fakeHome, { recursive: true, force: true });
+      rmSync(projectDir, { recursive: true, force: true });
+    }
+  });
+
   it('user scope reverts EVERY item across ALL public IDEs (no residue)', async () => {
     // Each IDE writes to a different path tree (.claude, .cursor, .agent,
     // .codex/.agents, .opencode, .github, .grok). Installing all of them at once is
