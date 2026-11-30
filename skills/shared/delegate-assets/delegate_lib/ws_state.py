@@ -201,8 +201,11 @@ def compute_states(definition, items, events, ctx):
         if item is None:
             return "unknown"
         memo[item_id] = "waiting"  # cycle guard; a wait that points back is not due
-        rule = STATE_RULES.get(item.get("type"))
-        state = rule(item, events, context, state_of) if rule else "open"
+        if has_item_event(events, "item_dropped", item_id):
+            state = "dropped"
+        else:
+            rule = STATE_RULES.get(item.get("type"))
+            state = rule(item, events, context, state_of) if rule else "open"
         memo[item_id] = state
         return state
 

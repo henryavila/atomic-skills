@@ -11,8 +11,7 @@ from delegate_lib.ws_items import ITEM_ID_RE, build_item, fold_events, item_prob
 from delegate_lib.ws_next import next_result
 from delegate_lib.ws_render import render_next_text, render_status_text
 from delegate_lib.ws_state import (
-    CLOSED_STATES, compute_states, has_item_event, load_facts, triaged_ids,
-    untriaged_messages,
+    CLOSED_STATES, compute_states, load_facts, triaged_ids, untriaged_messages,
 )
 from delegate_lib.ws_store import (
     read_events, read_inbox, read_registry, registry_dir, registry_root, repo_slug,
@@ -178,14 +177,18 @@ def _triage_destination(a, items):
     return {"no_demand": True}
 
 
-def _triage_ids(raw_ids, known, triaged):
+def _triage_ids(raw_ids, messages, inbox_states, triaged):
     ids = []
     for raw in raw_ids:
         value = str(raw)
-        if value not in known:
+        if value in messages:
+            if value in triaged:
+                usage_error('"%s" is already triaged' % value)
+        elif value in inbox_states:
+            if inbox_states[value] != "untriaged":
+                usage_error('"%s" is already closed' % value)
+        else:
             usage_error('"%s" names no inbox message or inbox item' % value)
-        if value in triaged:
-            usage_error('"%s" is already triaged' % value)
         if value not in ids:
             ids.append(value)
     return ids
@@ -195,12 +198,14 @@ def cmd_triage(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, _, _, items = _load(slug, home, ws_id)
-    known = {str(message["id"]) for message in read_inbox(slug, ws_id)
-             if message.get("id")}
-    known.update(item["id"] for item in items
-                 if item.get("type") == "inbox" and item.get("id"))
-    ids = _triage_ids(a.ids, known, triaged_ids(events))
+    events, _, definition, items = _load(slug, home, ws_id)
+    messages = {str(message["id"]) for message in read_inbox(slug, ws_id)
+                if message.get("id")}
+    states = _states(slug, home, ws_id, (events, definition, items))
+    inbox_states = {item["id"]: (states.get(item["id"]) or {}).get("state")
+                    for item in items
+                    if item.get("type") == "inbox" and item.get("id")}
+    ids = _triage_ids(a.ids, messages, inbox_states, triaged_ids(events))
     write_event(home, ws_id, "triaged",
                 {"ids": ids, "to": _triage_destination(a, items)})
     print("triaged %d message(s)" % len(ids))
@@ -221,8 +226,11 @@ def cmd_decide(a):
     item = _require_item(items, a.decision)
     if item.get("type") != "decision":
         usage_error('item "%s" is not a decision' % a.decision)
-    if has_item_event(events, "decided", a.decision):
+    state = (_states(slug, home, ws_id, (events, definition, items)).get(a.decision) or {}).get("state")
+    if state == "answered":
         usage_error('decision "%s" is already answered' % a.decision)
+    if state in CLOSED_STATES:
+        usage_error('decision "%s" is already closed' % a.decision)
     message = _message_by_id(read_inbox(slug, ws_id), a.message)
     if message is None:
         usage_error('message "%s" is not in the inbox' % a.message)
@@ -253,7 +261,8 @@ def cmd_done(a):
     item = _require_item(items, a.item)
     if item.get("type") not in ("wait", "operator_task"):
         usage_error('item "%s" is a %s, not a wait or operator_task' % (a.item, item.get("type")))
-    if has_item_event(events, "item_closed", a.item):
+    states = _states(slug, home, ws_id, (events, definition, items))
+    if (states.get(a.item) or {}).get("state") in CLOSED_STATES:
         usage_error('item "%s" is already closed' % a.item)
     write_event(home, ws_id, "item_closed", {"item": a.item, "note": a.note})
     print("item %s closed" % a.item)
@@ -297,10 +306,13 @@ def cmd_card(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, _, _, items = _load(slug, home, ws_id)
+    events, _, definition, items = _load(slug, home, ws_id)
     item = _require_item(items, a.item)
     if item.get("type") != "card":
         usage_error('item "%s" is a %s, not a card' % (a.item, item.get("type")))
+    state = (_states(slug, home, ws_id, (events, definition, items)).get(a.item) or {}).get("state")
+    if state in CLOSED_STATES:
+        usage_error('item "%s" is already closed' % a.item)
     if not Path(a.card).is_file():
         usage_error("--card file not found: %s" % a.card)
     if a.review_card and not Path(a.review_card).is_file():

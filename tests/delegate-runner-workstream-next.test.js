@@ -189,6 +189,8 @@ describe('delegate.py workstream next, state and the closing commands', () => {
       '--option', 'alpha', '--option', 'beta', '--recommendation', 'alpha']);
     ok(['add', 'decision', '--id', 'D2', '--title', 'already answered',
       '--option', 'yes', '--option', 'no', '--recommendation', 'yes']);
+    ok(['add', 'decision', '--id', 'D3', '--title', 'dropped question',
+      '--option', 'yes', '--option', 'no', '--recommendation', 'yes']);
     ok(['add', 'wait', '--id', 'W-date', '--title', 'past date', '--until-date', '2000-01-01']);
     ok(['add', 'wait', '--id', 'W-item', '--title', 'waits for IN2', '--until-item', 'IN2']);
     ok(['add', 'wait', '--id', 'W-future', '--title', 'future date', '--until-date', '2999-01-01']);
@@ -214,6 +216,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     git(repoDir, 'commit', '-q', '-m', 'work C-subject is integrated by subject');
 
     ok(['drop', 'C-dropped', '--reason', 'not needed']);
+    ok(['drop', 'D3', '--reason', 'not needed']);
     ok(['triage', 'IN2', '--no-demand']);
     ok(['decide', 'D2', '--answer', 'yes', '--message', 'm-old']);
     ok(['done', 'W-closed', '--note', 'closed']);
@@ -267,6 +270,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     assert.equal(byId.IN2.state, 'triaged');
     assert.equal(byId.D1.state, 'open');
     assert.equal(byId.D2.state, 'answered');
+    assert.equal(byId.D3.state, 'dropped');
     assert.equal(byId['W-date'].state, 'due');
     assert.equal(byId['W-item'].state, 'due');
     assert.equal(byId['W-future'].state, 'waiting');
@@ -628,6 +632,31 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     assert.equal(stored.data.text, 'keep me');
   });
 
+  it('refuses to close or answer an item that was dropped', () => {
+    init('WS');
+    ok(['add', 'decision', '--id', 'D1', '--title', 'never', '--option', 'a',
+      '--option', 'b', '--recommendation', 'a']);
+    ok(['add', 'inbox', '--id', 'IN1', '--title', 'tip', '--text', 'x']);
+    ok(['add', 'wait', '--id', 'W1', '--title', 'wait', '--until-date', '2999-01-01']);
+    addCard('C1', 'feat/c1', join(root, 'wt-c1'));
+    for (const id of ['D1', 'IN1', 'W1', 'C1']) {
+      ok(['drop', id, '--reason', 'not needed']);
+    }
+    assert.deepEqual(states('WS'),
+      { D1: 'dropped', IN1: 'dropped', W1: 'dropped', C1: 'dropped' });
+    const cases = [
+      ['decide', 'D1', '--answer', 'a', '--message', 'm1'],
+      ['triage', 'IN1', '--no-demand'],
+      ['done', 'W1', '--note', 'late'],
+      ['card', 'C1', '--card', attachedCard('late.md')],
+    ];
+    for (const args of cases) {
+      const res = ws(args);
+      assert.equal(res.status, 2, `${args.join(' ')}\n${res.stderr}`);
+      assert.match(res.stderr, /already closed/);
+    }
+  });
+
   it('triage records the covered-by and other-workstream destinations', () => {
     init('WS');
     ok(['add', 'inbox', '--id', 'IN1', '--title', 'one', '--text', 'one']);
@@ -641,6 +670,6 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     assert.deepEqual(events[1].data, { ids: ['IN2'], to: { workstream: 'ELSEWHERE' } });
     const again = ws(['triage', 'IN1', '--no-demand']);
     assert.equal(again.status, 2);
-    assert.match(again.stderr, /already triaged/);
+    assert.match(again.stderr, /already (triaged|closed)/);
   });
 });
