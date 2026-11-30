@@ -5,6 +5,7 @@ wait, then a card ready to start. Within a level, creation order wins.
 """
 from pathlib import Path
 
+from delegate_lib.ws_approval import covers, latest_approval, normalize_profiles
 from delegate_lib.ws_state import (
     ACTIVE_RUN_STATES, CLOSED_STATES, creation_times, triaged_ids,
 )
@@ -96,20 +97,36 @@ def _first_advance(items, states, delegate):
     return None
 
 
-def _pipeline_action(item, ws_id, delegate):
+def _pipeline_action(item, ws_id):
     item_id = item.get("id")
-    command = "python3 %s pipeline --workstream %s --item %s --confirmed" % (
-        delegate, ws_id, item_id)
+    command = "python3 %s pipeline --workstream %s --item %s" % (
+        delegate_path(), ws_id, item_id)
     return {"item": item_id, "actor": "agent", "kind": "pipeline",
             "text": "start %s" % item_id, "command": command}
 
 
-def _draft_action(item, delegate):
+def _needed_profiles(ready):
+    """The executor and reviewer profiles of every ready card, without repeats."""
+    profiles = []
+    for item in ready:
+        for profile in (normalize_profiles(item.get("route"))
+                        + normalize_profiles(item.get("review_route"), review=True)):
+            if profile not in profiles:
+                profiles.append(profile)
+    return profiles
+
+
+def _approve_action(item, profiles):
+    return {"item": item.get("id"), "actor": "operator", "kind": "approve_route",
+            "text": "approve the route: " + ", ".join(profiles), "command": None}
+
+
+def _draft_action(item):
     item_id = item.get("id")
     return {"item": item_id, "actor": "agent", "kind": "write_card",
             "text": "write the card of %s and attach it with `workstream card %s "
                     "--card PATH [--review-card PATH]`" % (item_id, item_id),
-            "command": "python3 %s workstream card %s --card PATH" % (delegate, item_id)}
+            "command": "python3 %s workstream card %s --card PATH" % (delegate_path(), item_id)}
 
 
 def _slots(definition, items, states):
@@ -123,22 +140,29 @@ def _slots(definition, items, states):
     return max(0, maximum - running)
 
 
-def _parallel_candidates(items, states, definition, delegate, ws_id):
+def _parallel_candidates(items, states, definition, ws_id, approval):
+    """The actions after the first one, and the approval the ready cards still need."""
     slots = _slots(definition, items, states)
+    ready = [item for item in items
+             if not (states.get(item.get("id")) or {}).get("blocked")
+             and (states.get(item.get("id")) or {}).get("state") == "written"]
+    uncovered = [item for item in ready if not covers(item, approval)]
     actions = []
     for item in items:
         info = states.get(item.get("id")) or {}
         if info.get("blocked"):
             continue
         state = info.get("state")
-        if state == "written":
+        if state == "written" and not uncovered:
             if slots <= 0:
                 continue
             slots -= 1
-            actions.append(_pipeline_action(item, ws_id, delegate))
+            actions.append(_pipeline_action(item, ws_id))
         elif state == "draft":
-            actions.append(_draft_action(item, delegate))
-    return actions
+            actions.append(_draft_action(item))
+    if uncovered:
+        return actions, _approve_action(uncovered[0], _needed_profiles(ready))
+    return actions, None
 
 
 def _operator_entries(items, states):
@@ -176,11 +200,15 @@ def next_result(definition, items, states, ctx):
     delegate = delegate_path()
     ws_id = ctx["ws_id"]
     triage_ids = _oldest_ids(ctx["events"], items, ctx["inbox"], states)
-    parallel = _parallel_candidates(items, states, definition, delegate, ws_id)
+    approval = latest_approval(ctx["events"])
+    parallel, approve = _parallel_candidates(
+        items, states, definition, ws_id, approval)
     action = _loose_action(ctx.get("loose_ends") or [])
     if action is None:
         action = _triage_action(triage_ids) if triage_ids else _first_advance(items, states, delegate)
-    if action is None and parallel:
+    if action is None and approve:
+        action = approve
+    elif action is None and parallel:
         action = parallel.pop(0)
     operator = _operator_entries(items, states)
     idle = None if action is not None else _idle_reason(items, states, operator)

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from delegate_lib.core import usage_error
+from delegate_lib.ws_approval import covers, latest_approval
 from delegate_lib.ws_cli import (
     load_workstream, next_payload, next_view, open_candidates, require_slug, resolve_workstream,
 )
@@ -136,6 +137,13 @@ def prepare_workstream_pipeline(a):
     reason = _state_refusal(a, item, state_of.get(a.item), state_of, by_id)
     if reason:
         _refuse(reason, next_text)
+    approval = latest_approval(events)
+    if not covers(item, approval):
+        _refuse('card "%s" is not covered by the approved route: run `workstream approve '
+                '--message <id> --route <profiles> --review-route <profiles>` first' % a.item,
+                next_text)
+    a.confirmed = True
+    a.allow_claude_review = bool(approval.get("allow_claude_review"))
     _fill_from_item(a, item, home, ws_id)
     _expect_card(a.card, a.review_card)
     _ensure_worktree(home, item, definition.get("integration_ref"))
@@ -147,6 +155,8 @@ def require_pipeline_options(a):
     missing = [flag_name(dest) for dest in FILL_OPTIONS if getattr(a, dest, None) is None]
     if missing:
         usage_error("the following arguments are required: " + ", ".join(missing))
+    if not a.confirmed:
+        usage_error("the following arguments are required: --confirmed")
 
 
 def prepare_pipeline(a):
