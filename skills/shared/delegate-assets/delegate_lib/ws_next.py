@@ -26,8 +26,11 @@ def delegate_path():
     return str(Path(__file__).resolve().parent.parent / "delegate.py")
 
 
-def _oldest_ids(events, items, inbox):
-    """Untriaged message and inbox-item ids, oldest first."""
+def _oldest_ids(events, items, inbox, states):
+    """Untriaged message and inbox-item ids, oldest first.
+
+    An inbox item closed by any event, such as `item_dropped`, is not untriaged.
+    """
     triaged = triaged_ids(events)
     times = creation_times(events)
     entries = []
@@ -36,8 +39,10 @@ def _oldest_ids(events, items, inbox):
         if message_id and str(message_id) not in triaged:
             entries.append((str(message.get("at") or ""), str(message_id)))
     for item in items:
-        if item.get("type") == "inbox" and item.get("id") not in triaged:
-            entries.append((str(times.get(item.get("id")) or ""), str(item.get("id"))))
+        item_id = item.get("id")
+        item_state = (states.get(item_id) or {}).get("state")
+        if item.get("type") == "inbox" and item_state not in CLOSED_STATES:
+            entries.append((str(times.get(item_id) or ""), str(item_id)))
     entries.sort(key=lambda pair: (pair[0], pair[1]))
     return [value for _, value in entries]
 
@@ -161,7 +166,7 @@ def next_result(definition, items, states, ctx):
     """The fixed-order answer of `workstream next`."""
     delegate = delegate_path()
     ws_id = ctx["ws_id"]
-    triage_ids = _oldest_ids(ctx["events"], items, ctx["inbox"])
+    triage_ids = _oldest_ids(ctx["events"], items, ctx["inbox"], states)
     parallel = _parallel_candidates(items, states, definition, delegate, ws_id)
     action = _triage_action(triage_ids) if triage_ids else _first_advance(items, states, delegate)
     if action is None and parallel:
