@@ -24,11 +24,21 @@ def _pattern(value):
 
 
 def _directory_prefix(outer, inner):
-    """Whether `outer` names a directory that holds `inner`."""
-    if not outer.endswith("/"):
-        return False
+    """Whether `outer` names a directory that holds `inner`.
+
+    The slash is optional (`src/a` names the same directory as `src/a/`) and a
+    wildcard may name the directory itself (`src/*/` holds `src/a/b.py`).
+    """
     base = outer.rstrip("/")
-    return bool(base) and inner.startswith(base + "/")
+    if not base:
+        return False
+    if inner.startswith(base + "/"):
+        return True
+    if not any(char in base for char in "*?["):
+        return False
+    parts = inner.split("/")
+    return any(fnmatch.fnmatchcase("/".join(parts[:index]), base)
+               for index in range(1, len(parts)))
 
 
 def patterns_collide(left, right):
@@ -43,8 +53,10 @@ def patterns_collide(left, right):
     return _directory_prefix(left, right) or _directory_prefix(right, left)
 
 
-def _blocks_collision(state):
-    return state not in SETTLED_STATES
+def _blocks_collision(state, earlier):
+    # A delivered card is not integrated; a written card only keeps out the
+    # cards after it, so the first one stays runnable.
+    return state not in SETTLED_STATES or (state == "written" and earlier)
 
 
 def card_blockers(item, items, states):
@@ -53,13 +65,17 @@ def card_blockers(item, items, states):
     if not patterns:
         return []
     found = []
+    earlier = True
     for other in items:
         other_id = other.get("id")
-        if other_id == item.get("id") or other.get("type") != "card":
+        if other_id == item.get("id"):
+            earlier = False
+            continue
+        if other.get("type") != "card":
             continue
         other_patterns = other.get("files") or []
         state = (states.get(other_id) or {}).get("state")
-        if not other_patterns or not _blocks_collision(state):
+        if not other_patterns or not _blocks_collision(state, earlier):
             continue
         if any(patterns_collide(left, right)
                for left in patterns for right in other_patterns):
@@ -130,9 +146,9 @@ def bound_refusal(session, ws_id):
     ])
 
 
-def refuse_outside_workstream(role, cwd, workstream=None):
+def refuse_outside_workstream(role, cwd):
     """Exit 2 in a bound session; warn an unbound one; stay silent without one."""
-    if workstream or role == "review":
+    if role == "review":
         return
     slug = repo_slug(cwd)
     if not slug:

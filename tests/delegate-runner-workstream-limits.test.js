@@ -196,7 +196,7 @@ describe('delegate.py workstream limits: files, max_parallel and the bound sessi
       steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]));
     assert.equal(delivered.status, 0, delivered.stderr);
     assert.equal(outcomesOf('C-first').at(-1).outcome, 'reviewed');
-    assert.equal(statusJson().items.find((item) => item.id === 'C-first').state, 'passed');
+    assert.equal(statusJson().items.find((item) => item.id === 'C-first').state, 'ci');
 
     const next = nextJson();
     assert.deepEqual(next.blocked.map((entry) => entry.item), ['C-second']);
@@ -240,6 +240,8 @@ describe('delegate.py workstream limits: files, max_parallel and the bound sessi
       ['P3', 'P4', 'src/a/b.py', 'src/a/'],
       ['F1', 'F2', '*.md', 'README.md'],
       ['F3', 'F4', 'docs/guide.md', 'docs/*.md'],
+      ['D1', 'D2', 'src/a', 'src/a/b.py'],
+      ['G1', 'G2', 'src/*/', 'src/a/b.py'],
     ];
     const branches = [];
     for (const [first, second, firstPattern, secondPattern] of pairs) {
@@ -249,7 +251,7 @@ describe('delegate.py workstream limits: files, max_parallel and the bound sessi
         ['--files', secondPattern]);
       branches.push([first, `feat/${first.toLowerCase()}`]);
     }
-    addCard('N1', 'feat/n1', join(root, 'wt-n1'), ['--files', 'src/e/']);
+    addCard('N1', 'feat/n1', join(root, 'wt-n1'), ['--files', 'tools/e/']);
     addCard('N2', 'feat/n2', join(root, 'wt-n2'), ['--files', 'other/x.txt']);
     addCard('NO1', 'feat/no1', join(root, 'wt-no1'));
 
@@ -269,8 +271,59 @@ describe('delegate.py workstream limits: files, max_parallel and the bound sessi
     writeRuns('WS', runs);
 
     const blocked = nextJson().blocked.map((entry) => entry.item);
-    assert.deepEqual(blocked, ['E2', 'P2', 'P4', 'F2', 'F4']);
+    assert.deepEqual(blocked, ['E2', 'P2', 'P4', 'F2', 'F4', 'D2', 'G2']);
     assert.equal(blocked.includes('N2'), false, 'different directories do not collide');
+  });
+
+  it('does not collide a directory name with a sibling that only shares its prefix', () => {
+    init();
+    addCard('A-first', 'feat/a-first', join(root, 'wt-a-first'),
+      ['--files', 'src/a']);
+    addCard('A-second', 'feat/a-second', join(root, 'wt-a-second'),
+      ['--files', 'src/ab.py']);
+    approve();
+    const next = nextJson();
+    assert.equal(next.action.item, 'A-first');
+    assert.deepEqual(next.parallel.map((entry) => entry.item), ['A-second']);
+    assert.deepEqual(next.blocked, []);
+  });
+
+  it('offers only the first of two written cards whose files collide', () => {
+    init();
+    addCard('C-first', 'feat/first', join(root, 'wt-first'),
+      ['--files', 'src/a/']);
+    addCard('C-second', 'feat/second', join(root, 'wt-second'),
+      ['--files', 'src/a/b.py']);
+    approve();
+
+    const next = nextJson();
+    assert.equal(next.action.item, 'C-first');
+    assert.deepEqual(next.parallel, [], 'the second written card is held back');
+    assert.deepEqual(next.blocked.map((entry) => entry.item), ['C-second']);
+    assert.deepEqual(next.blocked[0].blocked_by, ['C-first']);
+    assert.match(next.blocked[0].reason, /C-first/);
+  });
+
+  it('treats a delivered card with a pull request as still colliding, without taking a slot', () => {
+    init('WS', ['--max-parallel', '1']);
+    addCard('C-first', 'feat/first', join(root, 'wt-first'),
+      ['--files', 'src/a/']);
+    addCard('C-second', 'feat/second', join(root, 'wt-second'),
+      ['--files', 'src/a/b.py']);
+    addCard('C-other', 'feat/other', join(root, 'wt-other'),
+      ['--files', 'docs/']);
+    approve();
+    writeRuns('WS', [
+      { event: 'run_ended', item: 'C-first', token: 't', outcome: 'reviewed',
+        at: '2026-01-01T00:00:01+00:00' },
+    ]);
+
+    const next = nextJson();
+    assert.equal(next.action.item, 'C-first');
+    assert.equal(next.action.kind, 'ci_unknown');
+    assert.deepEqual(next.blocked.map((entry) => entry.item), ['C-second']);
+    assert.deepEqual(next.parallel.map((entry) => entry.item), ['C-other'],
+      'a ci card does not count as running against max_parallel');
   });
 
   it('refuses a pipeline over max_parallel before launching', async () => {
