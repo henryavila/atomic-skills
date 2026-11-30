@@ -136,10 +136,24 @@ describe('delegate.py workstream wait-ci', () => {
     git(repoDir, 'merge', '--no-ff', '-q', '-m', message, branch);
   }
 
-  function addCard(id, branch, path) {
+  function addCard(id, branch, path, extra = []) {
     return ok(['add', 'card', '--id', id, '--title', `card ${id}`,
       '--role', 'implement', '--route', 'flash', '--review-route', 'codex-review',
-      '--gate', 'true', '--branch', branch, '--worktree', path]);
+      '--gate', 'true', '--branch', branch, '--worktree', path, ...extra]);
+  }
+
+  function writeMap(cards, milestone = 'm-main') {
+    const dir = join(repoDir, '.atomic-skills');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'marcos.json'), `${JSON.stringify({
+      schemaVersion: 1,
+      id: 'project',
+      title: 'Project',
+      unit: 'cards',
+      milestones: [{ id: milestone, title: 'Main', cards }],
+    }, null, 2)}\n`);
+    git(repoDir, 'add', '.atomic-skills/marcos.json');
+    git(repoDir, 'commit', '-q', '-m', 'map');
   }
 
   function localDir(id = 'WS') {
@@ -332,6 +346,24 @@ describe('delegate.py workstream wait-ci', () => {
     assert.equal(res.stdout, '');
     assert.equal(res.stderr, '');
     assert.equal(calls(gh.env), 0, 'a dropped card has no pull request to wait for');
+  });
+
+  it('does not poll a linked card integrated only through the map', () => {
+    init();
+    writeMap([{ id: 'M-1', size: 'P', done: 'squashed in abc' }]);
+    const path = join(root, 'wt-C1');
+    worktree('feat/c1', path);
+    commitIn(path, 'C1.txt', 'C1 work');
+    addCard('C1', 'feat/c1', path, ['--milestone-card', 'M-1']);
+    addRun('C1');
+
+    const gh = fakeGh(['green']);
+    const res = waitCi({ ...gh.env, DELEGATE_WS_WAIT_INTERVAL: '0.01' },
+      ['--timeout', '30']);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout, '');
+    assert.equal(res.stderr, '');
+    assert.equal(calls(gh.env), 0);
   });
 
   it('ignores a card without a delivered outcome and one already integrated', () => {

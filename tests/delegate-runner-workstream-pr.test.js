@@ -413,6 +413,25 @@ describe('delegate.py workstream pull request facts, next and advance', () => {
     assert.equal(advanced('WS').length, 1, 'the retry records the event');
   });
 
+  it('advance refuses to clean a card integrated by subject when its branch is not on the ref', () => {
+    const worktree = join(root, 'wt-C1');
+    makeWorktree('feat/C1', worktree);
+    writeFileSync(join(repoDir, 'subject-main.txt'), 'main work\n');
+    git(repoDir, 'add', 'subject-main.txt');
+    git(repoDir, 'commit', '-q', '-m', 'work C1 is integrated by subject');
+    init('WS', ['--agent-does', 'remove_integrated_worktree']);
+    addCard('WS', 'C1');
+    const before = events('WS').length;
+
+    const res = ws(['advance', 'C1', '--workstream', 'WS'], { FAKE_GH_LIST_JSON: '[]' });
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /delegate: branch feat\/C1 is not on main/);
+    assert.ok(existsSync(worktree), 'the worktree is kept');
+    assert.ok(git(repoDir, 'branch', '--list', 'feat/C1'), 'the branch is kept');
+    assert.equal(advanced('WS').length, 0);
+    assert.equal(events('WS').length, before);
+  });
+
   it('next asks the operator or the agent to clean an integrated card under both policies', () => {
     for (const auto of [false, true]) {
       const wsId = auto ? 'WS-auto' : 'WS-manual';

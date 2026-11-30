@@ -155,6 +155,12 @@ describe('delegate.py workstream card linked to a milestone map card', () => {
     git(repo, 'merge', '-q', '--no-ff', '-m', subject, branch);
   }
 
+  function branchWithCommit(branch, subject = 'work in progress') {
+    git(repoDir, 'checkout', '-q', '-b', branch);
+    commitSubject(subject);
+    git(repoDir, 'checkout', '-q', 'main');
+  }
+
   it('refuses a map that cannot be read, invalid JSON, an unknown card and --deps', () => {
     init();
 
@@ -210,43 +216,58 @@ describe('delegate.py workstream card linked to a milestone map card', () => {
     assert.equal(unblocked.state, 'written');
   });
 
-  it('integrates a linked card by match, by done and by branch tip', () => {
+  it('integrates a linked card by match when its branch is not integrated', () => {
     init();
     writeMap(repoDir, {
       schemaVersion: 1,
       id: 'project',
       title: 'Project',
       unit: 'cards',
-      milestones: [
-        { id: 'm-match', title: 'Match', cards: [
-          { id: 'M-MATCH', size: 'P', match: 'feature one' },
-        ] },
-        { id: 'm-done', title: 'Done', cards: [
-          { id: 'M-DONE', size: 'P', done: 'squashed in abc' },
-        ] },
-        { id: 'm-tip', title: 'Tip', cards: [
-          { id: 'M-TIP', size: 'P' },
-        ] },
-      ],
+      milestones: [{ id: 'm-match', title: 'Match', cards: [
+        { id: 'M-MATCH', size: 'P', match: 'feature one' },
+      ] }],
     });
-    for (const [id, card, branch] of [
-      ['C-match', 'M-MATCH', 'feat/C-match'],
-      ['C-done', 'M-DONE', 'feat/C-done'],
-      ['C-tip', 'M-TIP', 'feat/C-tip'],
-    ]) {
-      const added = addCard(id, ['--milestone-card', card]);
-      assert.equal(added.status, 0, added.stderr);
-      git(repoDir, 'branch', branch);
-    }
-
+    const added = addCard('C-match', ['--milestone-card', 'M-MATCH']);
+    assert.equal(added.status, 0, added.stderr);
+    branchWithCommit('feat/C-match');
     commitSubject('feat: feature one delivered');
-    git(repoDir, 'branch', '-f', 'feat/C-tip', 'main');
 
-    const status = statusJson();
-    for (const id of ['C-match', 'C-done', 'C-tip']) {
-      assert.equal(byId(status, id).blocked, false, id);
-      assert.equal(byId(status, id).state, 'integrated', id);
-    }
+    const item = byId(statusJson(), 'C-match');
+    assert.equal(item.blocked, false);
+    assert.equal(item.state, 'integrated');
+  });
+
+  it('integrates a linked card by done when its branch is not integrated', () => {
+    init();
+    writeMap(repoDir, {
+      schemaVersion: 1,
+      id: 'project',
+      title: 'Project',
+      unit: 'cards',
+      milestones: [{ id: 'm-done', title: 'Done', cards: [
+        { id: 'M-DONE', size: 'P', done: 'squashed in abc' },
+      ] }],
+    });
+    const added = addCard('C-done', ['--milestone-card', 'M-DONE']);
+    assert.equal(added.status, 0, added.stderr);
+    branchWithCommit('feat/C-done');
+    commitSubject('feat: unrelated delivery');
+
+    const item = byId(statusJson(), 'C-done');
+    assert.equal(item.blocked, false);
+    assert.equal(item.state, 'integrated');
+  });
+
+  it('integrates a linked card by branch tip', () => {
+    init();
+    writeMap(repoDir, mapWith([{ id: 'M-TIP', size: 'P' }]));
+    const added = addCard('C-tip', ['--milestone-card', 'M-TIP']);
+    assert.equal(added.status, 0, added.stderr);
+    git(repoDir, 'branch', 'feat/C-tip');
+
+    const item = byId(statusJson(), 'C-tip');
+    assert.equal(item.blocked, false);
+    assert.equal(item.state, 'integrated');
   });
 
   it('says the map is unreadable or the card is missing instead of crashing', () => {
@@ -269,6 +290,45 @@ describe('delegate.py workstream card linked to a milestone map card', () => {
     assert.equal(item.blocked, true);
     assert.equal(item.blocked_reason, 'milestone card M-1 not in the map');
     assert.match(ok(['status']).stdout, /milestone card M-1 not in the map/);
+  });
+
+  it('never blocks a dropped linked card when the map is unreadable', () => {
+    init();
+    writeMap(repoDir, mapWith([{ id: 'M-1', size: 'P' }]));
+    assert.equal(addCard('C-drop', ['--milestone-card', 'M-1']).status, 0);
+    ok(['drop', 'C-drop', '--reason', 'not needed']);
+    git(repoDir, 'rm', '-q', '.atomic-skills/marcos.json');
+    git(repoDir, 'commit', '-q', '-m', 'drop the map');
+
+    const item = byId(statusJson(), 'C-drop');
+    assert.equal(item.state, 'dropped');
+    assert.equal(item.blocked, false);
+    assert.equal(item.blocked_reason, undefined);
+    assert.equal(nextJson().blocked.some((entry) => entry.item === 'C-drop'), false);
+  });
+
+  it('refuses --milestone on a linked card and keeps it on an unlinked one', () => {
+    init();
+    writeMap(repoDir, mapWith([{ id: 'M-1', size: 'P' }], 'm-one'));
+    assert.equal(addCard('C-link', ['--milestone-card', 'M-1']).status, 0);
+    assert.equal(addCard('C-plain').status, 0);
+    approve();
+
+    const refused = pipeline(['--workstream', 'WS', '--item', 'C-link',
+      '--milestone', 'm-explicit', '--confirmed', '--out', join(root, 'out-refused')]);
+    assert.equal(refused.status, 2, refused.stderr);
+    assert.equal(refused.stderr.trim().split('\n').length, 1);
+    assert.match(refused.stderr,
+      /--milestone cannot be given with --workstream; the item fills it/);
+    assert.equal(existsSync(join(root, 'wt-C-link')), false);
+
+    const plain = pipeline(['--workstream', 'WS', '--item', 'C-plain',
+      '--milestone', 'm-explicit', '--confirmed', '--out', join(root, 'out-plain')],
+    steps([{ FAKE_COMMIT_FILE: 'plain.txt' }, {}]));
+    assert.equal(plain.status, 0, plain.stderr);
+    const record = readLogRecords(atomicHome)
+      .filter((entry) => entry.kind === 'pipeline' && entry.id === 'C-plain').at(-1);
+    assert.equal(record.milestone, 'm-explicit');
   });
 
   it('records the containing milestone on the run of a linked card and null without one', () => {
