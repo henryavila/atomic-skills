@@ -101,7 +101,8 @@ def is_integrated(home, item, integration_ref):
     return _subject_has_id(home, integration_ref, item.get("id"))
 
 
-def _last_run(runs, item_id):
+def last_run(runs, item_id):
+    """The last `run_started` or `run_ended` of `item_id`, in log order."""
     last = None
     for run in runs:
         if run.get("item") == item_id and run.get("event") in ("run_started", "run_ended"):
@@ -124,7 +125,7 @@ def _card_state(item, events, ctx, state_of):
     item_id = item.get("id")
     if has_item_event(events, "item_dropped", item_id):
         return "dropped"
-    last = _last_run(ctx.get("runs") or [], item_id)
+    last = last_run(ctx.get("runs") or [], item_id)
     # An unfinished run is a fact of this machine even when the branch is still
     # at the integration ref: a runner that died left a trace and must be
     # resumed, not read as integrated work.

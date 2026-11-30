@@ -524,7 +524,19 @@ def add_workstream_parser(sub):
     nxt.add_argument("--workstream")
     nxt.add_argument("--json", action="store_true")
     nxt.set_defaults(f=cmd_next)
+    add_wait_parser(commands)
     add_hook_parsers(commands)
+
+
+def add_wait_parser(commands):
+    """Register `wait-ci`; the module is imported here for the same cycle reason as `hook`."""
+    from delegate_lib.ws_wait import cmd_wait_ci
+
+    wait = commands.add_parser("wait-ci")
+    wait.add_argument("--workstream")
+    wait.add_argument("--timeout", type=int, default=1500)
+    wait.add_argument("--interval", type=int, default=60)
+    wait.set_defaults(f=cmd_wait_ci)
 
 
 def _add_answer_parsers(commands):
