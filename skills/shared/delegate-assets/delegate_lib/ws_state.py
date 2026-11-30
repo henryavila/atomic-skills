@@ -16,7 +16,7 @@ from delegate_lib.ws_store import read_inbox, read_runs, workstream_folder
 
 CLOSED_STATES = frozenset({"clean", "dropped", "answered", "closed", "triaged"})
 OUTCOME_STATES = {"reviewed": "passed", "fixed": "passed"}
-CARD_ORDER = ("dropped", "clean", "integrated", "outcome", "running",
+CARD_ORDER = ("dropped", "clean", "integrated", "ci", "outcome", "running",
               "interrupted", "running_elsewhere", "written", "draft")
 ACTIVE_RUN_STATES = frozenset({"running", "running_elsewhere"})
 TOKEN_CHAR = "A-Za-z0-9_-"
@@ -136,6 +136,8 @@ def _card_state(item, events, ctx, state_of):
         return "clean"
     if integrated:
         return "integrated"
+    if (ctx.get("pr_facts") or {}).get(item_id):
+        return "ci"
     if last:
         outcome = str(last.get("outcome") or "unknown")
         return OUTCOME_STATES.get(outcome, outcome)
@@ -199,11 +201,12 @@ def _blocked(item, states, by_id):
     return bool(open_deps(item, states, by_id))
 
 
-def compute_states(definition, items, events, ctx):
+def compute_states(definition, items, events, ctx, pr_facts=None):
     """Every item's derived state and whether a card is blocked, keyed by item id."""
     context = dict(ctx)
     context["integration_ref"] = definition.get("integration_ref")
     context["triaged"] = triaged_ids(events)
+    context["pr_facts"] = pr_facts or {}
     by_id = {item["id"]: item for item in items if item.get("id")}
     memo: Dict[str, str] = {}
 
@@ -223,10 +226,23 @@ def compute_states(definition, items, events, ctx):
         return state
 
     states = {item_id: state_of(item_id) for item_id in by_id}
+    facts = context["pr_facts"]
     return {
-        item_id: {"state": state, "blocked": _blocked(by_id[item_id], states, by_id)}
+        item_id: _state_info(item_id, state, facts,
+                             _blocked(by_id[item_id], states, by_id))
         for item_id, state in states.items()
     }
+
+
+def _state_info(item_id, state, pr_facts, blocked):
+    info = {"state": state, "blocked": blocked}
+    fact = pr_facts.get(item_id) if state == "ci" else None
+    if fact:
+        info["ci"] = fact.get("ci")
+        info["url"] = fact.get("url")
+        if fact.get("number") is not None:
+            info["number"] = fact["number"]
+    return info
 
 
 def untriaged_messages(inbox, events):

@@ -21,6 +21,22 @@ CARD_ACTION_TEXT = {
     "paused": "the run is paused: resume it with `delegate.py resume`",
 }
 ADVANCE_STATES = frozenset(CARD_ACTION_TEXT) | frozenset({"passed", "integrated"})
+MERGE_ON_GREEN = "merge_on_green_ci"
+REMOVE_INTEGRATED = "remove_integrated_worktree"
+
+
+def _policy(definition):
+    value = definition.get("policy")
+    return value if isinstance(value, dict) else {}
+
+
+def _agent_does(definition):
+    values = _policy(definition).get("agent_does")
+    return values if isinstance(values, list) else []
+
+
+def _push_always(definition):
+    return _policy(definition).get("push") == "always"
 
 
 def delegate_path():
@@ -62,16 +78,70 @@ def _loose_action(loose):
             "text": "triage loose ends: " + listing, "command": None}
 
 
-def _advance_action(item, state):
+def _advance_command(delegate, ws_id, item_id):
+    return "python3 %s workstream advance %s --workstream %s" % (
+        delegate, item_id, ws_id)
+
+
+def _integrated_action(item, definition, delegate, ws_id):
+    item_id = item.get("id")
+    text = "remove worktree %s and branch %s" % (
+        item.get("worktree") or "", item.get("branch") or "")
+    if REMOVE_INTEGRATED in _agent_does(definition):
+        return {"item": item_id, "actor": "agent", "kind": "integrated",
+                "text": text, "command": _advance_command(delegate, ws_id, item_id)}
+    return {"item": item_id, "actor": "operator", "kind": "integrated",
+            "text": text, "command": None}
+
+
+def _ci_action(item, info, definition, delegate, ws_id):
+    """The action of one pull request fact, or None while the CI is running."""
+    item_id = item.get("id")
+    ci = info.get("ci")
+    url = info.get("url") or ""
+    advance = _advance_command(delegate, ws_id, item_id)
+    if ci == "no_pr":
+        if _push_always(definition):
+            return {"item": item_id, "actor": "agent", "kind": "ci_no_pr",
+                    "text": "push branch %s and open the pull request" % (
+                        item.get("branch") or ""),
+                    "command": advance}
+        return {"item": item_id, "actor": "operator", "kind": "ci_no_pr",
+                "text": "push and open the pull request", "command": None}
+    if ci == "ci_pending":
+        return None
+    if ci == "ci_failed":
+        text = "fix the failing checks" + (": " + url if url else "")
+        return {"item": item_id, "actor": "agent", "kind": "ci_failed",
+                "text": text, "command": None}
+    if ci == "ci_green":
+        if MERGE_ON_GREEN in _agent_does(definition):
+            return {"item": item_id, "actor": "agent", "kind": "ci_green",
+                    "text": "merge the pull request" + (" " + url if url else ""),
+                    "command": advance}
+        return {"item": item_id, "actor": "operator", "kind": "ci_green",
+                "text": "merge", "command": None}
+    if ci == "merged":
+        return {"item": item_id, "actor": "operator", "kind": "ci_merged",
+                "text": "the pull request is merged: fetch and clean up"
+                        + (" " + url if url else ""),
+                "command": None}
+    if ci == "closed":
+        return {"item": item_id, "actor": "operator", "kind": "ci_closed",
+                "text": "the pull request is closed" + (" " + url if url else ""),
+                "command": None}
+    return {"item": item_id, "actor": "operator", "kind": "ci_unknown",
+            "text": "the pull request state is unknown", "command": None}
+
+
+def _advance_action(item, state, definition, delegate, ws_id):
     item_id = item.get("id")
     branch = item.get("branch") or ""
-    worktree = item.get("worktree") or ""
     if state == "passed":
         text = "integrate branch %s (pull request and merge)" % branch
         command = None
     elif state == "integrated":
-        text = "remove worktree %s and branch %s" % (worktree, branch)
-        command = None
+        return _integrated_action(item, definition, delegate, ws_id)
     else:
         text = CARD_ACTION_TEXT[state]
         command = None
@@ -87,11 +157,18 @@ def _wait_action(item, delegate):
             "text": text, "command": command}
 
 
-def _first_advance(items, states, delegate):
+def _first_advance(items, states, definition, delegate, ws_id):
     for item in items:
-        state = (states.get(item.get("id")) or {}).get("state")
-        if item.get("type") == "card" and state in ADVANCE_STATES:
-            return _advance_action(item, state)
+        info = states.get(item.get("id")) or {}
+        state = info.get("state")
+        if item.get("type") == "card":
+            if state == "ci":
+                action = _ci_action(item, info, definition, delegate, ws_id)
+                if action is not None:
+                    return action
+                continue
+            if state in ADVANCE_STATES:
+                return _advance_action(item, state, definition, delegate, ws_id)
         if item.get("type") == "wait" and state == "due":
             return _wait_action(item, delegate)
     return None
@@ -192,6 +269,11 @@ def _idle_reason(items, states, operator):
               if (states.get(value) or {}).get("state") in ACTIVE_RUN_STATES]
     if active:
         return "waiting for a running card: " + ", ".join(active)
+    pending_ci = [value for value in open_ids
+                  if (states.get(value) or {}).get("state") == "ci"
+                  and (states.get(value) or {}).get("ci") == "ci_pending"]
+    if pending_ci:
+        return "CI is running: " + ", ".join(pending_ci)
     return "no action for the agent: " + ", ".join(open_ids)
 
 
@@ -205,7 +287,8 @@ def next_result(definition, items, states, ctx):
         items, states, definition, ws_id, approval)
     action = _loose_action(ctx.get("loose_ends") or [])
     if action is None:
-        action = _triage_action(triage_ids) if triage_ids else _first_advance(items, states, delegate)
+        action = _triage_action(triage_ids) if triage_ids else _first_advance(
+            items, states, definition, delegate, ws_id)
     if action is None and approve:
         action = approve
     elif action is None and parallel:
