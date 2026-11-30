@@ -16,7 +16,7 @@ from delegate_lib.config import (
 from delegate_lib.core import (
     append, git, in_peak, now,
 )
-from delegate_lib.remote_disk import check_remote_disk
+from delegate_lib.remote_disk import check_remote_disk, remote_gc_generation
 from delegate_lib.failures import (
     FailureInput, agy_denied_permission, classify_failure, review_severity_fields,
 )
@@ -154,13 +154,13 @@ def _stop_remote_process(run):
 
 
 def _check_remote_host(request):
-    measured_at = time.time()
+    generation = remote_gc_generation(request.host)
     checks = remote_checks(request.host)
     fix = remote_ready(checks, request.host, request.executor)
     if fix:
         raise RemoteError("remote_not_ready", fix)
     check_remote_disk(request.host, request.cwd, checks, request.pending,
-                      measured_at=measured_at)
+                      generation=generation)
 
 
 def _prepare_remote(request):
