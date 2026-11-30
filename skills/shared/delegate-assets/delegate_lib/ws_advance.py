@@ -7,27 +7,13 @@ is a refusal from git, not a flag to add here.
 import subprocess
 import sys
 
+from delegate_lib.ws_next import (
+    MERGE_ON_GREEN, REMOVE_INTEGRATED, agent_does, push_always,
+)
 from delegate_lib.ws_pr import gh_executable
 from delegate_lib.ws_render import write_status_file
 from delegate_lib.ws_state import branch_exists, worktree_path
 from delegate_lib.ws_store import git_run, last_line, write_event
-
-MERGE_ON_GREEN = "merge_on_green_ci"
-REMOVE_INTEGRATED = "remove_integrated_worktree"
-
-
-def policy(definition):
-    value = definition.get("policy")
-    return value if isinstance(value, dict) else {}
-
-
-def agent_does(definition):
-    values = policy(definition).get("agent_does")
-    return values if isinstance(values, list) else []
-
-
-def push_always(definition):
-    return policy(definition).get("push") == "always"
 
 
 def advance_step(info, definition):
@@ -91,15 +77,35 @@ def _merge(info, home):
     return info.get("url") or result
 
 
-def _clean(item, home):
+def _on_integration_ref(home, branch, integration_ref):
+    """Whether the branch tip is already on the integration ref."""
+    result = git_run(home, ["merge-base", "--is-ancestor", branch,
+                            str(integration_ref)])
+    return result.returncode == 0
+
+
+def _clean(item, home, integration_ref):
+    """Remove the worktree and the branch, once the branch is on the integration ref.
+
+    `git branch -d` compares against the home HEAD; a card merged into another
+    integration ref is refused there, so the ancestor check above is the proof
+    and `-D` deletes the branch without asking the home branch. Checked before
+    removing anything: a retry with the worktree already gone still deletes the
+    branch and records the event.
+    """
     worktree = worktree_path(home, item.get("worktree"))
     branch = str(item.get("branch") or "")
+    present = branch_exists(home, branch)
+    if present and not _on_integration_ref(home, branch, integration_ref):
+        print("delegate: branch %s is not on %s" % (branch, integration_ref),
+              file=sys.stderr)
+        sys.exit(1)
     if item.get("worktree") and worktree.exists():
         removed = git_run(home, ["worktree", "remove", str(worktree)])
         if removed.returncode != 0:
             _failed(removed)
-    if branch and branch_exists(home, branch):
-        deleted = git_run(home, ["branch", "-d", branch])
+    if present:
+        deleted = git_run(home, ["branch", "-D", branch])
         if deleted.returncode != 0:
             _failed(deleted)
     return "removed %s and %s" % (worktree, branch)
@@ -110,7 +116,7 @@ def _perform(step, ctx):
         return _open_pr(ctx["item"], ctx["home"], ctx["ws_id"], ctx["definition"])
     if step == "merged":
         return _merge(ctx["info"], ctx["home"])
-    return _clean(ctx["item"], ctx["home"])
+    return _clean(ctx["item"], ctx["home"], ctx["definition"].get("integration_ref"))
 
 
 def advance_card(step, ctx):

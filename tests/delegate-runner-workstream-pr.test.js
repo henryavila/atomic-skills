@@ -394,6 +394,49 @@ describe('delegate.py workstream pull request facts, next and advance', () => {
     assert.deepEqual(readLog(), []);
   });
 
+  it('advance retries a clean whose worktree is gone and whose merge is not on HEAD', () => {
+    const integration = join(root, 'wt-integration');
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'integration', integration, 'main');
+    const worktree = join(root, 'wt-C1');
+    makeWorktree('feat/C1', worktree);
+    git(integration, 'merge', '--no-ff', '-q', '-m', 'merge C1', 'feat/C1');
+    git(repoDir, 'worktree', 'remove', worktree);
+    assert.ok(git(repoDir, 'branch', '--list', 'feat/C1'));
+
+    init('WS', ['--integration-ref', 'integration',
+      '--agent-does', 'remove_integrated_worktree']);
+    addCard('WS', 'C1');
+    const res = ok(['advance', 'C1', '--workstream', 'WS'], { FAKE_GH_LIST_JSON: '[]' });
+    assert.match(res.stdout, /cleaned/);
+    assert.equal(existsSync(worktree), false);
+    assert.equal(git(repoDir, 'branch', '--list', 'feat/C1'), '');
+    assert.equal(advanced('WS').length, 1, 'the retry records the event');
+  });
+
+  it('next asks the operator or the agent to clean an integrated card under both policies', () => {
+    for (const auto of [false, true]) {
+      const wsId = auto ? 'WS-auto' : 'WS-manual';
+      const cardId = auto ? 'C-auto' : 'C-manual';
+      const branch = `feat/${cardId}`;
+      const worktree = join(root, `wt-${cardId}`);
+      makeWorktree(branch, worktree);
+      git(repoDir, 'merge', '--no-ff', '-q', '-m', `merge ${cardId}`, branch);
+      init(wsId, auto ? ['--agent-does', 'remove_integrated_worktree'] : []);
+      addCard(wsId, cardId);
+      const next = nextJson(wsId);
+      assert.equal(next.action.item, cardId, wsId);
+      assert.equal(next.action.kind, 'integrated', wsId);
+      assert.match(next.action.text, new RegExp(worktree.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      if (auto) {
+        assert.equal(next.action.actor, 'agent', wsId);
+        assert.match(next.action.command, new RegExp(`workstream advance ${cardId}`), wsId);
+      } else {
+        assert.equal(next.action.actor, 'operator', wsId);
+        assert.equal(next.action.command, null, wsId);
+      }
+    }
+  });
+
   it('advance refuses a state or policy that calls for no step', () => {
     const cases = [
       {

@@ -24,18 +24,18 @@ MERGE_ON_GREEN = "merge_on_green_ci"
 REMOVE_INTEGRATED = "remove_integrated_worktree"
 
 
-def _policy(definition):
+def policy(definition):
     value = definition.get("policy")
     return value if isinstance(value, dict) else {}
 
 
-def _agent_does(definition):
-    values = _policy(definition).get("agent_does")
+def agent_does(definition):
+    values = policy(definition).get("agent_does")
     return values if isinstance(values, list) else []
 
 
-def _push_always(definition):
-    return _policy(definition).get("push") == "always"
+def push_always(definition):
+    return policy(definition).get("push") == "always"
 
 
 def _oldest_ids(events, items, inbox, states):
@@ -82,7 +82,7 @@ def _integrated_action(item, definition, delegate, ws_id):
     item_id = item.get("id")
     text = "remove worktree %s and branch %s" % (
         item.get("worktree") or "", item.get("branch") or "")
-    if REMOVE_INTEGRATED in _agent_does(definition):
+    if REMOVE_INTEGRATED in agent_does(definition):
         return {"item": item_id, "actor": "agent", "kind": "integrated",
                 "text": text, "command": _advance_command(delegate, ws_id, item_id)}
     return {"item": item_id, "actor": "operator", "kind": "integrated",
@@ -96,7 +96,7 @@ def _ci_action(item, info, definition, delegate, ws_id):
     url = info.get("url") or ""
     advance = _advance_command(delegate, ws_id, item_id)
     if ci == "no_pr":
-        if _push_always(definition):
+        if push_always(definition):
             return {"item": item_id, "actor": "agent", "kind": "ci_no_pr",
                     "text": "push branch %s and open the pull request" % (
                         item.get("branch") or ""),
@@ -110,7 +110,7 @@ def _ci_action(item, info, definition, delegate, ws_id):
         return {"item": item_id, "actor": "agent", "kind": "ci_failed",
                 "text": text, "command": None}
     if ci == "ci_green":
-        if MERGE_ON_GREEN in _agent_does(definition):
+        if MERGE_ON_GREEN in agent_does(definition):
             return {"item": item_id, "actor": "agent", "kind": "ci_green",
                     "text": "merge the pull request" + (" " + url if url else ""),
                     "command": advance}
