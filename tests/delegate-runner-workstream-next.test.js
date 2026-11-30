@@ -44,6 +44,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     initGitRepo(repoDir);
     baseEnv = {
       HOME: emptyHome,
+      DELEGATE_GH: join(root, 'gh-not-installed'),
       ATOMIC_SKILLS_HOME: atomicHome,
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_AUTHOR_NAME: 'Test User',
@@ -125,6 +126,13 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     return ok(['add', 'card', '--id', id, '--title', `card ${id}`,
       '--role', 'implement', '--route', 'flash', '--review-route', 'codex-review',
       '--gate', 'true', '--branch', branch, '--worktree', worktree, ...extra]);
+  }
+
+  function approve(id = 'WS') {
+    writeInbox(id, [{ id: 'm-approve', at: '2026-01-01T00:00:00+00:00', session: 's',
+      text: 'approved' }]);
+    return ok(['approve', '--message', 'm-approve', '--route', 'flash',
+      '--review-route', 'codex-review', '--workstream', id]);
   }
 
   function attachedCard(name, body = '# card\n') {
@@ -269,8 +277,10 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     assert.equal(byId['C-noreviewer'].state, 'no_reviewer');
     assert.equal(byId['C-reviewpending'].state, 'review_pending');
     assert.equal(byId['C-paused'].state, 'paused');
-    assert.equal(byId['C-passed'].state, 'passed');
-    assert.equal(byId['C-fixed'].state, 'passed');
+    assert.equal(byId['C-passed'].state, 'ci');
+    assert.equal(byId['C-passed'].ci, 'unknown');
+    assert.equal(byId['C-fixed'].state, 'ci');
+    assert.equal(byId['C-fixed'].ci, 'unknown');
     assert.equal(byId['C-elsewhere'].state, 'running_elsewhere');
     assert.equal(byId.IN1.state, 'untriaged');
     assert.equal(byId.IN2.state, 'triaged');
@@ -390,7 +400,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     assert.equal(after.idle, 'all items closed: run workstream close');
   });
 
-  it('next advances a passed card and then an integrated card with its worktree present', () => {
+  it('next names the unknown pull request and then an integrated card with its worktree present', () => {
     init('WS');
     const wt = join(root, 'wt-c1');
     addCard('C1', 'feat/c1', wt);
@@ -400,8 +410,8 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     ]);
     const passed = nextJson('WS');
     assert.equal(passed.action.item, 'C1');
-    assert.equal(passed.action.kind, 'passed');
-    assert.equal(passed.action.text, 'integrate branch feat/c1 (pull request and merge)');
+    assert.equal(passed.action.kind, 'ci_unknown');
+    assert.equal(passed.action.text, 'the pull request state is unknown');
 
     worktree('feat/c1', wt);
     commitIn(wt, 'c1.txt', 'c1 work');
@@ -419,19 +429,21 @@ describe('delegate.py workstream next, state and the closing commands', () => {
       '--card', attachedCard('c1.md')]);
     addCard('C2', 'feat/c2', join(root, 'wt-c2'), ['--workstream', 'WS2',
       '--card', attachedCard('c2.md')]);
+    approve('WS2');
     const two = nextJson('WS2');
     assert.equal(two.action.item, 'C1');
     assert.equal(two.action.command,
-      `python3 ${DELEGATE_PY} pipeline --workstream WS2 --item C1 --confirmed`);
+      `python3 ${DELEGATE_PY} pipeline --workstream WS2 --item C1`);
     assert.deepEqual(two.parallel.map((action) => action.item), ['C2']);
     assert.equal(two.parallel[0].command,
-      `python3 ${DELEGATE_PY} pipeline --workstream WS2 --item C2 --confirmed`);
+      `python3 ${DELEGATE_PY} pipeline --workstream WS2 --item C2`);
 
     init('WS1', ['--max-parallel', '1']);
     addCard('C1', 'feat/c1', join(root, 'wt-c1'), ['--workstream', 'WS1',
       '--card', attachedCard('c1b.md')]);
     addCard('C2', 'feat/c2', join(root, 'wt-c2'), ['--workstream', 'WS1',
       '--card', attachedCard('c2b.md')]);
+    approve('WS1');
     const one = nextJson('WS1');
     assert.equal(one.action.item, 'C1');
     assert.deepEqual(one.parallel, []);
@@ -443,6 +455,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
       ['--card', attachedCard('run.md')]);
     addCard('C-written', 'feat/written', join(root, 'wt-written'),
       ['--card', attachedCard('written.md')]);
+    approve('WS');
 
     const live = spawn(PYTHON3, ['-c', 'import time; time.sleep(60)'], { stdio: 'ignore' });
     try {
@@ -468,6 +481,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
           process_start: processIdentity(live.pid), machine: localMachine(),
           at: '2026-01-01T00:00:00+00:00' },
       ]);
+      approve('WS2');
       const two = nextJson('WS2');
       assert.equal(two.action.item, 'C-w1');
       assert.deepEqual(two.parallel, [],
@@ -483,6 +497,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     addCard('C-a', 'feat/a', join(root, 'wt-a'), ['--card', attachedCard('a.md')]);
     addCard('C-b', 'feat/b', join(root, 'wt-b'), ['--card', attachedCard('b.md'),
       '--deps', 'C-a']);
+    approve('WS');
     const blocked = nextJson('WS');
     assert.equal(blocked.action.item, 'C-a');
     assert.deepEqual(blocked.parallel, []);

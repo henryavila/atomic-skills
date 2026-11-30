@@ -37,6 +37,7 @@ from delegate_lib.run_setup import (
 from delegate_lib.slots import (
     SlotLock, SlotTimeoutError, _get_active_slots, check_paused, process_identity,
 )
+from delegate_lib.ws_limits import refuse_outside_workstream
 
 
 OUTSIDE_KEYS = ("branches_new", "branches_moved", "worktrees_new")
@@ -342,6 +343,7 @@ def execute_run(task_id, task, role, options=None, **fields):
 
 
 def cmd_run(a):
+    refuse_outside_workstream(a.role, a.cwd)
     if (a.profile == CLAUDE_REVIEW and a.role == "review" and a.allow_claude_review and not a.host
             and a.author_family not in (None, "anthropic")):
         check_claude_login()

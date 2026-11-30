@@ -288,7 +288,7 @@ def add_pipeline_parser(sub):
                       help="how long to wait for a free slot, default 60m (seconds, or a number with a unit: 300, 300s, 90m, 2h)")
     pipe.add_argument("--out")
     pipe.add_argument("--project")
-    pipe.add_argument("--confirmed", action="store_true", required=True)
+    pipe.add_argument("--confirmed", action="store_true")
     pipe.add_argument("--access", choices=["policy", "strict"], default="policy",
                       help="policy (default) or strict (no network, nothing outside the worktree)")
     pipe.add_argument("--host", help="run every executor and reviewer on this remote-runner host")
@@ -327,6 +327,7 @@ def add_kill_parser(sub):
 def add_record_parser(sub):
     v = sub.add_parser("record")
     v.add_argument("--id", required=True)
+    v.add_argument("--cwd", help="the repository the verdict belongs to; default: the current directory")
     v.add_argument("--gate-host", required=True, choices=GATE)
     v.add_argument("--gate-claim", choices=GATE); v.add_argument("--delivered", required=True, choices=DELIVERED)
     v.add_argument("--review-by"); v.add_argument("--review-rounds", type=int)

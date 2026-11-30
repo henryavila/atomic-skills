@@ -1,16 +1,18 @@
 import json
+import os
 import sys
 
 from delegate_lib.config import (
     LOG,
 )
 from delegate_lib.core import (
-    append, now,
+    append, now, repo_identity,
 )
 
 
 def cmd_record(a):
     rec = {"kind": "verdict", "id": a.id, "at": now().isoformat(timespec="seconds"),
+           "repo": repo_identity(getattr(a, "cwd", None) or os.getcwd()),
            "gate_host": a.gate_host, "gate_executor_claim": a.gate_claim,
            "delivered": a.delivered, "review_by": a.review_by,
            "review_rounds": a.review_rounds, "findings_major": a.findings_major,

@@ -15,6 +15,7 @@ export const MESSAGES = {
     globalInstructionsSkipped: (agents) => `Instruções globais ignoradas: ${agents} (sem arquivo de instruções globais confirmado)`,
     globalInstructionsOptOut: (path) => `Instruções globais: ${path} removido manualmente (opt-out); use --global-instructions para reinstalar`,
     globalInstructionsBlocked: (path, reason) => `Instruções globais recusadas: ${path} (${reason}). O mecanismo impede continuar com este efeito no journal. Restaure a linha de marcador ausente, ou exclua a linha de marcador restante e o texto; depois execute install novamente.`,
+    workstreamHooksClaudeOnly: 'Hooks de workstream são só do Claude Code (nenhum Claude Code entre as IDEs selecionadas).',
 
     installDefaults: 'Instalar com padrões detectados',
     updateDefaults: 'Atualizar com configuração atual',
@@ -58,6 +59,7 @@ export const MESSAGES = {
     globalInstructionsSkipped: (agents) => `Global instructions skipped: ${agents} (no confirmed file-based global instructions)`,
     globalInstructionsOptOut: (path) => `Global instructions: ${path} manually deleted (opt-out); use --global-instructions to reinstall`,
     globalInstructionsBlocked: (path, reason) => `Global instructions refused: ${path} (${reason}). The engine cannot continue with this journaled effect. Restore the missing marker line, or delete the remaining marker line and the text, then run install again.`,
+    workstreamHooksClaudeOnly: 'Workstream hooks are Claude Code only (no Claude Code among the selected IDEs).',
 
     installDefaults: 'Install with detected defaults',
     updateDefaults: 'Update with current configuration',

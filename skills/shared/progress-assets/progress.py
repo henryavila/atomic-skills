@@ -25,6 +25,20 @@ import threading
 import time
 from pathlib import Path
 
+# The card match lives beside the workstream so both read the same rule. In the
+# repository `delegate_lib` is in the sibling `delegate-assets`; an installed
+# tree flattens the groups, so it is beside this script. The error names both.
+_HERE = Path(__file__).resolve().parent
+for _candidate in (_HERE, _HERE.parent / "delegate-assets"):
+    if (_candidate / "delegate_lib" / "card_match.py").is_file():
+        sys.path.insert(0, str(_candidate))
+        break
+else:
+    raise SystemExit(
+        "progress.py: delegate_lib/card_match.py not found in %s or %s"
+        % (_HERE, _HERE.parent / "delegate-assets"))
+from delegate_lib.card_match import card_matches, token_regex
+
 _ASSETS_DIR = str(Path(__file__).resolve().parent)
 if _ASSETS_DIR not in sys.path:
     sys.path.insert(0, _ASSETS_DIR)
@@ -624,13 +638,6 @@ def summary(done, total, unit, percentage):
     return "%d/%d %s · %d%%" % (done, total, unit, percentage)
 
 
-def token_regex(pattern, case_insensitive=False):
-    return re.compile(
-        r"(?<![\w-])(?:%s)(?![\w-])" % pattern,
-        re.IGNORECASE if case_insensitive else 0,
-    )
-
-
 def has_evidence(value):
     return isinstance(value, str) and value.strip() != ""
 
@@ -642,23 +649,6 @@ def run_touches_card(run, card_id, expected_repo):
     if not isinstance(task_id, str):
         return False
     return bool(token_regex(re.escape(card_id)).search(task_id))
-
-
-def card_matches(card, subject):
-    """A `match` is a literal substring; a card id is a whole token.
-
-    An id with a hyphen (`D-03`) ignores case, so `app-desktop/d-03` marks it;
-    an id without one (`S3`) stays case-sensitive, so prose such as `backup no
-    s3` never marks it.
-    """
-    if "match" in card:
-        values = card["match"]
-        if isinstance(values, str):
-            values = [values]
-        lowered = subject.lower()
-        return any(value.lower() in lowered for value in values)
-    card_id = card["id"]
-    return bool(token_regex(re.escape(card_id), "-" in card_id).search(subject))
 
 
 def card_states(view, active_runs, subjects):

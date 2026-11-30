@@ -10,8 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **A body of work keeps its open items in a workstream.** The `workstream`
-  commands record every demand, decision and wait in files under the repository,
-  and `workstream next` prints the next action.
+  commands record every demand, decision and wait in files under the repository;
+  a card shows its pull request and CI state, `workstream next` prints the next
+  action, and `workstream advance` runs the next mechanical step. A card id with
+  a hyphen is now matched in commit subjects without regard to case.
+- **A workstream card can point to a milestone map card.** `--milestone-card`
+  takes its dependencies and integration from `.atomic-skills/marcos.json`.
+- **The runner enforces the batch limits.** `pipeline` refuses a card that would
+  pass `max_parallel` or whose `files` collide with an unintegrated card.
+- **`workstream wait-ci` waits for the pull requests to settle**, with an
+  asynchronous `Stop` hook able to wake the session.
+- **A workstream route is approved once, and open review findings are loose
+  ends.** `workstream approve` holds the executor and reviewer profiles; a
+  finding a review leaves open appears in `status` and `next` until triaged.
+- **The installer registers the three workstream hooks, opt-in.**
+  `install --workstream-hooks` adds `SessionStart`, `UserPromptSubmit` and
+  `Stop` to the Claude Code settings; `--no-workstream-hooks` removes them.
 
 ### Changed
 

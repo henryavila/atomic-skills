@@ -31,6 +31,7 @@ import {
   reconcileAutoUpdateSessionStartSurfaces,
   resolveDesiredAutoUpdateCommands,
 } from './runtime-layers/auto-update.js';
+import { reconcileWorkstreamHooksSurface } from './runtime-layers/workstream-hooks.js';
 import { verifyInstall, decisionsByState } from './status-verify.js';
 import {
   getIncompleteInfo,
@@ -160,9 +161,18 @@ export function installSkills(projectDir, options, callbacks = {}) {
   // desired command; third-party hooks stay.
   reconcileSessionStartSurface(projectDir, plan);
 
-  const installPlan = { ...plan, excludeDesiredPaths, globalInstructions: options.globalInstructions };
+  const installPlan = {
+    ...plan,
+    excludeDesiredPaths,
+    globalInstructions: options.globalInstructions,
+    workstreamHooks: options.workstreamHooks,
+  };
+  // Workstream hooks reconcile: remove every owned entry that is not the exact
+  // desired form; third-party hooks and the auto-update entry stay.
+  reconcileWorkstreamHooksSurface(projectDir, installPlan);
   const optedOutGlobalPaths = applyGlobalInstructionsInstaller(projectDir, installPlan, priorManifest);
   reportGlobalInstructionOutcomes(installPlan, optedOutGlobalPaths);
+  reportWorkstreamHookOutcomes(installPlan);
 
   // Derive the legacy files list from the journal + the plan: the journal has
   // the authoritative installed hashes, the plan each file's `source` tag.
@@ -282,6 +292,12 @@ function reportGlobalInstructionOutcomes(installPlan, optedOutGlobalPaths) {
   if (skipped.length) console.log(`  ${msg(installPlan.language).globalInstructionsSkipped(skipped.join(', '))}`);
 }
 
+function reportWorkstreamHookOutcomes(installPlan) {
+  if (installPlan.workstreamHooks !== true) return;
+  if (installPlan.ides.includes('claude-code')) return;
+  console.log(`  ${msg(installPlan.language).workstreamHooksClaudeOnly}`);
+}
+
 function buildCreatedFiles(projectDir, installPlan, journal) {
   const excludeSet = new Set(installPlan.excludeDesiredPaths);
   const hashByPath = new Map();
@@ -343,8 +359,9 @@ function parseInstallOptions(options) {
     allDetected = false,
     repair = false,
     forceAdopt = false,
+    workstreamHooks,
   } = options;
-  return { yes, project, cliIDEs, cliLang, allDetected, repair, forceAdopt };
+  return { yes, project, cliIDEs, cliLang, allDetected, repair, forceAdopt, workstreamHooks };
 }
 
 function readManifestOrNull(base) {
@@ -454,6 +471,7 @@ function executeInstall(context, language, ides, globalInstructions) {
     language, ides, skillsDir, metaDir, scope,
     forceAdopt: settings.forceAdopt,
     globalInstructions,
+    workstreamHooks: settings.workstreamHooks,
   });
   // Host plugin registry (outside journal): register when grok is wanted,
   // release when the IDE shrink leaves the last grok owner (F-003).

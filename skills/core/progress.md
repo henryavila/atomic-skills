@@ -2,6 +2,8 @@ See one macro view of every project without asking anyone to mark a card done: a
 
 If {{ARG_VAR}} was provided, treat it as the project or task in scope (a repository path, a milestone id, or a card list). If not, ask which project the user wants to map or read.
 
+A workstream card can point to a card here with `--milestone-card`, taking its dependencies and integration from the map.
+
 ## Iron Law
 
 NO PERCENTAGE WITHOUT A COMMITTED MAP AND GIT EVIDENCE.

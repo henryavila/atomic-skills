@@ -22,6 +22,7 @@ import {
   makeFakeBin,
   readLogRecords,
   runDelegate,
+  setCreatedAt,
 } from './helpers/delegate-runner-kit.js';
 
 const DELEGATE_ASSETS = join(REPO_ROOT, 'skills/shared/delegate-assets');
@@ -58,6 +59,7 @@ describe('delegate.py pipeline from a workstream card', () => {
     baseEnv = {
       PATH: `${fakeBin}:${process.env.PATH || '/usr/bin:/bin'}`,
       HOME: emptyHome,
+      DELEGATE_GH: join(root, 'gh-not-installed'),
       ATOMIC_SKILLS_HOME: atomicHome,
       DELEGATE_PEAK_WINDOWS: '',
       GIT_CONFIG_NOSYSTEM: '1',
@@ -98,6 +100,15 @@ describe('delegate.py pipeline from a workstream card', () => {
       '--role', 'implement', '--route', 'flash', '--review-route', 'codex-review',
       '--gate', 'true', '--branch', branch, '--worktree', worktree,
       '--card', cardPath, '--review-card', reviewCardPath, ...extra]);
+  }
+
+  function approve(id = 'WS') {
+    const folder = join(atomicHome, 'delegate', 'workstreams', 'repo', id);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'inbox.jsonl'),
+      `${JSON.stringify({ id: 'm-approve', at: '2026-01-01T00:00:00+00:00', session: 's', text: 'approved' })}\n`);
+    return ok(['approve', '--message', 'm-approve', '--route', 'flash',
+      '--review-route', 'codex-review', '--workstream', id]);
   }
 
   function steps(configs) {
@@ -183,6 +194,7 @@ describe('delegate.py pipeline from a workstream card', () => {
   it('runs the card from the item, appends the run events and commits one run_outcome', () => {
     init();
     addCard('C1', 'feat/c1', join(root, 'wt-c1'));
+    approve();
 
     const explicitWorktree = join(root, 'wt-exp');
     git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/exp', explicitWorktree);
@@ -250,6 +262,7 @@ describe('delegate.py pipeline from a workstream card', () => {
 
     addCard('C2', 'feat/existing', join(root, 'wt-c2'));
     addCard('C3', 'feat/rel', '../rel-wt');
+    approve();
 
     const first = pipeline(['--workstream', 'WS', '--item', 'C2', '--confirmed'],
       steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]));
@@ -269,6 +282,7 @@ describe('delegate.py pipeline from a workstream card', () => {
     init();
     writeFileSync(join(root, 'blocker'), 'not a directory\n');
     addCard('C4', 'feat/fail', join(root, 'blocker', 'wt-c4'));
+    approve();
     const failed = pipeline(['--workstream', 'WS', '--item', 'C4', '--confirmed']);
     assert.equal(failed.status, 2, failed.stderr);
     assert.equal(failed.stderr.trim().split('\n').length, 1);
@@ -288,6 +302,7 @@ describe('delegate.py pipeline from a workstream card', () => {
     init();
     addCard('C-fix', 'feat/fix', join(root, 'wt-fix'));
     addCard('C-gate', 'feat/gate', join(root, 'wt-gate'), ['--gate', 'false']);
+    approve();
 
     const major = 'R01 | major | feature.txt:1 | bug | test | fix it\n'
       + 'TOTAL major=1 medium=0 minor=0\n';
@@ -323,6 +338,7 @@ describe('delegate.py pipeline from a workstream card', () => {
     addCard('C-exec-fail', 'feat/exec-fail', join(root, 'wt-exec-fail'));
     addCard('C-nochange', 'feat/nochange', join(root, 'wt-nochange'));
     addCard('C-review-fail', 'feat/review-fail', join(root, 'wt-review-fail'));
+    approve();
     const doneSteps = (item) => readRuns('WS')
       .filter((run) => run.item === item && run.event === 'step_done')
       .map((run) => run.step);
@@ -351,6 +367,7 @@ describe('delegate.py pipeline from a workstream card', () => {
     addCard('C-paused', 'feat/paused', join(root, 'wt-paused'));
     addCard('C-exec', 'feat/exec', join(root, 'wt-exec'));
     addCard('C-commit', 'feat/commit', join(root, 'wt-commit'));
+    approve();
     const runsFor = (item) => readRuns('WS').filter((run) => run.item === item);
 
     const pausedFile = join(atomicHome, 'delegate', 'PAUSED');
@@ -446,6 +463,7 @@ describe('delegate.py pipeline from a workstream card', () => {
     init();
     const worktree = join(root, 'wt-resume');
     addCard('C-int', 'feat/resume', worktree);
+    approve();
     // The runner died after creating the worktree but before the executor
     // committed: the branch is still at the integration ref.
     git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/resume', worktree);
@@ -476,7 +494,9 @@ describe('delegate.py pipeline from a workstream card', () => {
     assert.notEqual(started[1].token, 'dead');
     assert.equal(runs.at(-1).event, 'run_ended');
     assert.equal(runs.at(-1).outcome, 'reviewed');
-    assert.equal(statusJson().items.find((entry) => entry.id === 'C-int').state, 'passed');
+    const resumedCard = statusJson().items.find((entry) => entry.id === 'C-int');
+    assert.equal(resumedCard.state, 'ci');
+    assert.equal(resumedCard.ci, 'unknown');
   });
 
   it('computes loose ends from the log and the pending files, and closes them by triage', () => {
@@ -572,6 +592,20 @@ describe('delegate.py pipeline from a workstream card', () => {
     assert.match(unknown.stderr, /names no inbox message, inbox item or loose end/);
   });
 
+  it('keeps a run written in the same second as the workstream and drops an older one', () => {
+    init();
+    const repo = identity(repoDir);
+    setCreatedAt(repoDir, '2026-03-04T05:06:07.654321+00:00');
+    const run = (id, started) => ({ kind: 'run', id, repo, started, role: 'implement' });
+    appendLog([
+      run('RUN-SAME', '2026-03-04T05:06:07+00:00'),
+      run('RUN-OLDER', '2026-03-04T05:06:06+00:00'),
+    ]);
+
+    assert.deepEqual(statusJson().loose_ends.map((entry) => entry.key),
+      ['run:RUN-SAME:2026-03-04T05:06:07+00:00']);
+  });
+
   it('keeps the explicit pipeline form and refuses a missing or a doubled option', () => {
     init();
     addCard('C1', 'feat/c1', join(root, 'wt-c1'));
@@ -602,5 +636,18 @@ describe('delegate.py pipeline from a workstream card', () => {
     assert.match(unknownWorkstream.stderr, /not registered/);
     assert.match(unknownWorkstream.stderr, /^action: /m,
       'an unknown workstream still prints the next of the open one');
+  });
+
+  it('keeps the usage message of a pipeline with no --workstream and no --confirmed', () => {
+    const bare = pipeline([]);
+    assert.equal(bare.status, 2);
+    assert.match(bare.stderr,
+      /^delegate: the following arguments are required: --id, --task, --role, --cwd, --card, --route, --gate, --review-card, --review-route$/m);
+
+    const noConfirmed = pipeline(['--id', 'C1', '--task', 'no confirmation',
+      '--role', 'implement', '--cwd', repoDir, '--card', cardPath, '--route', 'flash',
+      '--gate', 'true', '--review-card', reviewCardPath, '--review-route', 'codex-review']);
+    assert.equal(noConfirmed.status, 2);
+    assert.match(noConfirmed.stderr, /^delegate: the following arguments are required: --confirmed$/m);
   });
 });

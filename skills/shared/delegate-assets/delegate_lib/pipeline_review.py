@@ -11,7 +11,7 @@ from delegate_lib.config import (
     CLAUDE_REVIEW, MODELS, NO_CAPACITY, OVER_MODEL_CAP, REVIEW_METHODS, REVIEW_RETRY,
 )
 from delegate_lib.core import (
-    append, git, local_machine, tree_snapshot,
+    append, git, local_machine, now, tree_snapshot,
 )
 from delegate_lib.failures import (
     attempt_failure,
@@ -267,11 +267,13 @@ def pipeline_record(st, c, head, summary_file):
         failed_step = st.step if outcome not in ("reviewed", "no_changes") else None
     rec = {
         "kind": "pipeline", "id": st.task_id, "project": st.project, "outcome": outcome,
+        "at": now().isoformat(timespec="seconds"),
         "final": c["final"], "executor_profile": st.executor_profile,
         "reviewer_profile": st.reviewer_profile,
         "gate_exit": st.gate_exit, "gate_timed_out": st.gate_timed_out,
         "gate_duration_s": st.gate_duration_s,
-        "auto_committed": st.auto_committed, "findings": findings, "review_rounds": c["rounds"],
+        "auto_committed": st.auto_committed, "findings": findings,
+        "findings_left": c["findings_left"], "review_rounds": c["rounds"],
         **({"review_passes": st.review_passes} if st.review_passes is not None else {}),
         "duration_s": round(time.monotonic() - st.t0), "base": st.base_commit, "head": head,
         "failed_step": failed_step,

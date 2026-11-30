@@ -87,17 +87,26 @@ export function isShellQuotedVersionCheckCommand(command) {
 }
 
 /**
- * Decide one SessionStart hook's fate during reconcile.
+ * Decide one hook's fate during reconcile. Shared by every runtime layer that
+ * owns an entry: the layer supplies the ownership test and the exact desired
+ * hook object.
+ *
  * @param {unknown} hook
- * @param {string|null} desiredCommand
+ * @param {{ isOwnedHook: (hook: any) => boolean, desiredHook: object|null }} surface
  * @param {{ keptDesired: boolean }} state
  * @returns {{ hook?: unknown, removed: number }}
  */
-function reconcileSessionStartHook(hook, desiredCommand, state) {
+function reconcileHook(hook, surface, state) {
   if (!hook || typeof hook !== 'object' || Array.isArray(hook)) return { hook, removed: 0 };
+  if (!surface.isOwnedHook(hook)) return { hook, removed: 0 };
   const candidate = /** @type {{ command?: unknown }} */ (hook);
-  if (!isAtomicSkillsVersionCheckCommand(candidate.command)) return { hook, removed: 0 };
-  // AS-owned version-check: keep only exact desired form, once.
+  const desired = surface.desiredHook;
+  const desiredCommand = desired == null
+    ? null
+    : /** @type {{ command?: unknown }} */ (desired).command;
+  // Owned: keep one hook that carries the desired command, once. Comparing the
+  // command, not the whole object, keeps an operator-added field such as
+  // `timeout` on the hook instead of rewriting it on every install.
   if (desiredCommand != null && candidate.command === desiredCommand && !state.keptDesired) {
     state.keptDesired = true;
     return { hook, removed: 0 };
@@ -106,13 +115,13 @@ function reconcileSessionStartHook(hook, desiredCommand, state) {
 }
 
 /**
- * Reconcile the hooks of one SessionStart entry.
+ * Reconcile the hooks of one event entry.
  * @param {unknown} entry
- * @param {string|null} desiredCommand
+ * @param {{ isOwnedHook: (hook: any) => boolean, desiredHook: object|null }} surface
  * @param {{ keptDesired: boolean }} state
  * @returns {{ entry: unknown, keep: boolean, removed: number }}
  */
-function reconcileSessionStartEntry(entry, desiredCommand, state) {
+function reconcileHookEntry(entry, surface, state) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
     return { entry, keep: true, removed: 0 };
   }
@@ -122,7 +131,7 @@ function reconcileSessionStartEntry(entry, desiredCommand, state) {
   const kept = [];
   let removed = 0;
   for (const hook of hooks) {
-    const result = reconcileSessionStartHook(hook, desiredCommand, state);
+    const result = reconcileHook(hook, surface, state);
     removed += result.removed;
     if (result.removed === 0) kept.push(result.hook);
   }
@@ -135,33 +144,85 @@ function reconcileSessionStartEntry(entry, desiredCommand, state) {
 }
 
 /**
- * Reconcile a SessionStart array against the desired version-check command.
+ * Reconcile one event array: remove every owned hook that is not the exact
+ * desired form, keep third-party hooks and non-owned entries, dedupe the
+ * desired hook, and never insert it (jsonMerge owns the insert for uninstall).
  *
- * - Removes every Atomic Skills version-check hook whose `command` is not
- *   exactly `desiredCommand` (null desired → remove all AS version-check).
- * - Keeps third-party hooks and non-AS entries.
- * - Dedupes exact desired hooks (at most one).
- * - Does **not** insert `desiredCommand` when missing — jsonMerge does that so
- *   the journal owns the insert for uninstall.
+ * @param {unknown} entries
+ * @param {{ isOwnedHook: (hook: any) => boolean, desiredHook: object|null }} surface
+ * @returns {{ entries: unknown, removed: number }}
+ */
+export function reconcileHookList(entries, surface) {
+  if (!Array.isArray(entries)) return { entries, removed: 0 };
+
+  const state = { keptDesired: false };
+  let removed = 0;
+  const kept = [];
+
+  for (const entry of entries) {
+    const result = reconcileHookEntry(entry, surface, state);
+    removed += result.removed;
+    if (result.keep) kept.push(result.entry);
+  }
+
+  return { entries: kept, removed };
+}
+
+/**
+ * Reconcile one JSON hook surface on disk. The surface names the file, the
+ * event key and the ownership test; a null desired hook removes all owned
+ * entries for that event.
+ *
+ * @param {string} basePath install root
+ * @param {{ rel: string, event: string, desiredHook: object|null, isOwnedHook: (hook: any) => boolean }} surface
+ * @returns {number} removed entries
+ */
+export function reconcileHookSurface(basePath, surface) {
+  const abs = join(basePath, surface.rel);
+  if (!existsSync(abs)) return 0;
+  let data;
+  try {
+    data = JSON.parse(readFileSync(abs, 'utf8'));
+  } catch {
+    return 0;
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return 0;
+
+  const { entries, removed } = reconcileHookList(data.hooks?.[surface.event], surface);
+  if (removed === 0) return 0;
+  const hooks = { ...(data.hooks || {}) };
+  // Drop the event container when nothing is left, so removing an owned hook
+  // does not leave an empty key that jsonMerge's revert would not prune.
+  if (Array.isArray(entries) && entries.length === 0) delete hooks[surface.event];
+  else hooks[surface.event] = entries;
+  writeFileSync(abs, `${JSON.stringify({ ...data, hooks }, null, 2)}\n`, 'utf8');
+  return removed;
+}
+
+/**
+ * Reconcile every named surface, summing the removals.
+ * @param {string} basePath
+ * @param {Array<{ rel: string, event: string, desiredHook: object|null, isOwnedHook: (hook: any) => boolean }>} surfaces
+ * @returns {number}
+ */
+export function reconcileHookSurfaces(basePath, surfaces) {
+  return surfaces.reduce((total, surface) => total + reconcileHookSurface(basePath, surface), 0);
+}
+
+/**
+ * Reconcile a SessionStart array against the desired version-check command.
+ * Thin wrapper over {@link reconcileHookList} with the auto-update owner test.
  *
  * @param {unknown} sessionStart
  * @param {string|null} desiredCommand raw absolute path, or null to drop all AS
  * @returns {{ starts: unknown, removed: number }}
  */
 export function reconcileSessionStartVersionCheck(sessionStart, desiredCommand) {
-  if (!Array.isArray(sessionStart)) return { starts: sessionStart, removed: 0 };
-
-  const state = { keptDesired: false };
-  let removed = 0;
-  const starts = [];
-
-  for (const entry of sessionStart) {
-    const result = reconcileSessionStartEntry(entry, desiredCommand, state);
-    removed += result.removed;
-    if (result.keep) starts.push(result.entry);
-  }
-
-  return { starts, removed };
+  const { entries, removed } = reconcileHookList(sessionStart, {
+    isOwnedHook: (hook) => isAtomicSkillsVersionCheckCommand(hook.command),
+    desiredHook: desiredCommand == null ? null : { type: 'command', command: desiredCommand },
+  });
+  return { starts: entries, removed };
 }
 
 /**
@@ -177,33 +238,18 @@ export function reconcileSessionStartVersionCheck(sessionStart, desiredCommand) 
 export function reconcileAutoUpdateSessionStartSurfaces(basePath, opts = {}) {
   const claudeCommand = opts.claudeCommand === undefined ? null : opts.claudeCommand;
   const grokCommand = opts.grokCommand === undefined ? null : opts.grokCommand;
+  const isOwnedHook = (hook) => isAtomicSkillsVersionCheckCommand(hook.command);
+  const surface = (rel, command) => ({
+    rel,
+    event: 'SessionStart',
+    isOwnedHook,
+    desiredHook: command == null ? null : { type: 'command', command },
+  });
 
-  let claudeRemoved = 0;
-  let grokRemoved = 0;
-
-  for (const [rel, desired, key] of [
-    [CLAUDE_SETTINGS_REL, claudeCommand, 'claude'],
-    [GROK_AUTO_UPDATE_HOOK_REL, grokCommand, 'grok'],
-  ]) {
-    const abs = join(basePath, rel);
-    if (!existsSync(abs)) continue;
-    let data;
-    try {
-      data = JSON.parse(readFileSync(abs, 'utf8'));
-    } catch {
-      continue;
-    }
-    if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
-    const starts = data.hooks?.SessionStart;
-    const { starts: next, removed } = reconcileSessionStartVersionCheck(starts, desired);
-    if (removed === 0) continue;
-    if (key === 'claude') claudeRemoved = removed;
-    else grokRemoved = removed;
-    const hooks = { ...(data.hooks || {}), SessionStart: next };
-    writeFileSync(abs, `${JSON.stringify({ ...data, hooks }, null, 2)}\n`, 'utf8');
-  }
-
-  return { claudeRemoved, grokRemoved };
+  return {
+    claudeRemoved: reconcileHookSurface(basePath, surface(CLAUDE_SETTINGS_REL, claudeCommand)),
+    grokRemoved: reconcileHookSurface(basePath, surface(GROK_AUTO_UPDATE_HOOK_REL, grokCommand)),
+  };
 }
 
 /**

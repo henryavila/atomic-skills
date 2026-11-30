@@ -123,7 +123,7 @@ describe('delegate.py workstream store', () => {
       goal: 'ship it',
       done_when: 'tests pass',
       integration_ref: 'origin/trunk',
-      policy: { max_parallel: 3, push: 'manual', store_messages: false },
+      policy: { max_parallel: 3, push: 'manual', store_messages: false, agent_does: [] },
     });
 
     const touched = git(repoDir, 'show', '--name-only', '--format=', 'HEAD')
@@ -142,7 +142,7 @@ describe('delegate.py workstream store', () => {
     assert.equal(status.goal, 'ship it');
     assert.equal(status.done_when, 'tests pass');
     assert.equal(status.integration_ref, 'origin/trunk');
-    assert.deepEqual(status.policy, { max_parallel: 3, push: 'manual', store_messages: false });
+    assert.deepEqual(status.policy, { max_parallel: 3, push: 'manual', store_messages: false, agent_does: [] });
     assert.equal(status.home, repoDir);
     assert.deepEqual(status.items, []);
     assert.deepEqual(status.skipped_events, []);
@@ -200,7 +200,7 @@ describe('delegate.py workstream store', () => {
     const cardRes = ws(['add', 'card', '--id', 'C1', '--title', 'do the work',
       '--role', 'implement', '--route', 'flash', '--review-route', 'codex-review',
       '--gate', 'npm test', '--branch', 'feat/c1', '--worktree', '../c1',
-      '--files', 'src/*', '--files', 'docs/*', '--milestone-card', 'M-1',
+      '--files', 'src/*', '--files', 'docs/*',
       '--card', card, '--review-card', reviewCard, '--deps', 'IN1']);
     assert.equal(cardRes.status, 0, cardRes.stderr);
 
@@ -233,7 +233,6 @@ describe('delegate.py workstream store', () => {
     assert.equal(byId.C1.branch, 'feat/c1');
     assert.equal(byId.C1.worktree, '../c1');
     assert.deepEqual(byId.C1.files, ['src/*', 'docs/*']);
-    assert.equal(byId.C1.milestone_card, 'M-1');
     assert.deepEqual(byId.C1.deps, ['IN1']);
     assert.equal(byId.D1.type, 'decision');
     assert.deepEqual(byId.D1.options, ['alpha', 'beta']);
@@ -270,10 +269,11 @@ describe('delegate.py workstream store', () => {
     const lines = text.stdout.trim().split('\n');
     assert.equal(lines[0], 'goal: ship it');
     assert.equal(lines[1], 'done-when: tests pass');
-    assert.equal(lines[2], 'IN1\tinbox\tnew tip\tuntriaged');
-    assert.equal(lines[7], 'O1\toperator_task\tsign the form\topen');
-    assert.match(lines[8], /^untriaged messages: /);
-    assert.match(lines[9], /^skipped events: 0/);
+    assert.equal(lines[2], 'route: not approved');
+    assert.equal(lines[3], 'IN1\tinbox\tnew tip\tuntriaged');
+    assert.equal(lines[8], 'O1\toperator_task\tsign the form\topen');
+    assert.match(lines[9], /^untriaged messages: /);
+    assert.match(lines[10], /^skipped events: 0/);
   });
 
   it('each invalid item exits 2 and writes no event and no commit', () => {
