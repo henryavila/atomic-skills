@@ -44,6 +44,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     initGitRepo(repoDir);
     baseEnv = {
       HOME: emptyHome,
+      DELEGATE_GH: join(root, 'gh-not-installed'),
       ATOMIC_SKILLS_HOME: atomicHome,
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_AUTHOR_NAME: 'Test User',
@@ -276,8 +277,10 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     assert.equal(byId['C-noreviewer'].state, 'no_reviewer');
     assert.equal(byId['C-reviewpending'].state, 'review_pending');
     assert.equal(byId['C-paused'].state, 'paused');
-    assert.equal(byId['C-passed'].state, 'passed');
-    assert.equal(byId['C-fixed'].state, 'passed');
+    assert.equal(byId['C-passed'].state, 'ci');
+    assert.equal(byId['C-passed'].ci, 'unknown');
+    assert.equal(byId['C-fixed'].state, 'ci');
+    assert.equal(byId['C-fixed'].ci, 'unknown');
     assert.equal(byId['C-elsewhere'].state, 'running_elsewhere');
     assert.equal(byId.IN1.state, 'untriaged');
     assert.equal(byId.IN2.state, 'triaged');
@@ -397,7 +400,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     assert.equal(after.idle, 'all items closed: run workstream close');
   });
 
-  it('next advances a passed card and then an integrated card with its worktree present', () => {
+  it('next names the unknown pull request and then an integrated card with its worktree present', () => {
     init('WS');
     const wt = join(root, 'wt-c1');
     addCard('C1', 'feat/c1', wt);
@@ -407,8 +410,8 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     ]);
     const passed = nextJson('WS');
     assert.equal(passed.action.item, 'C1');
-    assert.equal(passed.action.kind, 'passed');
-    assert.equal(passed.action.text, 'integrate branch feat/c1 (pull request and merge)');
+    assert.equal(passed.action.kind, 'ci_unknown');
+    assert.equal(passed.action.text, 'the pull request state is unknown');
 
     worktree('feat/c1', wt);
     commitIn(wt, 'c1.txt', 'c1 work');

@@ -73,6 +73,7 @@ describe('delegate.py workstream findings left by a pipeline', () => {
     baseEnv = {
       PATH: `${binDir}:${process.env.PATH || '/usr/bin:/bin'}`,
       HOME: emptyHome,
+      DELEGATE_GH: join(root, 'gh-not-installed'),
       ATOMIC_SKILLS_HOME: atomicHome,
       DELEGATE_PEAK_WINDOWS: '',
       GIT_CONFIG_NOSYSTEM: '1',

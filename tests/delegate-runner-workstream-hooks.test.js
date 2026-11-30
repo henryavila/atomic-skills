@@ -43,6 +43,7 @@ describe('delegate.py workstream hook and bind', () => {
     errorLog = join(atomicHome, 'delegate', 'workstreams', 'hook-errors.log');
     baseEnv = {
       HOME: emptyHome,
+      DELEGATE_GH: join(root, 'gh-not-installed'),
       ATOMIC_SKILLS_HOME: atomicHome,
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_AUTHOR_NAME: 'Test User',
