@@ -328,13 +328,30 @@ def cmd_card(a):
     print("card %s attached" % a.item)
 
 
+def status_view(slug, ws_id, home):
+    """Everything `workstream status` shows: events, skipped names, definition, items, states."""
+    events, skipped, definition, items = _load(slug, home, ws_id)
+    states = _states(slug, home, ws_id, (events, definition, items))
+    untriaged = untriaged_messages(read_inbox(slug, ws_id), events)
+    return events, skipped, definition, items, states, untriaged
+
+
+def next_view(slug, ws_id, home):
+    """The `workstream next` answer for one workstream."""
+    events, _, definition, items = _load(slug, home, ws_id)
+    states = _states(slug, home, ws_id, (events, definition, items))
+    return next_result(definition, items, states, {
+        "ws_id": ws_id,
+        "events": events,
+        "inbox": read_inbox(slug, ws_id),
+    })
+
+
 def cmd_status(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, skipped, definition, items = _load(slug, home, ws_id)
-    states = _states(slug, home, ws_id, (events, definition, items))
-    untriaged = untriaged_messages(read_inbox(slug, ws_id), events)
+    _, skipped, definition, items, states, untriaged = status_view(slug, ws_id, home)
     value = {"id": ws_id}
     value.update(definition)
     rendered = []
@@ -361,13 +378,7 @@ def cmd_next(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, _, definition, items = _load(slug, home, ws_id)
-    states = _states(slug, home, ws_id, (events, definition, items))
-    result = next_result(definition, items, states, {
-        "ws_id": ws_id,
-        "events": events,
-        "inbox": read_inbox(slug, ws_id),
-    })
+    result = next_view(slug, ws_id, home)
     if a.json:
         print(json.dumps(result, ensure_ascii=False))
         return
@@ -460,3 +471,21 @@ def add_workstream_parser(sub):
     nxt.add_argument("--workstream")
     nxt.add_argument("--json", action="store_true")
     nxt.set_defaults(f=cmd_next)
+    add_hook_parsers(commands)
+
+
+def add_hook_parsers(commands):
+    """Register `hook` and `bind`.
+
+    Imported here, not at the top: ws_hooks reads this module's resolvers, so a
+    top-level import on either side would close the cycle.
+    """
+    from delegate_lib.ws_hooks import cmd_bind, cmd_hook
+
+    hook = commands.add_parser("hook")
+    hook.set_defaults(f=cmd_hook)
+
+    bind = commands.add_parser("bind")
+    bind.add_argument("id")
+    bind.add_argument("--session")
+    bind.set_defaults(f=cmd_bind)
