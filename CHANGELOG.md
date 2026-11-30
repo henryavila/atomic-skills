@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A workstream route is approved once, and open review findings are loose
   ends.** `workstream approve` holds the executor and reviewer profiles; a
   finding a review leaves open appears in `status` and `next` until triaged.
+- **The installer registers the three workstream hooks, opt-in.**
+  `install --workstream-hooks` adds `SessionStart`, `UserPromptSubmit` and
+  `Stop` to the Claude Code settings; `--no-workstream-hooks` removes them.
 
 ### Changed
 

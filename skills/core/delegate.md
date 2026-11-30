@@ -215,7 +215,7 @@ Every command that changes an item takes `--workstream <id>`; an unregistered id
 
 The explicit `pipeline` and `run`, called without `--workstream`, refuse to launch (exit 2) when `ATOMIC_SKILLS_SESSION` names a session bound to an open workstream of the repository of `--cwd`, and print the `workstream add card` and `pipeline --workstream` forms; an unbound session in a repository with an open workstream runs and gets one warning line naming it; a repository with no open workstream prints nothing. `run --role review` and `review-pending` are never refused.
 
-The hooks use one command, `python3 {{ASSETS_PATH}}/delegate.py workstream hook`, for `SessionStart`, `UserPromptSubmit` and `Stop`; `workstream-hooks.example.json` is the example, and the operator, not the agent, adds it to the project settings.
+The hooks use one command, `python3 {{ASSETS_PATH}}/delegate.py workstream hook`, for `SessionStart`, `UserPromptSubmit` and `Stop`; register them with `atomic-skills install --workstream-hooks` (Claude Code only; `--no-workstream-hooks` removes them), or paste `workstream-hooks.example.json` into the settings by hand.
 - `SessionStart` prints the status and `next` and exports the session and workstream.
 - `UserPromptSubmit` appends the prompt to the local `inbox.jsonl` and prints the untriaged ids.
 - `Stop` blocks the end of the turn once while a message or pending review has no destination, and reads only local facts.
