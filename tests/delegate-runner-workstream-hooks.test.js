@@ -1,0 +1,351 @@
+import { describe, it, beforeEach, afterEach } from 'node:test';
+import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import {
+  git,
+  initGitRepo,
+  runDelegate,
+} from './helpers/delegate-runner-kit.js';
+
+const CAPTURED_RE = /captured as (m-[0-9a-f]{8})/;
+
+describe('delegate.py workstream hook and bind', () => {
+  let root;
+  let atomicHome;
+  let emptyHome;
+  let repoDir;
+  let errorLog;
+  let baseEnv;
+
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'as-delegate-ws-hooks-')));
+    atomicHome = join(root, 'atomic-home');
+    emptyHome = join(root, 'empty-home');
+    repoDir = join(root, 'repo');
+    mkdirSync(atomicHome, { recursive: true });
+    mkdirSync(emptyHome, { recursive: true });
+    mkdirSync(repoDir, { recursive: true });
+    initGitRepo(repoDir);
+    errorLog = join(atomicHome, 'delegate', 'workstreams', 'hook-errors.log');
+    baseEnv = {
+      HOME: emptyHome,
+      ATOMIC_SKILLS_HOME: atomicHome,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'Test User',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test User',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    };
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function ws(args, env = {}, cwd = repoDir) {
+    return runDelegate(['workstream', ...args], { ...baseEnv, ...env }, cwd);
+  }
+
+  function ok(args, env = {}, cwd = repoDir) {
+    const res = ws(args, env, cwd);
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    return res;
+  }
+
+  function payload(event, extra = {}) {
+    return JSON.stringify({
+      hook_event_name: event,
+      session_id: 'sess-1',
+      cwd: repoDir,
+      ...extra,
+    });
+  }
+
+  function hook(event, extra = {}, env = {}) {
+    return runDelegate(['workstream', 'hook'],
+      { ...baseEnv, ...env }, repoDir, payload(event, extra));
+  }
+
+  function hookRaw(raw, env = {}, cwd = repoDir) {
+    return runDelegate(['workstream', 'hook'], { ...baseEnv, ...env }, cwd, raw);
+  }
+
+  function captured(res) {
+    assert.equal(res.status, 0, res.stderr);
+    const found = res.stdout.match(CAPTURED_RE);
+    assert.ok(found, `no captured id in: ${res.stdout}`);
+    return found[1];
+  }
+
+  function stopReason(res) {
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stderr, '');
+    const value = JSON.parse(res.stdout);
+    assert.equal(value.decision, 'block');
+    return value.reason;
+  }
+
+  function statusJson(id, env = {}) {
+    return JSON.parse(ok(['status', '--workstream', id, '--json'], env).stdout);
+  }
+
+  function init(id, extra = []) {
+    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass',
+      '--home', repoDir, '--integration-ref', 'main', ...extra]);
+  }
+
+  function bind(id, session, env = {}) {
+    return ok(['bind', id, '--session', session], env);
+  }
+
+  function bindingFile(session) {
+    return join(atomicHome, 'delegate', 'workstreams', 'sessions', `${session}.json`);
+  }
+
+  function localInbox(id) {
+    return join(atomicHome, 'delegate', 'workstreams', 'repo', id, 'inbox.jsonl');
+  }
+
+  function inboxMessages(id) {
+    return readFileSync(localInbox(id), 'utf8').trim().split('\n')
+      .filter(Boolean).map((line) => JSON.parse(line));
+  }
+
+  it('captures two prompts, lists them as untriaged and blocks Stop until they are triaged', () => {
+    init('WS');
+    const first = captured(hook('UserPromptSubmit', { prompt: 'first demand' }));
+    const second = captured(hook('UserPromptSubmit', { prompt: 'second demand' }));
+    assert.notEqual(first, second);
+
+    const messages = inboxMessages('WS');
+    assert.deepEqual(messages.map((message) => message.text), ['first demand', 'second demand']);
+    assert.deepEqual(messages.map((message) => message.id), [first, second]);
+    assert.equal(messages[0].session, 'sess-1');
+    assert.ok(messages[0].at);
+
+    const status = statusJson('WS');
+    assert.deepEqual(status.untriaged_messages, [first, second]);
+
+    const reason = stopReason(hook('Stop'));
+    assert.ok(reason.includes(first), reason);
+    assert.ok(reason.includes(second), reason);
+    assert.ok(reason.includes('first demand'), reason);
+    assert.ok(reason.includes('second demand'), reason);
+    assert.ok(reason.includes('workstream triage <ids...> --no-demand'), reason);
+    assert.ok(reason.includes('workstream triage <ids...> --covered-by <item>'), reason);
+    assert.ok(reason.includes('workstream triage <ids...> --other-workstream <id>'), reason);
+    assert.ok(reason.includes('workstream add <type> --id <item> --title <title> --origin <id>'),
+      reason);
+
+    ok(['triage', first, second, '--no-demand']);
+    const after = hook('Stop');
+    assert.equal(after.status, 0);
+    assert.equal(after.stdout, '');
+  });
+
+  it('says nothing on Stop while stop_hook_active is true, even with untriaged messages', () => {
+    init('WS');
+    captured(hook('UserPromptSubmit', { prompt: 'still untriaged' }));
+    const res = hook('Stop', { stop_hook_active: true });
+    assert.equal(res.status, 0);
+    assert.equal(res.stdout, '');
+    assert.equal(res.stderr, '');
+    assert.equal(statusJson('WS').untriaged_messages.length, 1);
+  });
+
+  it('SessionStart prints the status and next and writes the exports once per session', () => {
+    init('WS');
+    const envFile = join(root, 'session.env');
+    writeFileSync(envFile, '# environment of the session\n');
+
+    const first = hook('SessionStart', { source: 'compact' }, { CLAUDE_ENV_FILE: envFile });
+    assert.equal(first.status, 0, first.stderr);
+    const out = first.stdout;
+    assert.match(out, /^workstream WS \(ship it\)$/m);
+    assert.match(out, /^goal: ship it$/m);
+    assert.match(out, /^done-when: tests pass$/m);
+    assert.match(out, /^untriaged messages: 0$/m);
+    assert.match(out, /^parallel:$/m);
+    assert.match(out, /^idle: all items closed: run workstream close$/m);
+
+    const second = hook('SessionStart', { source: 'resume' }, { CLAUDE_ENV_FILE: envFile });
+    assert.equal(second.status, 0, second.stderr);
+
+    const lines = readFileSync(envFile, 'utf8').split('\n');
+    assert.equal(lines.filter((line) => line === 'export ATOMIC_SKILLS_SESSION=sess-1').length, 1);
+    assert.equal(lines.filter((line) => line === 'export ATOMIC_SKILLS_WORKSTREAM=WS').length, 1);
+    assert.ok(lines.includes('# environment of the session'));
+  });
+
+  it('with two open workstreams an unbound session gets the bind hint and nothing else', () => {
+    init('WS1');
+    init('WS2');
+
+    const start = hook('SessionStart', { source: 'startup' });
+    assert.equal(start.status, 0, start.stderr);
+    assert.ok(start.stdout.includes('WS1'), start.stdout);
+    assert.ok(start.stdout.includes('WS2'), start.stdout);
+    assert.ok(start.stdout.includes('workstream bind <id> --session <session_id>'), start.stdout);
+
+    assert.equal(hook('UserPromptSubmit', { prompt: 'where does this go?' }).stdout, '');
+    assert.equal(hook('Stop').stdout, '');
+    assert.equal(existsSync(localInbox('WS1')), false);
+    assert.equal(existsSync(localInbox('WS2')), false);
+
+    bind('WS2', 'sess-1');
+    assert.deepEqual(
+      JSON.parse(readFileSync(bindingFile('sess-1'), 'utf8')),
+      { slug: 'repo', id: 'WS2' },
+    );
+
+    const message = captured(hook('UserPromptSubmit', { prompt: 'goes to WS2' }));
+    assert.deepEqual(statusJson('WS2').untriaged_messages, [message]);
+    assert.deepEqual(statusJson('WS1').untriaged_messages, []);
+    assert.ok(stopReason(hook('Stop')).includes(message));
+  });
+
+  it('binds a session alone when the repository has exactly one open workstream', () => {
+    init('WS');
+    const start = hook('SessionStart', { source: 'startup' });
+    assert.equal(start.status, 0, start.stderr);
+    assert.match(start.stdout, /^workstream WS \(ship it\)$/m);
+    assert.deepEqual(
+      JSON.parse(readFileSync(bindingFile('sess-1'), 'utf8')),
+      { slug: 'repo', id: 'WS' },
+    );
+  });
+
+  it('drops a binding whose workstream is closed and uses the one still open', () => {
+    init('WS1');
+    init('WS2');
+    bind('WS1', 'sess-1');
+    ok(['close', '--workstream', 'WS1']);
+
+    const message = captured(hook('UserPromptSubmit', { prompt: 'after the close' }));
+    assert.deepEqual(statusJson('WS2').untriaged_messages, [message]);
+    assert.deepEqual(
+      JSON.parse(readFileSync(bindingFile('sess-1'), 'utf8')),
+      { slug: 'repo', id: 'WS2' },
+    );
+  });
+
+  it('treats an untriaged inbox item as a pending loose end on Stop', () => {
+    init('WS');
+    ok(['add', 'inbox', '--id', 'IN1', '--title', 'tip', '--text', 'a loose tip']);
+    const reason = stopReason(hook('Stop'));
+    assert.ok(reason.includes('IN1'), reason);
+    assert.ok(reason.includes('a loose tip'), reason);
+    ok(['triage', 'IN1', '--no-demand']);
+    assert.equal(hook('Stop').stdout, '');
+  });
+
+  it('truncates each message to 80 characters in the Stop reason', () => {
+    init('WS');
+    const long = 'x'.repeat(100);
+    captured(hook('UserPromptSubmit', { prompt: long }));
+    const reason = stopReason(hook('Stop'));
+    assert.ok(reason.includes(`: ${'x'.repeat(80)}`), reason);
+    assert.equal(reason.includes('x'.repeat(81)), false);
+  });
+
+  it('captures nothing for an empty or missing prompt', () => {
+    init('WS');
+    const empty = hook('UserPromptSubmit', { prompt: '' });
+    assert.equal(empty.status, 0);
+    assert.equal(empty.stdout, '');
+    const missing = hook('UserPromptSubmit');
+    assert.equal(missing.status, 0);
+    assert.equal(missing.stdout, '');
+    assert.equal(existsSync(localInbox('WS')), false);
+  });
+
+  it('exits 0 with empty stdout for garbage, for a cwd outside git and for a repo without a workstream', () => {
+    init('WS');
+    const garbage = hookRaw('{not json');
+    assert.equal(garbage.status, 0);
+    assert.equal(garbage.stdout, '');
+    assert.equal(garbage.stderr, '');
+    const logged = readFileSync(errorLog, 'utf8').trim().split('\n');
+    assert.equal(logged.length, 1);
+    assert.match(logged[0], /ValueError|JSON/i);
+
+    const notObject = hookRaw('[]');
+    assert.equal(notObject.status, 0);
+    assert.equal(notObject.stdout, '');
+
+    const outside = runDelegate(['workstream', 'hook'], baseEnv, root,
+      JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's', cwd: root,
+        prompt: 'outside' }));
+    assert.equal(outside.status, 0, outside.stderr);
+    assert.equal(outside.stdout, '');
+
+    const emptyRepo = join(root, 'empty-repo');
+    mkdirSync(emptyRepo);
+    initGitRepo(emptyRepo);
+    for (const [event, extra] of [['SessionStart', { source: 'startup' }],
+      ['UserPromptSubmit', { prompt: 'nobody' }], ['Stop', {}]]) {
+      const res = runDelegate(['workstream', 'hook'], baseEnv, emptyRepo,
+        JSON.stringify({ hook_event_name: event, session_id: 's', cwd: emptyRepo, ...extra }));
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(res.stdout, '');
+    }
+  });
+
+  it('decide accepts a message the hook captured', () => {
+    init('WS');
+    ok(['add', 'decision', '--id', 'D1', '--title', 'ship?', '--option', 'yes',
+      '--option', 'no', '--recommendation', 'yes']);
+    const message = captured(hook('UserPromptSubmit', { prompt: 'yes, ship it' }));
+    ok(['decide', 'D1', '--answer', 'yes', '--message', message]);
+
+    const eventsDir = join(repoDir, '.atomic-skills', 'workstreams', 'WS', 'events');
+    const decided = readdirSync(eventsDir).sort()
+      .map((name) => JSON.parse(readFileSync(join(eventsDir, name), 'utf8')))
+      .find((event) => event.type === 'decided');
+    assert.ok(decided, 'a decided event was written');
+    assert.equal(decided.data.message, message);
+    assert.equal(decided.data.message_sha256,
+      createHash('sha256').update('yes, ship it').digest('hex'));
+  });
+
+  it('refuses bind without a session or for an unknown workstream', () => {
+    init('WS');
+    const noSession = ws(['bind', 'WS'], { ATOMIC_SKILLS_SESSION: undefined });
+    assert.equal(noSession.status, 2);
+    assert.equal(noSession.stderr.trim().split('\n').length, 1);
+    assert.equal(existsSync(join(atomicHome, 'delegate', 'workstreams', 'sessions')), false);
+
+    const unknown = ws(['bind', 'NOPE', '--session', 'sess-1']);
+    assert.equal(unknown.status, 2);
+    assert.equal(unknown.stderr.trim().split('\n').length, 1);
+
+    const fromEnv = ws(['bind', 'WS'], { ATOMIC_SKILLS_SESSION: 'env-session' });
+    assert.equal(fromEnv.status, 0, fromEnv.stderr);
+    assert.deepEqual(
+      JSON.parse(readFileSync(bindingFile('env-session'), 'utf8')),
+      { slug: 'repo', id: 'WS' },
+    );
+  });
+
+  it('leaves the repository HEAD untouched while only reading the inbox', () => {
+    init('WS');
+    const before = git(repoDir, 'rev-parse', 'HEAD');
+    captured(hook('UserPromptSubmit', { prompt: 'local fact' }));
+    hook('Stop');
+    hook('SessionStart', { source: 'clear' });
+    assert.equal(git(repoDir, 'rev-parse', 'HEAD'), before);
+    assert.equal(readFileSync(localInbox('WS'), 'utf8').trim().split('\n').length, 1);
+  });
+});
