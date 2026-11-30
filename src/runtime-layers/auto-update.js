@@ -99,14 +99,15 @@ export function isShellQuotedVersionCheckCommand(command) {
 function reconcileHook(hook, surface, state) {
   if (!hook || typeof hook !== 'object' || Array.isArray(hook)) return { hook, removed: 0 };
   if (!surface.isOwnedHook(hook)) return { hook, removed: 0 };
+  const candidate = /** @type {{ command?: unknown }} */ (hook);
+  const desired = surface.desiredHook;
+  const desiredCommand = desired == null
+    ? null
+    : /** @type {{ command?: unknown }} */ (desired).command;
   // Owned: keep one hook that carries the desired command, once. Comparing the
   // command, not the whole object, keeps an operator-added field such as
   // `timeout` on the hook instead of rewriting it on every install.
-  if (
-    surface.desiredHook != null
-    && hook.command === surface.desiredHook.command
-    && !state.keptDesired
-  ) {
+  if (desiredCommand != null && candidate.command === desiredCommand && !state.keptDesired) {
     state.keptDesired = true;
     return { hook, removed: 0 };
   }
