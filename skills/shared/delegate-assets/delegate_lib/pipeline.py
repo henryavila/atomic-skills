@@ -10,7 +10,6 @@ from delegate_lib.availability import (
 )
 from delegate_lib.config import (
     ATTRIBUTION, CLAUDE_REVIEW, HOME, MODELS, PENDING,
-    REVIEW_PROFILES,
 )
 from delegate_lib.core import (
     git, local_machine, now, set_attribution, tree_snapshot,
@@ -126,8 +125,7 @@ class PipelineState:
 def pipeline_route_pair(a):
     """The route and the review route as the operator wrote them."""
     try:
-        route, review_route = canonical_route(a.route), canonical_route(a.review_route)
-        review_route = [REVIEW_PROFILES.get(p, p) for p in review_route]
+        route, review_route = canonical_route(a.route), canonical_route(a.review_route, review=True)
     except ValueError as exc:
         message = str(exc)
         sys.exit(message if message.startswith("delegate:") else f"delegate: {message}")

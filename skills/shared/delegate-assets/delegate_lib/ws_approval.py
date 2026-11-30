@@ -2,21 +2,15 @@
 import hashlib
 import json
 
-from delegate_lib.config import ALIASES, MODELS, REVIEW_PROFILES
+from delegate_lib.config import MODELS
 from delegate_lib.core import usage_error
+from delegate_lib.review_routes import canonical_route
 
 
 def normalize_profiles(raw, review=False):
     """The profiles of a route option, with aliases and reviewer names resolved."""
-    parts = raw if isinstance(raw, (list, tuple)) else str(raw or "").split(",")
     profiles = []
-    for part in parts:
-        value = str(part).strip()
-        if not value:
-            continue
-        value = ALIASES.get(value, value)
-        if review:
-            value = REVIEW_PROFILES.get(value, value)
+    for value in canonical_route(raw, review=review, validate=False):
         if value not in profiles:
             profiles.append(value)
     return profiles

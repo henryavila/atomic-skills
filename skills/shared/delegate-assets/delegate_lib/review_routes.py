@@ -2,7 +2,7 @@ from delegate_lib.availability import (
     usable,
 )
 from delegate_lib.config import (
-    ALIASES, MODELS, PENDING, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE,
+    ALIASES, MODELS, PENDING, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE, REVIEW_PROFILES,
 )
 from delegate_lib.remote_protocol import (
     safe_remote_name,
@@ -27,11 +27,18 @@ def first_reviewer_back(executor_family, review_route, avail):
     return f"first back: {back[0][1]} at {back[0][0]}" if back else "no reviewer CLI was found"
 
 
-def canonical_route(raw):
-    route = [ALIASES.get(p.strip(), p.strip()) for p in raw.split(",") if p.strip()]
-    for p in route:
-        if p in REMOVED_PROFILES:
-            raise ValueError(REMOVED_PROFILE_MESSAGE.format(name=p))
-    if not route or any(p not in MODELS for p in route):
-        raise ValueError(f"invalid route: {raw}")
+def canonical_route(raw, review=False, validate=True):
+    """The profiles of a route option: aliases resolved, a list joined, and
+    review names mapped to their review profile. `validate` refuses a removed
+    or unknown profile; callers that report the reason themselves turn it off."""
+    text = ",".join(str(part) for part in raw) if isinstance(raw, (list, tuple)) else str(raw or "")
+    route = [ALIASES.get(p.strip(), p.strip()) for p in text.split(",") if p.strip()]
+    if validate:
+        for p in route:
+            if p in REMOVED_PROFILES:
+                raise ValueError(REMOVED_PROFILE_MESSAGE.format(name=p))
+        if not route or any(p not in MODELS for p in route):
+            raise ValueError(f"invalid route: {raw}")
+    if review:
+        route = [REVIEW_PROFILES.get(p, p) for p in route]
     return route
