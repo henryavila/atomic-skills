@@ -59,6 +59,15 @@ mk_tmp_repo() {
     git config user.name "Test"
     git config commit.gpgsign false
     git config core.hooksPath .husky
+    # The cleanup below removes the copy with rm -rf. Committing starts
+    # background maintenance (gc, repack, commit-graph) that writes under
+    # .git/objects after git returns; rm then races it and reports
+    # "Directory not empty". Keep every maintenance and watcher path off.
+    git config gc.auto 0
+    git config gc.autoDetach false
+    git config maintenance.auto false
+    git config maintenance.autoDetach false
+    git config core.fsmonitor false
     git add -A
     # Bypass the hook for the baseline commit: the test copy has no venv, and
     # the point of the tests is the hook invocation, not the baseline.

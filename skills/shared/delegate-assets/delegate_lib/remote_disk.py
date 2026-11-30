@@ -13,6 +13,7 @@ from delegate_lib.remote_gc import remote_gc_automatic
 
 REMOTE_DISK_ID_RE = re.compile(r"^remote-disk-\d+$")
 REMOTE_DISK_FREE_RE = re.compile(r"^(\d+)\s+kB free under\s")
+_UNMEASURED = object()
 
 
 def remote_free_mb(checks):
@@ -72,14 +73,31 @@ def remote_gc_due(host, interval_s):
         return True
 
 
-def check_remote_disk(host, cwd, checks, pending, measured_at=None):
+def remote_gc_generation(host):
+    """The token of the last collection for `host`, or None when none ran.
+
+    Every collection writes a new token. A caller reads this before it reads
+    the host's disk report and compares it again under the claim's lock: a
+    different token means another caller collected in between, so the disk must
+    be read again. The stamp's mtime cannot answer that: an inode timestamp
+    comes from a coarser clock than the one the caller measures with, so a
+    collection that did happen can look older than the caller's reading.
+    """
+    try:
+        return remote_gc_stamp(host).read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def check_remote_disk(host, cwd, checks, pending, generation=_UNMEASURED):
     # The host's free space is read from the same report, and a run is not sent
     # to a host that is short of disk: the collection below runs once, the
     # report is read again, and only a host that is still below is refused.
-    # `measured_at` is when the caller started reading that report; it tells a
-    # caller that needs the floor whether another collection has happened since.
-    if measured_at is None:
-        measured_at = time.time()
+    # `generation` is the stamp token the caller read before that report; it
+    # tells a caller that needs the floor whether another collection has
+    # happened since.
+    if generation is _UNMEASURED:
+        generation = remote_gc_generation(host)
     floor_mb = remote_min_free_mb()
     interval_s = remote_gc_interval_s()
     free_mb = remote_free_mb(checks)
@@ -88,7 +106,7 @@ def check_remote_disk(host, cwd, checks, pending, measured_at=None):
     reason = _remote_gc_reason(host, floor_mb, interval_s, free_mb)
     freed_mb = 0
     if reason:
-        freed_mb, updated_free_mb = _collect_remote_disk(host, cwd, pending, reason, measured_at)
+        freed_mb, updated_free_mb = _collect_remote_disk(host, cwd, pending, reason, generation)
         if updated_free_mb is not None:
             free_mb = updated_free_mb
             pending["remote_free_mb"] = free_mb
@@ -102,7 +120,7 @@ def check_remote_disk(host, cwd, checks, pending, measured_at=None):
             f"remote-gc freed {freed_mb} MB")
 
 
-def _collect_remote_disk(host, cwd, pending, reason, measured_at):
+def _collect_remote_disk(host, cwd, pending, reason, generation):
     stamp = remote_gc_stamp(host)
     try:
         claim_path = stamp.parent / ".claims" / stamp.name
@@ -117,10 +135,12 @@ def _collect_remote_disk(host, cwd, pending, reason, measured_at):
             # A caller may have decided collection was due before the winner
             # wrote its stamp, then acquired the lock after it finished. Decide
             # again from fresh facts before collecting.
-            needed, fresh_free_mb = _collection_needed(host, reason, measured_at)
+            needed, fresh_free_mb = _collection_needed(host, reason, generation)
             if not needed:
                 return 0, fresh_free_mb
-            stamp.write_text(now().isoformat(timespec="seconds") + "\n", encoding="utf-8")
+            stamp.write_text(
+                f"{now().isoformat(timespec='microseconds')} {os.urandom(8).hex()}\n",
+                encoding="utf-8")
             return _run_remote_gc(host, cwd, pending, reason)
     except OSError as exc:
         print(f"delegate: cannot claim collection for {stamp}: {exc}", file=sys.stderr)
@@ -141,7 +161,7 @@ def _run_remote_gc(host, cwd, pending, reason):
     return freed_mb, None
 
 
-def _collection_needed(host, reason, measured_at):
+def _collection_needed(host, reason, generation):
     """Whether the claim still has a collection to make, plus any fresh reading.
 
     The interval is decided from the stamp. The floor is decided from the
@@ -150,19 +170,11 @@ def _collection_needed(host, reason, measured_at):
     """
     if reason == "interval":
         return remote_gc_due(host, remote_gc_interval_s()), None
-    if not _collected_since(host, measured_at):
+    if remote_gc_generation(host) == generation:
         return True, None
     free_mb = remote_free_mb(remote_checks(host))
     floor_mb = remote_min_free_mb()
     return free_mb is None or free_mb < floor_mb, free_mb
-
-
-def _collected_since(host, measured_at):
-    """Whether another caller wrote the collection stamp after `measured_at`."""
-    try:
-        return remote_gc_stamp(host).stat().st_mtime > measured_at
-    except OSError:
-        return False
 
 
 def _remote_gc_reason(host, floor_mb, interval_s, free_mb):
