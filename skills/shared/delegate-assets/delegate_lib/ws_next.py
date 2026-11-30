@@ -47,7 +47,7 @@ def _triage_action(ids):
             "text": "triage: " + ", ".join(ids), "command": None}
 
 
-def _advance_action(item, state, delegate):
+def _advance_action(item, state):
     item_id = item.get("id")
     branch = item.get("branch") or ""
     worktree = item.get("worktree") or ""
@@ -76,7 +76,7 @@ def _first_advance(items, states, delegate):
     for item in items:
         state = (states.get(item.get("id")) or {}).get("state")
         if item.get("type") == "card" and state in ADVANCE_STATES:
-            return _advance_action(item, state, delegate)
+            return _advance_action(item, state)
         if item.get("type") == "wait" and state == "due":
             return _wait_action(item, delegate)
     return None
@@ -105,7 +105,7 @@ def _slots(definition, items, states):
     except (TypeError, ValueError):
         maximum = 2
     running = sum(1 for item in items
-                  if (states.get(item.get("id")) or {}).get("state") in ACTIVE_RUN_STATES)
+                  if (states.get(item.get("id")) or {}).get("state") == "running")
     return max(0, maximum - running)
 
 

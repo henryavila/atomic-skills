@@ -1,5 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
@@ -104,6 +105,11 @@ describe('delegate.py workstream next, state and the closing commands', () => {
 
   function writeInbox(id, messages) {
     writeJsonl(id, 'inbox.jsonl', messages);
+  }
+
+  function writeRawEvent(id, name, payload) {
+    mkdirSync(eventsDir(id), { recursive: true });
+    writeFileSync(join(eventsDir(id), name), JSON.stringify(payload));
   }
 
   function writeRuns(id, events) {
@@ -569,5 +575,72 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     ok(['drop', 'C1', '--reason', 'abandoned']);
     assert.equal(states('WS').C1, 'dropped');
     assert.equal(nextJson('WS').action, null);
+  });
+
+  it('makes a due wait the action and prints the text form', () => {
+    init('WS');
+    ok(['add', 'wait', '--id', 'W1', '--title', 'a date', '--until-date', '2000-01-01']);
+    ok(['add', 'operator_task', '--id', 'O1', '--title', 'open task']);
+    const next = nextJson('WS');
+    assert.equal(next.action.kind, 'wait_due');
+    assert.equal(next.action.text,
+      'the wait is over: a date; close it with `workstream done`');
+    assert.equal(next.operator[0].kind, 'operator_task');
+    assert.equal(next.operator[0].recommendation, null);
+
+    const lines = ok(['next']).stdout.trim().split('\n');
+    assert.equal(lines[0],
+      'action: wait_due W1: the wait is over: a date; close it with `workstream done`');
+    assert.ok(lines.includes('  O1 operator_task: open task'));
+    assert.equal(lines[lines.length - 1], 'idle: -');
+  });
+
+  it('decide hashes the message, omits the text and stores it under the policy', () => {
+    init('WS');
+    writeInbox('WS', [
+      { id: 'm1', at: '2026-01-01T00:00:00+00:00', session: 's', text: 'ship it' },
+    ]);
+    ok(['add', 'decision', '--id', 'D1', '--title', 'ship?', '--option', 'yes',
+      '--option', 'no', '--recommendation', 'yes']);
+    ok(['decide', 'D1', '--answer', 'yes', '--message', 'm1']);
+    const decided = eventNames('WS').map((name) => readEvent('WS', name))
+      .find((value) => value.type === 'decided');
+    assert.equal(decided.data.message, 'm1');
+    assert.equal(decided.data.message_sha256,
+      createHash('sha256').update('ship it').digest('hex'));
+    assert.equal('text' in decided.data, false);
+
+    init('WS2');
+    writeRawEvent('WS2', '20990101T000000000001Z-00000001.json', {
+      id: '00000001', at: '2099-01-01T00:00:00+00:00', machine: 'm', session: null,
+      type: 'workstream_created',
+      data: { goal: 'g', done_when: 'd', integration_ref: 'main',
+        policy: { max_parallel: 2, push: 'manual', store_messages: true } },
+    });
+    writeInbox('WS2', [
+      { id: 'm2', at: '2026-01-01T00:00:00+00:00', session: 's', text: 'keep me' },
+    ]);
+    ok(['add', 'decision', '--id', 'D1', '--title', 'keep?', '--option', 'yes',
+      '--option', 'no', '--recommendation', 'yes', '--workstream', 'WS2']);
+    ok(['decide', 'D1', '--answer', 'yes', '--message', 'm2', '--workstream', 'WS2']);
+    const stored = eventNames('WS2').map((name) => readEvent('WS2', name))
+      .find((value) => value.type === 'decided');
+    assert.equal(stored.data.text, 'keep me');
+  });
+
+  it('triage records the covered-by and other-workstream destinations', () => {
+    init('WS');
+    ok(['add', 'inbox', '--id', 'IN1', '--title', 'one', '--text', 'one']);
+    ok(['add', 'inbox', '--id', 'IN2', '--title', 'two', '--text', 'two']);
+    ok(['add', 'operator_task', '--id', 'O1', '--title', 'covers it']);
+    ok(['triage', 'IN1', '--covered-by', 'O1']);
+    ok(['triage', 'IN2', '--other-workstream', 'ELSEWHERE']);
+    const events = eventNames('WS').map((name) => readEvent('WS', name))
+      .filter((value) => value.type === 'triaged');
+    assert.deepEqual(events[0].data, { ids: ['IN1'], to: { item: 'O1' } });
+    assert.deepEqual(events[1].data, { ids: ['IN2'], to: { workstream: 'ELSEWHERE' } });
+    const again = ws(['triage', 'IN1', '--no-demand']);
+    assert.equal(again.status, 2);
+    assert.match(again.stderr, /already triaged/);
   });
 });
