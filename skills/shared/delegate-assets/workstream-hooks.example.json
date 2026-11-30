@@ -31,6 +31,17 @@
             "timeout": 20
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.claude/atomic-skills/_assets/delegate.py\" workstream wait-ci",
+            "timeout": 1560,
+            "async": true,
+            "asyncRewake": true
+          }
+        ]
       }
     ]
   }

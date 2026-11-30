@@ -207,6 +207,7 @@ Every command that changes an item takes `--workstream <id>`; an unregistered id
 | `python3 {{ASSETS_PATH}}/delegate.py workstream status [--workstream <id>] [--json]` | Prints every item with its state, the untriaged count and the skipped events, as JSON with `--json`; refuses a workstream that is not registered. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream next [--workstream <id>] [--json]` | Prints the one next action with its command, the other actions that can run in parallel and what waits for the operator, as JSON with `--json`; same refusal as `status`. |
 | `python3 {{ASSETS_PATH}}/delegate.py pipeline --workstream <id> --item <item> [--resume-interrupted]` | Runs the card: fills `--id`, `--task`, `--role`, `--cwd`, `--card`, `--route`, `--gate`, `--review-card` and `--review-route` from the item, takes `--confirmed` and `--allow-claude-review` from the approval, creates the missing worktree and records `run_started`, `step_done` and `run_ended`. Refuses a draft, a card blocked by open dependencies, one running or running elsewhere, one outside the approved route, an interrupted one without `--resume-interrupted`, an integrated, clean or dropped one, an unknown item or workstream, and any of those filling options on the same command. |
+| `python3 {{ASSETS_PATH}}/delegate.py workstream wait-ci [--workstream <id>] [--timeout <seconds>] [--interval <seconds>]` | Waits for the pull requests of the cards that ran and are not integrated: exits 0 at once when nothing is pending, prints one `<item> <value> <url>` line per changed item to stderr and exits 2 when a pending pull request settles, and exits 0 in silence on timeout or when `gh` fails on every item; refuses a timeout or interval that is not a positive integer. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream bind <id> [--session <id>]` | Binds this session (the flag, else `ATOMIC_SKILLS_SESSION`) to an open workstream; refuses an id that is not open for this repository and a missing session. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream hook` | Reads one hook payload from stdin and serves `SessionStart`, `UserPromptSubmit` and `Stop`; always exits 0 and prints one answer at most. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream close [--workstream <id>]` | Closes the workstream; exits 1 and names them while an item is open or an inbox message is untriaged. |
@@ -215,6 +216,10 @@ The hooks use one command, `python3 {{ASSETS_PATH}}/delegate.py workstream hook`
 - `SessionStart` prints the status and `next` and exports the session and workstream.
 - `UserPromptSubmit` appends the prompt to the local `inbox.jsonl` and prints the untriaged ids.
 - `Stop` blocks the end of the turn once while a message or pending review has no destination, and reads only local facts.
+
+`workstream wait-ci` polls `gh pr list` for every card with a branch, a delivered pipeline outcome and no integration yet; it writes no event and no file.
+Its exit codes are 0 for nothing to wait for, a timeout or a failing `gh`, and 2 when a pending pull request settled, with one line per changed item on stderr.
+An asynchronous `Stop` hook with `asyncRewake` can use exit 2 to wake the session; whether the desktop app honours that wake-up is unverified.
 
 Loose ends are computed on every `status` and `next` (a run without a verdict, a pending review, a major or medium finding a pipeline left), `next` shows them first, and `workstream triage <key> --no-demand` closes one.
 
