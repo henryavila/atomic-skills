@@ -38,6 +38,8 @@ Deleting an owned block by hand opts out: a later install without the flag leave
 it deleted and says so; `--global-instructions` writes it again.
 
 `install --no-global-instructions` removes them. Project installs ignore these flags.
+User installs may also opt into the workstream hooks (Claude Code only, off by default) with `install --workstream-hooks`;
+`install --no-workstream-hooks` removes them.
 Supported files are `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`,
 `~/.config/opencode/AGENTS.md`, and `~/.gemini/GEMINI.md`; other selected agents
 are named as skipped. Content outside the managed block is preserved, and
