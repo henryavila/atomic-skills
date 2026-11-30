@@ -29,9 +29,9 @@ _ASSETS_DIR = str(Path(__file__).resolve().parent)
 if _ASSETS_DIR not in sys.path:
     sys.path.insert(0, _ASSETS_DIR)
 from progress_panel import (
-    PANEL_WATCH_INTERVAL, PanelError, choose_interpreter, http_answers,
-    job_failed, job_running, job_summary, panel_bootstrap, panel_bootout,
-    panel_label_info, panel_label_loaded, panel_platform_error,
+    PANEL_WATCH_COLLECT, PANEL_WATCH_INTERVAL, PanelError, choose_interpreter,
+    http_answers, job_failed, job_running, job_summary, panel_bootstrap,
+    panel_bootout, panel_label_info, panel_label_loaded, panel_platform_error,
     path_in_volumes, start_limit, wait_until_running,
 )
 
@@ -1495,7 +1495,7 @@ def cmd_watch(args):
             due = (
                 last_signature is None
                 or signature != last_signature
-                or (now - last_collect) >= 60
+                or (now - last_collect) >= PANEL_WATCH_COLLECT
                 or fetch_due
             )
             if due:
@@ -2413,11 +2413,11 @@ def panel_status_problems(state, labels, age):
         if value["loaded"] and job_failed(value):
             problems.append("%s: %s" % (label, job_summary(value)))
     if state and job_running(labels[PANEL_WATCH_LABEL]):
-        if age is None or age > 3 * PANEL_WATCH_INTERVAL:
+        if age is None or age > 3 * PANEL_WATCH_COLLECT:
             when = "missing" if age is None else "%ds old" % int(age)
             problems.append(
                 "projetos.json is %s; the watch job has not collected in "
-                "three %ss intervals" % (when, PANEL_WATCH_INTERVAL)
+                "three %ss intervals" % (when, PANEL_WATCH_COLLECT)
             )
     port = state.get("port") if state else None
     if port:

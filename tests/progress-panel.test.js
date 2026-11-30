@@ -396,10 +396,14 @@ while True:
     writeFileSync(join(dataDir(), 'projetos.json'), '[]\n');
   }
 
-  function staleData() {
+  function dataAged(seconds) {
     freshData();
-    const old = new Date(Date.now() - 60000);
+    const old = new Date(Date.now() - seconds * 1000);
     utimesSync(join(dataDir(), 'projetos.json'), old, old);
+  }
+
+  function staleData() {
+    dataAged(600);
   }
 
   // --------------------------------------------------------------- collector
@@ -1629,6 +1633,19 @@ pages:
       assert.match(res.stderr, new RegExp(escapeRegExp(watchLabel)));
       assert.match(res.stderr, /spawn failed/);
       assert.match(res.stderr, /78: EX_CONFIG/);
+    } finally {
+      stopServer(server);
+    }
+  });
+
+  it('keeps status healthy when an idle watch collected within three intervals', async () => {
+    const server = await startServer(healthyServer);
+    try {
+      install(['--port', String(server.port)]);
+      dataAged(120);
+      const res = run(['panel', 'status'], { env: {} });
+      assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+      assert.doesNotMatch(res.stderr, /projetos\.json/);
     } finally {
       stopServer(server);
     }

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 PANEL_WATCH_INTERVAL = 2
+PANEL_WATCH_COLLECT = 60
 PANEL_START_LIMIT = 10.0
 PANEL_POLL = 0.2
 PANEL_HTTP_TIMEOUT = 3.0
