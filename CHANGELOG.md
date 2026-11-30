@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A body of work keeps its open items in a workstream.** The `workstream`
   commands record every demand, decision and wait in files under the repository,
   and `workstream next` prints the next action.
+- **A workstream route is approved once, and open review findings are loose
+  ends.** `workstream approve` holds the executor and reviewer profiles; a
+  finding a review leaves open appears in `status` and `next` until triaged.
 
 ### Changed
 
