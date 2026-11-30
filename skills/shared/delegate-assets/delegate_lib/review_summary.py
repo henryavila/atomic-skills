@@ -107,11 +107,39 @@ def review_pipeline_fields(review):
             "findings_mismatch": review["findings_mismatch"]}
 
 
+def _location_parts(location):
+    """(file, line) of a finding location; a line that is not a number stays text."""
+    path, sep, number = str(location or "").rpartition(":")
+    if not sep:
+        return str(location or ""), ""
+    return path, int(number) if number.isdigit() else number
+
+
+def finding_text(finding, line):
+    """The finding's own words from its summary line, without the metadata prefix."""
+    parts = [part.strip() for part in str(line or "").split(" | ")]
+    severity = str(finding.get("severity") or "").lower()
+    if len(parts) >= 5 and parts[0].lower() == severity:
+        return parts[-1]
+    if len(parts) >= 4 and parts[1].lower() == severity:
+        return " | ".join(parts[3:])
+    return str(line or "").strip()
+
+
+def finding_entry(finding, line, severity=None):
+    """One finding as the pipeline record carries it: its place and its words."""
+    severity = severity or finding.get("severity")
+    file, number = _location_parts(finding.get("location"))
+    return {"id": finding.get("id"), "severity": severity, "file": file, "line": number,
+            "text": finding_text({"severity": severity}, line)}
+
+
 def conclude(outcome, first, fix):
     """What a pipeline leaves for the operator: its outcome after the fix round,
     the final state (clean, delivered_with_findings, gate_failed,
     review_pending, not_reviewed or not_delivered), the counts every later step
-    reads, the majors still open and the mediums and minors left."""
+    reads, the majors still open, the mediums and minors left and the findings
+    still open as the record carries them."""
     counts = dict.fromkeys(COUNTED, 0)
     open_majors, reviews = [], []
     if first is not None:
@@ -146,6 +174,10 @@ def conclude(outcome, first, fix):
                        "stopped": "fix_failed"}.get(state) or ("open_majors" if open_majors else "fixed")
     left = [f"{f['severity']} {f['id']} {f['location']}".strip() for review in reviews
             for f in review["findings"] if f["severity"] in ("medium", "minor", "unclassified")]
+    findings_left = [finding_entry(m, m["line"], "major") for m in open_majors]
+    findings_left += [finding_entry(f, line) for review in reviews
+                      for f, line in zip(review["findings"], review["summary_lines"])
+                      if f["severity"] in ("medium", "minor", "unclassified")]
     if outcome in ("reviewed", "fixed", "open_majors"):
         final = "delivered_with_findings" if open_majors or counts["medium"] or counts["minor"] else "clean"
     else:
@@ -157,7 +189,8 @@ def conclude(outcome, first, fix):
             f"{m['id']} {m['location']} ({m['said']})" for m in open_majors)
         deviation = deviation if len(deviation) <= 600 else deviation[:599] + "…"
     return {"outcome": outcome, "final": final, "counts": counts, "open_majors": open_majors,
-            "left": left, "rounds": len(reviews), "deviation": deviation}
+            "left": left, "findings_left": findings_left, "rounds": len(reviews),
+            "deviation": deviation}
 
 
 def final_lines(c, fix):
