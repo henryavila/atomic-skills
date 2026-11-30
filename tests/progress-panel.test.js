@@ -1840,6 +1840,43 @@ print("ok")
     assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
   });
 
+  it('selects the watch interpreter exactly once per install', () => {
+    const script = `
+import importlib.util, plistlib, sys, types
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]).resolve().parent))
+import progress_panel
+real_choose = progress_panel.choose_interpreter
+calls = []
+def spy(environ=None, executable=None, **kwargs):
+    calls.append(True)
+    return real_choose(
+        environ, executable, fallback=sys.executable, can_run=lambda *a: True
+    )
+progress_panel.choose_interpreter = spy
+spec = importlib.util.spec_from_file_location("progress", sys.argv[1])
+progress = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(progress)
+args = types.SimpleNamespace(port="7899", aideck=sys.argv[2])
+code = progress.cmd_panel_install(args)
+assert code == 0, code
+assert len(calls) == 1, calls
+with open(sys.argv[3], "rb") as handle:
+    watch = plistlib.load(handle)
+assert watch["ProgramArguments"][0] == sys.executable, watch["ProgramArguments"]
+print("ok")
+`;
+    const cleanEnv = { ...env };
+    delete cleanEnv.PROGRESS_PYTHON;
+    const res = spawnSync(PYTHON3, ['-c', script, PROGRESS_PY, aideck, watchPlist()], {
+      encoding: 'utf8',
+      env: cleanEnv,
+      cwd: root,
+      timeout: 30000,
+    });
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+  });
+
   it('prints that nothing is installed on a second uninstall', () => {
     let res = run(['panel', 'uninstall']);
     assert.equal(res.status, 0);
