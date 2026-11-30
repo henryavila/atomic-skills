@@ -2,16 +2,17 @@
 
 The hook reads one Claude Code hook payload from stdin and dispatches on its
 `hook_event_name`. It always exits 0: a hook that breaks the session it serves
-is worse than a hook that does nothing, so every failure is one line in
-`<home>/delegate/workstreams/hook-errors.log` and nothing on stdout.
+is worse than a hook that does nothing, so an unexpected failure becomes one
+line in `<home>/delegate/workstreams/hook-errors.log` and nothing on stdout. A
+`cwd` outside a repository simply has nothing to say.
 
 A session is bound to one workstream by
 `<home>/delegate/workstreams/sessions/<session_id>.json`. The hook uses that
 binding when the workstream is open, binds the session itself when the
 repository has exactly one open workstream, and otherwise leaves it unbound.
 
-`Stop` reads only local facts: the inbox, the events and the runs of this
-machine. It never runs `git log`, `git fetch`, `gh` or any other network call.
+`Stop` reads only local facts: the inbox and the events of this machine. It
+never runs `git log`, `git fetch`, `gh` or any other network call.
 """
 import fcntl
 import json
@@ -131,7 +132,9 @@ def capture_message(slug, ws_id, session, text):
 
 def untriaged_line(messages):
     """The oldest untriaged ids, at most ten, then `+N` for the rest."""
-    ids = [str(message.get("id")) for message in messages if message.get("id")]
+    ordered = sorted(messages, key=lambda message: (
+        str(message.get("at") or ""), str(message.get("id") or "")))
+    ids = [str(message.get("id")) for message in ordered if message.get("id")]
     shown = ids[:UNTRIAGED_SHOWN]
     if len(ids) > UNTRIAGED_SHOWN:
         shown.append("+%d" % (len(ids) - UNTRIAGED_SHOWN))
@@ -168,7 +171,7 @@ def append_exports(env_file, session, ws_id):
 
 
 def session_output(slug, ws_id, home, session, env_file):
-    events, skipped, definition, items, states, untriaged = status_view(slug, ws_id, home)
+    _, skipped, definition, items, states, untriaged = status_view(slug, ws_id, home)
     lines = [
         "workstream %s (%s)" % (ws_id, definition.get("goal") or ""),
         render_status_text(definition, items, states, untriaged, skipped),
