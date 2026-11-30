@@ -102,7 +102,6 @@ def pull_request_state(cwd, branch):
 
 def delivered_cards(items, facts, states):
     """Cards with a branch, a delivered pipeline outcome and no integration yet."""
-    home = Path(facts["home"])
     runs = facts.get("runs") or []
     found = []
     for item in items:
