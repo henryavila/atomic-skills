@@ -619,6 +619,29 @@ function readLogRecords(atomicHome) {
     .map((line) => JSON.parse(line));
 }
 
+// A workstream approval starts from a message the hook captured, never from a
+// phrase the test (or the agent) typed into the command.
+function captureWorkstreamMessage(env, cwd, text = 'go ahead', session = 's1') {
+  const payload = JSON.stringify({
+    hook_event_name: 'UserPromptSubmit', cwd, session_id: session, prompt: text,
+  });
+  const res = runDelegate(['workstream', 'hook'], env, cwd, payload);
+  assert.equal(res.status, 0, res.stderr);
+  const match = res.stdout.match(/captured as (m-[0-9a-f]+)/);
+  assert.ok(match, res.stdout);
+  return { id: match[1], text };
+}
+
+function approveWorkstreamRoute(env, cwd, message, options = {}) {
+  const routes = (value) => [].concat(value).join(',');
+  const args = ['workstream', 'approve', '--message', typeof message === 'string' ? message : message.id,
+    '--route', routes(options.route ?? ['flash']),
+    '--review-route', routes(options.reviewRoute ?? ['codex-review'])];
+  if (options.allowClaudeReview) args.push('--allow-claude-review');
+  if (options.workstream) args.push('--workstream', options.workstream);
+  return runDelegate(args, env, cwd);
+}
+
 function runDelegateAsync(args, env = {}) {
   const childEnv = { ...process.env, ...env };
   for (const [key, value] of Object.entries(childEnv)) {
@@ -653,5 +676,7 @@ export {
   makeFakeRemoteRunner,
   runDelegate,
   readLogRecords,
+  captureWorkstreamMessage,
+  approveWorkstreamRoute,
   runDelegateAsync,
 };

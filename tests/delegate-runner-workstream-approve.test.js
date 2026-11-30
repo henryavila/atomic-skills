@@ -14,6 +14,7 @@ import {
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
+  captureWorkstreamMessage,
   git,
   initGitRepo,
   makeFakeBin,
@@ -43,7 +44,7 @@ describe('delegate.py workstream approve and the route it covers', () => {
     mkdirSync(repoDir, { recursive: true });
     initGitRepo(repoDir);
 
-    const fakes = makeFakeBin(root);
+    const fakes = makeFakeBin(root, ['codex', 'agy', 'opencode', 'claude']);
     fakeBin = fakes.binDir;
     cardPath = join(root, 'card.md');
     writeFileSync(cardPath, '# card C1\nDo the work.\n');
@@ -97,14 +98,7 @@ describe('delegate.py workstream approve and the route it covers', () => {
   }
 
   function capture(text = 'go ahead', session = 's1') {
-    const payload = JSON.stringify({
-      hook_event_name: 'UserPromptSubmit', cwd: repoDir, session_id: session, prompt: text,
-    });
-    const res = runDelegate(['workstream', 'hook'], baseEnv, repoDir, payload);
-    assert.equal(res.status, 0, res.stderr);
-    const match = res.stdout.match(/captured as (m-[0-9a-f]+)/);
-    assert.ok(match, res.stdout);
-    return { id: match[1], text };
+    return captureWorkstreamMessage(baseEnv, repoDir, text, session);
   }
 
   function eventsDir(id = 'WS') {
@@ -297,5 +291,44 @@ describe('delegate.py workstream approve and the route it covers', () => {
     const record = readLogRecords(atomicHome)
       .filter((value) => value.kind === 'pipeline' && value.id === 'C1').at(-1);
     assert.equal(record.outcome, 'reviewed');
+  });
+
+  it('runs a claude-review route the operator allowed in the approval', () => {
+    init();
+    const worktree = join(root, 'wt-claude');
+    addCard('C-claude', 'feat/claude', worktree, ['--review-route', 'claude-review']);
+    const message = capture('allow the Claude review');
+
+    ok(['approve', '--message', message.id, '--route', 'flash',
+      '--review-route', 'claude-review', '--allow-claude-review']);
+    const res = pipeline(['--workstream', 'WS', '--item', 'C-claude'],
+      steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]));
+    assert.equal(res.status, 0, res.stderr);
+
+    const record = readLogRecords(atomicHome)
+      .filter((value) => value.kind === 'pipeline' && value.id === 'C-claude').at(-1);
+    assert.equal(record.outcome, 'reviewed');
+    assert.equal(record.reviewer_profile, 'claude-review');
+    assert.equal(record.fallback_reviewer, true);
+  });
+
+  it('refuses a claude-review route whose approval lacks the allowance', () => {
+    init();
+    const worktree = join(root, 'wt-claude-no');
+    addCard('C-no-claude', 'feat/no-claude', worktree, ['--review-route', 'claude-review']);
+    writeRawEvent('WS', '20990101T000000000001Z-approved.json', {
+      id: '00000001', at: '2099-01-01T00:00:00+00:00', machine: 'm', session: null,
+      type: 'approved',
+      data: {
+        route: ['flash'], review_route: ['claude-review'],
+        allow_claude_review: false,
+        message: { id: 'm-forged', sha256: 'not-a-real-digest' },
+      },
+    });
+
+    const res = pipeline(['--workstream', 'WS', '--item', 'C-no-claude'], steps([]));
+    assert.equal(res.status, 2, res.stderr);
+    assert.match(res.stderr, /claude-review needs --allow-claude-review/);
+    assert.equal(existsSync(logFile()), false);
   });
 });

@@ -180,6 +180,10 @@ describe('delegate.py pending reviews', () => {
     assert.equal(pipeRec.executor_profile, 'flash');
     assert.ok(['codex-review', 'agy-review'].includes(pipeRec.reviewer_profile));
     assert.deepEqual(pipeRec.findings, { major: 0, medium: 1, minor: 0 });
+    assert.deepEqual(pipeRec.findings_left, [{
+      id: 'R01', severity: 'medium', file: 'feature.txt', line: 1,
+      text: 'bug | test | fix it',
+    }]);
     assert.equal(existsSync(pendingFile()), false);
     assert.match(summary(), /^# Pipeline P1: pending case — reviewed/);
     assert.match(summary(), /R01 \| medium/);

@@ -14,6 +14,8 @@ import { tmpdir } from 'node:os';
 import {
   PYTHON3,
   REPO_ROOT,
+  approveWorkstreamRoute,
+  captureWorkstreamMessage,
   initGitRepo,
   makeFakeBin,
   readLogRecords,
@@ -29,6 +31,18 @@ const MINOR = 'F03 | feature.txt:3 | origin=diff | dup=none | card=none | kind=s
 const MAJOR = 'F01 | feature.txt:1 | origin=diff | dup=none | card=none | kind=behaviour '
   + '| reach=normal | proof=shown | the flag is ignored | ran the cli: no effect\nFINDINGS 1\n';
 const STILL_OPEN = 'MAJOR F01 open | the flag is still ignored\nFINDINGS 0\n';
+const COLLIDING = 'R01 | feature.txt:1 | origin=diff | dup=none | card=none | kind=behaviour '
+  + '| reach=normal | proof=shown | the flag is ignored | ran the cli: no effect\n'
+  + 'F01 | feature.txt:2 | origin=diff | dup=none | card=none | kind=upkeep '
+  + '| reach=- | proof=shown | a duplicated helper | feature.txt:2\nFINDINGS 2\n';
+const COLLIDING_FOLLOWUP = 'MAJOR R01 fixed | the flag now works\n'
+  + 'F01 | feature.txt:3 | origin=diff | dup=none | card=none | kind=upkeep '
+  + '| reach=- | proof=shown | another duplicated helper | feature.txt:3\nFINDINGS 1\n';
+const UNCLASSIFIED = 'R01 | high | feature.txt:1 | a label outside the rubric\n'
+  + 'TOTAL major=0 medium=0 minor=0\n';
+const LONG_TEXT = `a long finding ${'x'.repeat(140)}`;
+const NO_LINE = `F01 | feature.txt | origin=diff | dup=none | card=none | kind=upkeep `
+  + `| reach=- | proof=shown | ${LONG_TEXT} | proof\nFINDINGS 1\n`;
 
 describe('delegate.py workstream findings left by a pipeline', () => {
   let root;
@@ -93,6 +107,12 @@ describe('delegate.py workstream findings left by a pipeline', () => {
       '--card', cardPath, '--review-card', reviewCardPath, ...extra]);
   }
 
+  function approve(route = 'flash', reviewRoute = 'codex-review') {
+    const message = captureWorkstreamMessage(baseEnv, repoDir, 'approved');
+    const res = approveWorkstreamRoute(baseEnv, repoDir, message, { route, reviewRoute });
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+  }
+
   function steps(configs) {
     const dir = mkdtempSync(join(root, 'seq-'));
     configs.forEach((cfg, index) => writeFileSync(join(dir, `step_${index}.json`), JSON.stringify(cfg)));
@@ -132,6 +152,7 @@ describe('delegate.py workstream findings left by a pipeline', () => {
   it('keeps a medium finding as a loose end until its triage', () => {
     init();
     addCard('C1', 'feat/c1', join(root, 'wt-c1'));
+    approve();
 
     const res = pipeline('C1', MEDIUM);
     assert.equal(res.status, 0, res.stderr);
@@ -160,6 +181,7 @@ describe('delegate.py workstream findings left by a pipeline', () => {
   it('keeps a major that the fix round left open as a loose end', () => {
     init();
     addCard('C-major', 'feat/major', join(root, 'wt-major'));
+    approve();
 
     const res = pipeline('C-major', MAJOR, [
       { FAKE_COMMIT_FILE: 'feature.txt' },
@@ -178,10 +200,68 @@ describe('delegate.py workstream findings left by a pipeline', () => {
     assert.match(entry.text, /^major feature\.txt:1 the flag is ignored/);
   });
 
+  it('keeps both F01 findings of a run whose follow-up review numbers from F01 again', () => {
+    init();
+    addCard('C-collide', 'feat/collide', join(root, 'wt-collide'));
+    approve();
+
+    const res = pipeline('C-collide', COLLIDING, [
+      { FAKE_COMMIT_FILE: 'feature.txt' },
+      { FAKE_STDOUT: COLLIDING, FAKE_LAST_MESSAGE: COLLIDING },
+      { FAKE_COMMIT_FILE: 'fix.txt' },
+      { FAKE_STDOUT: COLLIDING_FOLLOWUP, FAKE_LAST_MESSAGE: COLLIDING_FOLLOWUP },
+    ]);
+    assert.equal(res.status, 0, res.stderr);
+
+    const findings = pipelineRecord('C-collide').findings_left;
+    assert.deepEqual(findings.map((finding) => finding.id), ['F01', 'R2-F01']);
+    assert.deepEqual(findings.map((finding) => finding.text),
+      ['a duplicated helper', 'another duplicated helper']);
+
+    const keys = statusJson().loose_ends.map((loose) => loose.key);
+    assert.deepEqual(keys, ['finding:C-collide:F01', 'finding:C-collide:R2-F01']);
+  });
+
+  it('keeps an unclassified finding as a loose end, counted as medium', () => {
+    init();
+    addCard('C-unclassified', 'feat/unclassified', join(root, 'wt-unclassified'));
+    approve();
+
+    const res = pipeline('C-unclassified', UNCLASSIFIED);
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(pipelineRecord('C-unclassified').findings_left, [{
+      id: 'R01', severity: 'unclassified', file: 'feature.txt', line: 1,
+      text: 'R01 | high | feature.txt:1 | a label outside the rubric',
+    }]);
+
+    const entry = statusJson().loose_ends.find(
+      (loose) => loose.key === 'finding:C-unclassified:R01');
+    assert.ok(entry, JSON.stringify(statusJson().loose_ends));
+    assert.match(entry.text, /^unclassified feature\.txt:1 R01 \| high /);
+  });
+
+  it('cuts the loose-end text at 120 characters and keeps a finding with no line', () => {
+    init();
+    addCard('C-noline', 'feat/noline', join(root, 'wt-noline'));
+    approve();
+
+    const res = pipeline('C-noline', NO_LINE);
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(pipelineRecord('C-noline').findings_left, [{
+      id: 'F01', severity: 'medium', file: 'feature.txt', line: '',
+      text: LONG_TEXT,
+    }]);
+
+    const entry = statusJson().loose_ends.find((loose) => loose.key === 'finding:C-noline:F01');
+    assert.ok(entry);
+    assert.equal(entry.text, `medium feature.txt: ${LONG_TEXT.slice(0, 120)}`);
+  });
+
   it('writes an empty list for a clean run and no loose end for a minor', () => {
     init();
     addCard('C-clean', 'feat/clean', join(root, 'wt-clean'));
     addCard('C-minor', 'feat/minor', join(root, 'wt-minor'));
+    approve();
 
     const clean = pipeline('C-clean', CLEAN);
     assert.equal(clean.status, 0, clean.stderr);
