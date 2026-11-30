@@ -590,7 +590,7 @@ def add_wait_parser(commands):
     wait = commands.add_parser("wait-ci")
     wait.add_argument("--workstream")
     wait.add_argument("--timeout", type=int, default=1500)
-    wait.add_argument("--interval", type=int, default=60)
+    wait.add_argument("--interval", type=int, default=None)
     wait.set_defaults(f=cmd_wait_ci)
 
 

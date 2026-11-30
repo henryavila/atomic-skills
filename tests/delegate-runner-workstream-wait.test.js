@@ -1,5 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { execFileSync } from 'node:child_process';
 import {
   appendFileSync,
   chmodSync,
@@ -183,6 +184,17 @@ describe('delegate.py workstream wait-ci', () => {
       : 0;
   }
 
+  function intervalValue(envInterval, explicit) {
+    const code = 'import sys, types\n'
+      + 'from delegate_lib.ws_wait import _interval\n'
+      + 'a = types.SimpleNamespace(interval=None if sys.argv[1] == "none" else int(sys.argv[1]))\n'
+      + 'print(_interval(a))';
+    const env = { ...process.env, PYTHONPATH: join(REPO_ROOT, 'skills/shared/delegate-assets') };
+    if (envInterval === undefined) delete env.DELEGATE_WS_WAIT_INTERVAL;
+    else env.DELEGATE_WS_WAIT_INTERVAL = envInterval;
+    return execFileSync(PYTHON3, ['-c', code, explicit], { encoding: 'utf8', env }).trim();
+  }
+
   function waitCi(env, extra = []) {
     return ws(['wait-ci', '--workstream', 'WS', ...extra], env);
   }
@@ -244,19 +256,82 @@ describe('delegate.py workstream wait-ci', () => {
     assert.equal(calls(failing.env), 1);
   });
 
-  it('maps every pull request answer to its value and settles at the first poll', () => {
+  it('exits 2 as soon as one of two pending pull requests settles', () => {
+    init();
+    card('C1', 'feat/c1');
+    card('C2', 'feat/c2');
+    const gh = fakeGh(['pending', 'pending', 'green', 'pending']);
+    const res = waitCi({ ...gh.env, DELEGATE_WS_WAIT_INTERVAL: '0.01' },
+      ['--timeout', '30']);
+    assert.equal(res.status, 2, res.stderr);
+    assert.equal(res.stdout, '');
+    assert.deepEqual(res.stderr.trim().split('\n'),
+      ['C1 green https://example.test/pr/12']);
+    assert.equal(calls(gh.env), 4, 'the other card was never polled again');
+  });
+
+  it('exits 0 in silence when gh fails on every item in the middle of a wait', () => {
+    init();
+    card('C1', 'feat/c1');
+    card('C2', 'feat/c2');
+    const gh = fakeGh(['pending', 'pending', 'fail', 'fail', 'green']);
+    const res = waitCi({ ...gh.env, DELEGATE_WS_WAIT_INTERVAL: '0.01' },
+      ['--timeout', '30']);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout, '');
+    assert.equal(res.stderr, '');
+    assert.equal(calls(gh.env), 4, 'the wait stopped before the later answer');
+  });
+
+  it('prints the value of every pending pull request transition', () => {
     init();
     card();
-    for (const mode of ['no_pr', 'merged', 'closed', 'failed', 'failed_status',
-      'green', 'green_status', 'weird', 'invalid']) {
-      const gh = fakeGh([mode]);
+    const transitions = [
+      ['green', 'C1 green https://example.test/pr/12'],
+      ['green_status', 'C1 green https://example.test/pr/12'],
+      ['failed', 'C1 failed https://example.test/pr/12'],
+      ['failed_status', 'C1 failed https://example.test/pr/12'],
+      ['merged', 'C1 merged https://example.test/pr/12'],
+      ['closed', 'C1 closed https://example.test/pr/12'],
+      ['no_pr', 'C1 no_pr'],
+    ];
+    for (const [mode, line] of transitions) {
+      const gh = fakeGh(['pending', mode]);
       const res = waitCi({ ...gh.env, DELEGATE_WS_WAIT_INTERVAL: '0.01' },
         ['--timeout', '30']);
-      assert.equal(res.status, 0, `${mode}: ${res.stderr}`);
+      assert.equal(res.status, 2, `${mode}: ${res.stderr}`);
       assert.equal(res.stdout, '', mode);
-      assert.equal(res.stderr, '', mode);
-      assert.equal(calls(gh.env), 1, mode);
+      assert.deepEqual(res.stderr.trim().split('\n'), [line], mode);
     }
+  });
+
+  it('maps an unreadable or unexpected answer to unknown in status', () => {
+    init();
+    card();
+    for (const mode of ['weird', 'invalid']) {
+      const gh = fakeGh([mode]);
+      const status = JSON.parse(ok(['status', '--workstream', 'WS', '--json'], gh.env).stdout);
+      assert.equal(status.items.find((item) => item.id === 'C1').ci, 'unknown', mode);
+    }
+  });
+
+  it('lets an explicit --interval win over the environment', () => {
+    assert.equal(intervalValue('1000', '7'), '7.0');
+    assert.equal(intervalValue('0.5', 'none'), '0.5');
+    assert.equal(intervalValue(undefined, 'none'), '60');
+  });
+
+  it('leaves out a dropped card', () => {
+    init();
+    card();
+    ok(['drop', 'C1', '--reason', 'not needed']);
+    const gh = fakeGh(['green']);
+    const res = waitCi({ ...gh.env, DELEGATE_WS_WAIT_INTERVAL: '0.01' },
+      ['--timeout', '30']);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout, '');
+    assert.equal(res.stderr, '');
+    assert.equal(calls(gh.env), 0, 'a dropped card has no pull request to wait for');
   });
 
   it('ignores a card without a delivered outcome and one already integrated', () => {

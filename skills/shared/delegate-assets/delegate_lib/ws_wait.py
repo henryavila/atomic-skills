@@ -12,11 +12,12 @@ import time
 from pathlib import Path
 
 from delegate_lib.core import usage_error
-from delegate_lib.ws_state import is_integrated, last_run
+from delegate_lib.ws_state import CLOSED_STATES, is_integrated, last_run
 from delegate_lib.ws_store import read_runs
 
 PENDING = "pending"
 UNKNOWN = "unknown"
+DEFAULT_INTERVAL = 60
 GH_FIELDS = "number,state,url,statusCheckRollup"
 GH_TIMEOUT = 15
 FAILED = frozenset({"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT",
@@ -98,13 +99,16 @@ def pull_request_state(cwd, branch):
     return _reduce_rows(rows)
 
 
-def delivered_cards(definition, items, facts):
+def delivered_cards(definition, items, facts, states):
     """Cards with a branch, a delivered pipeline outcome and no integration yet."""
     home = Path(facts["home"])
     runs = facts.get("runs") or []
     found = []
     for item in items:
         if item.get("type") != "card" or not item.get("branch"):
+            continue
+        state = (states.get(item.get("id")) or {}).get("state")
+        if state in CLOSED_STATES:
             continue
         run = last_run(runs, item.get("id"))
         if not run or run.get("event") != "run_ended" or not run.get("outcome"):
@@ -127,15 +131,23 @@ def _failed_everywhere(results):
     return all(value == UNKNOWN for value, _ in results.values())
 
 
-def _report_changes(cards, first, current):
+def _changed(cards, first, current):
+    """The items whose pull request left `pending` for a real answer."""
+    found = []
     for item in cards:
         value, url = current[item["id"]]
-        if first[item["id"]][0] == PENDING and value != PENDING:
-            print("%s %s %s" % (item["id"], value, url), file=sys.stderr)
+        if first[item["id"]][0] == PENDING and value not in (PENDING, UNKNOWN):
+            found.append((item["id"], value, url))
+    return found
+
+
+def _report_changes(changes):
+    for item_id, value, url in changes:
+        print("%s %s %s" % (item_id, value, url), file=sys.stderr)
 
 
 def _wait(cards, home, timeout, interval):
-    """Exit code of the wait: 2 when a pending pull request changed, else 0."""
+    """Exit code of the wait: 2 as soon as a pending pull request changes."""
     first = _poll(cards, home)
     if _failed_everywhere(first) or _settled(first):
         return 0
@@ -153,13 +165,16 @@ def _wait(cards, home, timeout, interval):
         current = _poll(cards, home)
         if _failed_everywhere(current):
             return 0
-        if not _settled(current):
-            continue
-        _report_changes(cards, first, current)
-        return 2
+        changes = _changed(cards, first, current)
+        if changes:
+            _report_changes(changes)
+            return 2
 
 
 def _interval(a):
+    """The explicit `--interval`; the environment only sets the default."""
+    if a.interval is not None:
+        return float(a.interval)
     raw = os.environ.get("DELEGATE_WS_WAIT_INTERVAL")
     if raw:
         try:
@@ -168,13 +183,13 @@ def _interval(a):
             value = 0
         if value > 0:
             return value
-    return float(a.interval)
+    return DEFAULT_INTERVAL
 
 
 def cmd_wait_ci(a):
     if a.timeout <= 0:
         usage_error("--timeout must be a positive integer")
-    if a.interval <= 0:
+    if a.interval is not None and a.interval <= 0:
         usage_error("--interval must be a positive integer")
     # Imported here: the parser module imports this one to register the command.
     from delegate_lib.ws_cli import load_workstream, require_slug, resolve_workstream
@@ -182,9 +197,9 @@ def cmd_wait_ci(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    _, _, definition, items, _ = load_workstream(slug, home, ws_id)
+    _, _, definition, items, states = load_workstream(slug, home, ws_id)
     cards = delivered_cards(definition, items,
-                            {"home": home, "runs": read_runs(slug, ws_id)})
+                            {"home": home, "runs": read_runs(slug, ws_id)}, states)
     if not cards:
         return
     sys.exit(_wait(cards, home, a.timeout, _interval(a)))

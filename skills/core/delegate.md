@@ -222,6 +222,7 @@ The hooks use one command, `python3 {{ASSETS_PATH}}/delegate.py workstream hook`
 
 `workstream wait-ci` polls `gh pr list` for every card with a branch, a delivered pipeline outcome and no integration yet; it writes no event and no file.
 Its exit codes are 0 for nothing to wait for, a timeout or a failing `gh`, and 2 when a pending pull request settled, with one line per changed item on stderr.
+`DELEGATE_GH` names the pull request executable (else `gh`), and `DELEGATE_WS_WAIT_INTERVAL` is the default interval, which an explicit `--interval` overrides.
 An asynchronous `Stop` hook with `asyncRewake` can use exit 2 to wake the session; whether the desktop app honours that wake-up is unverified.
 
 Loose ends are computed on every `status` and `next` (a run without a verdict, a pending review, a major or medium finding a pipeline left), `next` shows them first, and `workstream triage <key> --no-demand` closes one.
