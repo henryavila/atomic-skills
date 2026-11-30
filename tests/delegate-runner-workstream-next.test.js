@@ -376,6 +376,16 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     assert.notEqual(after.action && after.action.kind, 'triage');
   });
 
+  it('does not ask to triage an inbox item that was dropped', () => {
+    init('WS');
+    ok(['add', 'inbox', '--id', 'IN1', '--title', 'loose tip', '--text', 'tip']);
+    assert.equal(nextJson('WS').action.text, 'triage: IN1');
+    ok(['drop', 'IN1', '--reason', 'not needed']);
+    const after = nextJson('WS');
+    assert.equal(after.action, null);
+    assert.equal(after.idle, 'all items closed: run workstream close');
+  });
+
   it('next advances a passed card and then an integrated card with its worktree present', () => {
     init('WS');
     const wt = join(root, 'wt-c1');
