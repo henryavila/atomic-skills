@@ -255,15 +255,23 @@ def add_run_parser(sub):
 
 def add_pipeline_parser(sub):
     pipe = sub.add_parser("pipeline")
-    pipe.add_argument("--id", required=True)
-    pipe.add_argument("--task", required=True)
-    pipe.add_argument("--role", required=True, choices=["implement", "fix", "mechanical", "test"])
-    pipe.add_argument("--cwd", required=True)
-    pipe.add_argument("--card", required=True)
-    pipe.add_argument("--route", required=True)
-    pipe.add_argument("--gate", required=True)
-    pipe.add_argument("--review-card", required=True)
-    pipe.add_argument("--review-route", required=True)
+    # The explicit form still needs these; a workstream card fills them instead.
+    # They are validated after parsing, so the usage error keeps its shape.
+    pipe.add_argument("--id")
+    pipe.add_argument("--task")
+    pipe.add_argument("--role", choices=["implement", "fix", "mechanical", "test"])
+    pipe.add_argument("--cwd")
+    pipe.add_argument("--card")
+    pipe.add_argument("--route")
+    pipe.add_argument("--gate")
+    pipe.add_argument("--review-card")
+    pipe.add_argument("--review-route")
+    pipe.add_argument("--workstream", help="run a card of this workstream: the item fills "
+                                           "--id, --task, --role, --cwd, --card, --route, "
+                                           "--gate, --review-card and --review-route")
+    pipe.add_argument("--item", help="id of the workstream card to run")
+    pipe.add_argument("--resume-interrupted", action="store_true",
+                      help="continue a card whose last run started and never ended")
     pipe.add_argument("--review-attach", action="append", default=[])
     pipe.add_argument("--diff-exclude", action="append", default=[], type=diff_exclude_arg, metavar="PATHSPEC",
                       help="leave this git pathspec out of every review diff of the pipeline (repeatable)")

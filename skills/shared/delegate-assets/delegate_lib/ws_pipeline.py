@@ -1,0 +1,142 @@
+"""`pipeline --workstream WS --item ID`: the item fills the pipeline.
+
+Composing the command line was the last place the agent could pick the wrong
+card, route or worktree. This module reads the item, refuses a card that must
+not run, creates the missing worktree and leaves the pipeline with the same
+arguments the explicit form takes.
+"""
+import sys
+from pathlib import Path
+from typing import NoReturn
+
+from delegate_lib.core import usage_error
+from delegate_lib.ws_cli import next_payload, require_slug, resolve_workstream
+from delegate_lib.ws_items import flag_name, fold_events
+from delegate_lib.ws_render import render_next_text
+from delegate_lib.ws_state import (
+    branch_exists, compute_states, load_facts, open_deps, worktree_path,
+)
+from delegate_lib.ws_store import (
+    _git_run, _last_line, read_events, workstream_folder,
+)
+
+FILL_OPTIONS = ("id", "task", "role", "cwd", "card", "route", "gate",
+                "review_card", "review_route")
+CLOSED_CARD_STATES = ("clean", "dropped", "integrated")
+
+
+def _given_fill_options(a):
+    return [flag_name(dest) for dest in FILL_OPTIONS if getattr(a, dest, None) is not None]
+
+
+def _refuse(message, next_text) -> NoReturn:
+    print("delegate: " + message, file=sys.stderr)
+    print(next_text, file=sys.stderr)
+    sys.exit(2)
+
+
+def _state_refusal(a, item, state, states, by_id):
+    """Why this card must not run now, or None when it may."""
+    item_id = item["id"]
+    if state == "draft":
+        return 'card "%s" is a draft: write and attach its card file first' % item_id
+    deps = open_deps(item, states, by_id)
+    if deps:
+        return 'card "%s" is blocked by open deps: %s' % (item_id, ", ".join(deps))
+    if state == "running":
+        return 'card "%s" is running' % item_id
+    if state == "running_elsewhere":
+        return 'card "%s" is running on another machine' % item_id
+    if state == "interrupted" and not getattr(a, "resume_interrupted", False):
+        return ('card "%s" is interrupted: inspect the worktree and pass '
+                "--resume-interrupted to continue" % item_id)
+    if state in CLOSED_CARD_STATES:
+        return 'card "%s" is %s' % (item_id, state)
+    return None
+
+
+def _expect_card(card, review_card):
+    for label, path in (("card", card), ("review card", review_card)):
+        if not Path(path).is_file():
+            usage_error("%s file not found: %s" % (label, path))
+
+
+def _ensure_worktree(home, item, integration_ref):
+    """Create the item's worktree when it is missing; git's last line on failure."""
+    path = worktree_path(home, item.get("worktree"))
+    if path.exists():
+        return
+    branch, base = item.get("branch"), integration_ref or "HEAD"
+    if branch and not branch_exists(home, branch):
+        args = ["worktree", "add", "-b", branch, str(path), base]
+    elif branch:
+        args = ["worktree", "add", str(path), branch]
+    else:
+        args = ["worktree", "add", str(path), base]
+    result = _git_run(home, args)
+    if result.returncode != 0:
+        usage_error(_last_line(result))
+
+
+def _fill_from_item(a, item, home, ws_id):
+    cards = workstream_folder(home, ws_id) / "cards"
+    item_id = item["id"]
+    a.id = item_id
+    a.task = item.get("title") or item_id
+    a.role = item.get("role")
+    a.route = item.get("route")
+    a.gate = item.get("gate")
+    a.review_route = item.get("review_route")
+    a.cwd = str(worktree_path(home, item.get("worktree")))
+    a.card = str(cards / ("%s.md" % item_id))
+    a.review_card = str(cards / ("%s.review.md" % item_id))
+    if not a.project:
+        a.project = ws_id
+
+
+def prepare_workstream_pipeline(a):
+    """Refuse a card that must not run, then fill the pipeline arguments from it."""
+    if not a.workstream:
+        usage_error("--item needs --workstream")
+    if not a.item:
+        usage_error("--workstream needs --item")
+    given = _given_fill_options(a)
+    if given:
+        usage_error("%s cannot be given with --workstream; the item fills it"
+                    % ", ".join(given))
+    slug = require_slug()
+    ws_id, home = resolve_workstream(slug, a.workstream)
+    home = Path(home)
+    events, _ = read_events(home, ws_id)
+    definition, items = fold_events(events)
+    states = compute_states(definition, items, events, load_facts(slug, home, ws_id))
+    state_of = {item_id: info.get("state") for item_id, info in states.items()}
+    by_id = {found["id"]: found for found in items if found.get("id")}
+    item = by_id.get(a.item)
+    next_text = render_next_text(
+        next_payload(slug, ws_id, (events, definition, items), states))
+    if item is None:
+        _refuse('item "%s" names no item in this workstream' % a.item, next_text)
+    if item.get("type") != "card":
+        _refuse('item "%s" is a %s, not a card' % (a.item, item.get("type")), next_text)
+    reason = _state_refusal(a, item, state_of.get(a.item), state_of, by_id)
+    if reason:
+        _refuse(reason, next_text)
+    _fill_from_item(a, item, home, ws_id)
+    _expect_card(a.card, a.review_card)
+    _ensure_worktree(home, item, definition.get("integration_ref"))
+    a.ws_context = {"slug": slug, "ws_id": ws_id, "home": str(home), "item": item["id"]}
+
+
+def require_pipeline_options(a):
+    """The options the explicit form needs; argparse no longer marks them required."""
+    missing = [flag_name(dest) for dest in FILL_OPTIONS if getattr(a, dest, None) is None]
+    if missing:
+        usage_error("the following arguments are required: " + ", ".join(missing))
+
+
+def prepare_pipeline(a):
+    if a.workstream or a.item:
+        prepare_workstream_pipeline(a)
+    else:
+        require_pipeline_options(a)

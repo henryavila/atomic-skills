@@ -5,6 +5,7 @@ the home branch with a pathspec that names the workstream folder and nothing
 else, so unrelated staged or modified files in the home worktree stay where
 they are.
 """
+import fcntl
 import json
 import os
 import re
@@ -176,6 +177,26 @@ def write_events(home, ws_id, events):
 def write_event(home, ws_id, event_type, data):
     """Write one event file and commit exactly the workstream folder."""
     return write_events(home, ws_id, [(event_type, data)])[0]
+
+
+def append_run(slug, ws_id, event, **fields):
+    """Append one run event to the local `runs.jsonl`, under a file lock.
+
+    Two pipelines of the same workstream can finish at the same time; the lock
+    keeps their lines whole, and one line per event keeps the log append-only.
+    """
+    folder = local_folder(slug, ws_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    record = {"event": event, "at": now().isoformat(timespec="microseconds"), **fields}
+    line = json.dumps(record, ensure_ascii=False) + "\n"
+    with open(folder / "runs.jsonl", "a", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            handle.write(line)
+            handle.flush()
+            os.fsync(handle.fileno())
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def unpushed_count(home, ws_id):

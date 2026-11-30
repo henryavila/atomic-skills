@@ -64,16 +64,19 @@ def _git_ok(cwd, *args):
     return result.returncode == 0
 
 
-def _path_exists(home, raw):
-    if not raw:
-        return False
+def worktree_path(home, raw):
+    """The item's worktree as a path; a relative one is under the home worktree."""
     path = Path(str(raw))
     if not path.is_absolute():
         path = Path(home) / path
-    return path.exists()
+    return path
 
 
-def _branch_exists(home, branch):
+def _path_exists(home, raw):
+    return bool(raw) and worktree_path(home, raw).exists()
+
+
+def branch_exists(home, branch):
     if not branch:
         return False
     return bool(git(str(home), "rev-parse", "--verify", "refs/heads/" + str(branch)))
@@ -123,7 +126,7 @@ def _card_state(item, events, ctx, state_of):
         return "dropped"
     integrated = is_integrated(ctx["home"], item, ctx.get("integration_ref"))
     if integrated and not _path_exists(ctx["home"], item.get("worktree")) \
-            and not _branch_exists(ctx["home"], item.get("branch")):
+            and not branch_exists(ctx["home"], item.get("branch")):
         return "clean"
     if integrated:
         return "integrated"
@@ -175,7 +178,9 @@ STATE_RULES = {
 }
 
 
-def _blocked(item, states, by_id):
+def open_deps(item, states, by_id):
+    """The dependencies of `item` that are still open, in the item's order."""
+    found = []
     for dep in item.get("deps") or []:
         dep_state = states.get(dep)
         if dep_state in CLOSED_STATES:
@@ -183,8 +188,12 @@ def _blocked(item, states, by_id):
         dep_item = by_id.get(dep)
         if dep_item and dep_item.get("type") == "card" and dep_state == "integrated":
             continue
-        return True
-    return False
+        found.append(dep)
+    return found
+
+
+def _blocked(item, states, by_id):
+    return bool(open_deps(item, states, by_id))
 
 
 def compute_states(definition, items, events, ctx):
