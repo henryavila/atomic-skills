@@ -24,11 +24,11 @@ import sys
 from pathlib import Path
 
 from delegate_lib.config import HOME
-from delegate_lib.core import now, usage_error
-from delegate_lib.review_routes import pending_files
+from delegate_lib.core import now, repo_identity, usage_error
 from delegate_lib.ws_cli import valid_id, current_loose_ends, next_view, open_candidates, status_view
+from delegate_lib.ws_loose import pending_loose_ends
 from delegate_lib.ws_render import render_next_text, render_status_text
-from delegate_lib.ws_state import triaged_ids, untriaged_messages
+from delegate_lib.ws_state import untriaged_messages, triaged_ids
 from delegate_lib.ws_store import (
     local_folder, read_events, read_inbox, read_registry, repo_slug,
 )
@@ -182,32 +182,6 @@ def session_output(slug, ws_id, home, session, env_file):
     return "\n".join(lines) + "\n"
 
 
-def pending_loose_ends(slug, events):
-    """Open loose ends of kind `pending`: review files of this repository.
-
-    A `triaged` event naming the stable key closes one, like every other loose
-    end of the design.
-    """
-    closed = triaged_ids(events)
-    found = []
-    for path in pending_files():
-        try:
-            value = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(value, dict) or not value.get("id"):
-            continue
-        if repo_slug(value.get("cwd")) != slug:
-            continue
-        key = "pending:%s" % value["id"]
-        if key in closed:
-            continue
-        found.append({"key": key, "kind": "pending", "id": key,
-                      "text": "pending review %s of project %s"
-                              % (value["id"], value.get("project") or "")})
-    return sorted(found, key=lambda entry: entry["id"])
-
-
 def _entry_line(entry_id, text):
     if not isinstance(text, str):
         text = "" if text is None else json.dumps(text, ensure_ascii=False)
@@ -215,16 +189,16 @@ def _entry_line(entry_id, text):
     return "%s: %s" % (entry_id, flat[:MESSAGE_TEXT_CHARS])
 
 
-def stop_output(slug, ws_id, home):
+def stop_output(slug, ws_id, home, identity):
     """The block JSON when this workstream still has something to triage."""
     events, _ = read_events(home, ws_id)
     messages = untriaged_messages(read_inbox(slug, ws_id), events)
-    loose = pending_loose_ends(slug, events)
+    loose = pending_loose_ends(identity, triaged_ids(events))
     if not messages and not loose:
         return ""
     lines = ["untriaged messages and pending loose ends of workstream %s:" % ws_id]
     lines.extend(_entry_line(message.get("id"), message.get("text")) for message in messages)
-    lines.extend(_entry_line(entry["id"], entry["text"]) for entry in loose)
+    lines.extend(_entry_line(entry["key"], entry["text"]) for entry in loose)
     lines.append("triage each one:")
     lines.extend(TRIAGE_FORMS)
     return json.dumps({"decision": "block", "reason": "\n".join(lines)}, ensure_ascii=False)
@@ -251,7 +225,7 @@ def dispatch(payload):
             return ""
         return prompt_output(slug, ws_id, home, session, prompt)
     if event == STOP:
-        return stop_output(slug, ws_id, home) if ws_id else ""
+        return stop_output(slug, ws_id, home, repo_identity(cwd)) if ws_id else ""
     return ""
 
 

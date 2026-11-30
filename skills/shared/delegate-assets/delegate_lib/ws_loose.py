@@ -93,8 +93,8 @@ def _finding_ends(records, identity, created, closed):
     return found
 
 
-def _pending_ends(identity, closed):
-    """Pending review files whose worktree is in this repository."""
+def pending_loose_ends(identity, closed):
+    """Pending review files whose worktree is in the repository `identity`."""
     found = []
     for path in pending_files():
         try:
@@ -111,7 +111,7 @@ def _pending_ends(identity, closed):
         found.append({"key": key, "kind": "pending",
                       "text": "pending review %s of project %s"
                               % (value["id"], value.get("project") or "")})
-    return found
+    return sorted(found, key=lambda entry: entry["key"])
 
 
 def loose_ends(events, identity):
@@ -121,7 +121,7 @@ def loose_ends(events, identity):
     created = _created_at(events)
     found = (_run_ends(records, identity, created, closed)
              + _finding_ends(records, identity, created, closed)
-             + _pending_ends(identity, closed))
+             + pending_loose_ends(identity, closed))
     unique: Dict[str, dict] = {}
     for entry in found:
         unique.setdefault(entry["key"], entry)
