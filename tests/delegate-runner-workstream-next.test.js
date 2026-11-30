@@ -153,6 +153,12 @@ describe('delegate.py workstream next, state and the closing commands', () => {
       String(pid)], { encoding: 'utf8', env: { ...process.env, PYTHONPATH: DELEGATE_ASSETS } }).trim();
   }
 
+  function localMachine() {
+    return execFileSync(PYTHON3, ['-c',
+      'from delegate_lib.core import local_machine; print(local_machine())'],
+    { encoding: 'utf8', env: { ...process.env, PYTHONPATH: DELEGATE_ASSETS } }).trim();
+  }
+
   function states(id) {
     return Object.fromEntries(statusJson(id).items.map((item) => [item.id, item.state]));
   }
@@ -309,9 +315,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     const reapedPid = reaped.pid;
     await once(reaped, 'exit');
 
-    const machine = execFileSync(PYTHON3, ['-c',
-      'from delegate_lib.core import local_machine; print(local_machine())'],
-    { encoding: 'utf8', env: { ...process.env, PYTHONPATH: DELEGATE_ASSETS } }).trim();
+    const machine = localMachine();
     writeRuns('WS', [
       { event: 'run_started', item: 'C-run', token: 'live', pid: live.pid,
         process_start: liveIdentity, machine, at: '2026-01-01T00:00:00+00:00' },
@@ -431,6 +435,47 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     const one = nextJson('WS1');
     assert.equal(one.action.item, 'C1');
     assert.deepEqual(one.parallel, []);
+  });
+
+  it('subtracts a running card from max_parallel before offering written cards', async () => {
+    init('WS', ['--max-parallel', '1']);
+    addCard('C-run', 'feat/run', join(root, 'wt-run'),
+      ['--card', attachedCard('run.md')]);
+    addCard('C-written', 'feat/written', join(root, 'wt-written'),
+      ['--card', attachedCard('written.md')]);
+
+    const live = spawn(PYTHON3, ['-c', 'import time; time.sleep(60)'], { stdio: 'ignore' });
+    try {
+      writeRuns('WS', [
+        { event: 'run_started', item: 'C-run', token: 'live', pid: live.pid,
+          process_start: processIdentity(live.pid), machine: localMachine(),
+          at: '2026-01-01T00:00:00+00:00' },
+      ]);
+      const one = nextJson('WS');
+      assert.equal(one.action, null);
+      assert.deepEqual(one.parallel, [], 'the running card uses the only slot');
+      assert.equal(one.idle, 'waiting for a running card: C-run');
+
+      init('WS2', ['--max-parallel', '2']);
+      addCard('C-run2', 'feat/run2', join(root, 'wt-run2'),
+        ['--workstream', 'WS2', '--card', attachedCard('run2.md')]);
+      addCard('C-w1', 'feat/w1', join(root, 'wt-w1'),
+        ['--workstream', 'WS2', '--card', attachedCard('w1.md')]);
+      addCard('C-w2', 'feat/w2', join(root, 'wt-w2'),
+        ['--workstream', 'WS2', '--card', attachedCard('w2.md')]);
+      writeRuns('WS2', [
+        { event: 'run_started', item: 'C-run2', token: 'live', pid: live.pid,
+          process_start: processIdentity(live.pid), machine: localMachine(),
+          at: '2026-01-01T00:00:00+00:00' },
+      ]);
+      const two = nextJson('WS2');
+      assert.equal(two.action.item, 'C-w1');
+      assert.deepEqual(two.parallel, [],
+        'one written card is left out because the running one takes a slot of two');
+    } finally {
+      live.kill('SIGTERM');
+      await once(live, 'exit');
+    }
   });
 
   it('unblocks a card when its card dependency integrates', () => {
