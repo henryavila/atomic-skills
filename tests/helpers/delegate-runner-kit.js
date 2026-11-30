@@ -597,7 +597,7 @@ function allowShortTimeout(args, env) {
   return [...args, '--allow-short-timeout'];
 }
 
-function runDelegate(args, env = {}, cwd = undefined) {
+function runDelegate(args, env = {}, cwd = undefined, input = undefined) {
   const childEnv = { ...process.env, ...env };
   for (const [key, value] of Object.entries(childEnv)) {
     if (value === undefined) delete childEnv[key];
@@ -606,6 +606,7 @@ function runDelegate(args, env = {}, cwd = undefined) {
     encoding: 'utf8',
     cwd,
     env: childEnv,
+    input,
   });
 }
 
