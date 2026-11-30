@@ -107,7 +107,8 @@ def _last_run(runs, item_id):
 
 
 def _run_state(run):
-    if run.get("machine") != local_machine():
+    machine = run.get("machine")
+    if machine and machine != local_machine():
         return "running_elsewhere"
     pid = run.get("pid")
     recorded = run.get("process_start")
