@@ -124,18 +124,21 @@ def _card_state(item, events, ctx, state_of):
     item_id = item.get("id")
     if has_item_event(events, "item_dropped", item_id):
         return "dropped"
+    last = _last_run(ctx.get("runs") or [], item_id)
+    # An unfinished run is a fact of this machine even when the branch is still
+    # at the integration ref: a runner that died left a trace and must be
+    # resumed, not read as integrated work.
+    if last and last.get("event") == "run_started":
+        return _run_state(last)
     integrated = is_integrated(ctx["home"], item, ctx.get("integration_ref"))
     if integrated and not _path_exists(ctx["home"], item.get("worktree")) \
             and not branch_exists(ctx["home"], item.get("branch")):
         return "clean"
     if integrated:
         return "integrated"
-    last = _last_run(ctx.get("runs") or [], item_id)
-    if last and last.get("event") == "run_ended":
+    if last:
         outcome = str(last.get("outcome") or "unknown")
         return OUTCOME_STATES.get(outcome, outcome)
-    if last:
-        return _run_state(last)
     if (workstream_folder(ctx["home"], ctx["ws_id"]) / "cards" / ("%s.md" % item_id)).is_file():
         return "written"
     return "draft"

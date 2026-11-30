@@ -384,6 +384,9 @@ describe('delegate.py pipeline from a workstream card', () => {
     init();
     const worktree = join(root, 'wt-resume');
     addCard('C-int', 'feat/resume', worktree);
+    // The runner died after creating the worktree but before the executor
+    // committed: the branch is still at the integration ref.
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/resume', worktree);
     const reaped = spawn(PYTHON3, ['-c', 'pass'], { stdio: 'ignore' });
     const reapedPid = reaped.pid;
     await once(reaped, 'exit');
@@ -397,7 +400,6 @@ describe('delegate.py pipeline from a workstream card', () => {
     const refused = pipeline(['--workstream', 'WS', '--item', 'C-int', '--confirmed']);
     assert.equal(refused.status, 2, refused.stderr);
     assert.match(refused.stderr, /pass --resume-interrupted/);
-    assert.equal(existsSync(worktree), false);
     assert.equal(readRuns().length, 1, 'nothing was appended');
 
     const resumed = pipeline(['--workstream', 'WS', '--item', 'C-int', '--confirmed',
