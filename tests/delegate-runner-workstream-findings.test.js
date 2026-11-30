@@ -4,8 +4,6 @@ import { execFileSync } from 'node:child_process';
 import {
   mkdirSync,
   mkdtempSync,
-  readFileSync,
-  readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -21,6 +19,7 @@ import {
   makeFakeBin,
   readLogRecords,
   runDelegate,
+  setCreatedAt,
 } from './helpers/delegate-runner-kit.js';
 
 const DELEGATE_ASSETS = join(REPO_ROOT, 'skills/shared/delegate-assets');
@@ -149,19 +148,6 @@ describe('delegate.py workstream findings left by a pipeline', () => {
       encoding: 'utf8',
       env: { ...process.env, PYTHONPATH: DELEGATE_ASSETS },
     }).trim();
-  }
-
-  function setCreatedAt(at, id = 'WS') {
-    const dir = join(repoDir, '.atomic-skills', 'workstreams', id, 'events');
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name);
-      const event = JSON.parse(readFileSync(path, 'utf8'));
-      if (event.type !== 'workstream_created') continue;
-      event.at = at;
-      writeFileSync(path, `${JSON.stringify(event, null, 2)}\n`);
-      return;
-    }
-    throw new Error(`workstream_created event not found for ${id}`);
   }
 
   function appendLog(records) {
@@ -321,7 +307,7 @@ describe('delegate.py workstream findings left by a pipeline', () => {
   it('keeps a finding written in the same second as the workstream and drops an older one', () => {
     init();
     const repo = identity(repoDir);
-    setCreatedAt('2026-03-04T05:06:07.654321+00:00');
+    setCreatedAt(repoDir, '2026-03-04T05:06:07.654321+00:00');
     const finding = (id) => ({
       id, severity: 'medium', file: 'feature.txt', line: 1, text: `text ${id}`,
     });
