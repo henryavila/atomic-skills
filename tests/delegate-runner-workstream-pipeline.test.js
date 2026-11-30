@@ -533,5 +533,7 @@ describe('delegate.py pipeline from a workstream card', () => {
     const unknownWorkstream = pipeline(['--workstream', 'NOPE', '--item', 'C1', '--confirmed']);
     assert.equal(unknownWorkstream.status, 2);
     assert.match(unknownWorkstream.stderr, /not registered/);
+    assert.match(unknownWorkstream.stderr, /^action: /m,
+      'an unknown workstream still prints the next of the open one');
   });
 });

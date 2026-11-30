@@ -10,14 +10,14 @@ from pathlib import Path
 from typing import NoReturn
 
 from delegate_lib.core import usage_error
-from delegate_lib.ws_cli import next_payload, require_slug, resolve_workstream
-from delegate_lib.ws_items import flag_name, fold_events
+from delegate_lib.ws_cli import next_payload, open_candidates, require_slug, resolve_workstream
+from delegate_lib.ws_items import ITEM_ID_RE, flag_name, fold_events
 from delegate_lib.ws_render import render_next_text
 from delegate_lib.ws_state import (
     branch_exists, compute_states, load_facts, open_deps, worktree_path,
 )
 from delegate_lib.ws_store import (
-    _git_run, _last_line, read_events, workstream_folder,
+    _git_run, _last_line, read_events, read_registry, workstream_folder,
 )
 
 FILL_OPTIONS = ("id", "task", "role", "cwd", "card", "route", "gate",
@@ -53,6 +53,19 @@ def _state_refusal(a, item, state, states, by_id):
     if state in CLOSED_CARD_STATES:
         return 'card "%s" is %s' % (item_id, state)
     return None
+
+
+def _open_next_text(slug):
+    """The next of the repository's only open workstream, for an unknown one."""
+    candidates = open_candidates(slug)
+    if len(candidates) != 1:
+        return "action: none"
+    ws_id = candidates[0]
+    home = Path((read_registry(slug, ws_id) or {}).get("home") or "")
+    events, _ = read_events(home, ws_id)
+    definition, items = fold_events(events)
+    states = compute_states(definition, items, events, load_facts(slug, home, ws_id))
+    return render_next_text(next_payload(slug, ws_id, (events, definition, items), states))
 
 
 def _expect_card(card, review_card):
@@ -105,6 +118,10 @@ def prepare_workstream_pipeline(a):
         usage_error("%s cannot be given with --workstream; the item fills it"
                     % ", ".join(given))
     slug = require_slug()
+    if ITEM_ID_RE.fullmatch(a.workstream) and not (
+            read_registry(slug, a.workstream) or {}).get("home"):
+        _refuse('workstream "%s" is not registered for this repository' % a.workstream,
+                _open_next_text(slug))
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
     events, _ = read_events(home, ws_id)
