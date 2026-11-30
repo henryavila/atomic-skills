@@ -37,6 +37,22 @@ def _created_at(events):
     return None
 
 
+def _not_before(written, created):
+    """Whether `written` is not older than `created`, at the coarser precision.
+
+    Events keep the microseconds of `isoformat()` while pipeline and run records
+    are often cut to the second. A record written in the same second as the
+    workstream must not look older only because its timestamp has fewer digits,
+    so a whole-second timestamp is compared whole-second on both sides.
+    """
+    if written is None or created is None:
+        return True
+    if written.microsecond == 0 or created.microsecond == 0:
+        written = written.replace(microsecond=0)
+        created = created.replace(microsecond=0)
+    return written >= created
+
+
 def _last_closers(records):
     """The index of the last verdict or pipeline record of each task id."""
     found = {}
@@ -54,7 +70,7 @@ def _run_ends(records, identity, created, closed):
         if record.get("kind") != "run" or record.get("repo") != identity:
             continue
         run_id, started = record.get("id"), _parse_time(record.get("started"))
-        if not run_id or started is None or (created and started < created):
+        if not run_id or started is None or not _not_before(started, created):
             continue
         key = "run:%s:%s" % (run_id, record.get("started"))
         if key in closed or closers.get(str(run_id), -1) > index:
@@ -72,7 +88,7 @@ def _finding_ends(records, identity, created, closed):
         if record.get("kind") != "pipeline" or record.get("repo") != identity or not record_id:
             continue
         written = _parse_time(record.get("at"))
-        if created and written and written < created:
+        if not _not_before(written, created):
             continue
         for finding in record.get("findings_left") or []:
             if not isinstance(finding, dict) or finding.get("severity") not in (
