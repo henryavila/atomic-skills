@@ -1,0 +1,187 @@
+"""The one next action, the cards that may start in parallel and the operator batch.
+
+The order is a data table: triage first, then a card that can advance or a due
+wait, then a card ready to start. Within a level, creation order wins.
+"""
+from pathlib import Path
+
+from delegate_lib.ws_state import (
+    ACTIVE_RUN_STATES, CLOSED_STATES, creation_times, triaged_ids,
+)
+
+CARD_ACTION_TEXT = {
+    "interrupted": "inspect the worktree and resume",
+    "gate_failed": "the gate failed: fix it and run the pipeline again",
+    "executor_failed": "the executor failed: inspect the run and run the pipeline again",
+    "no_changes": "the executor changed nothing: inspect the card and run the pipeline again",
+    "open_majors": "the review left major findings: fix them and run the pipeline again",
+    "no_reviewer": "no reviewer was available: run the pipeline again when one is",
+    "review_pending": "the review is pending: wait for it and record the verdict",
+    "paused": "the run is paused: resume it with `delegate.py resume`",
+}
+ADVANCE_STATES = frozenset(CARD_ACTION_TEXT) | frozenset({"passed", "integrated"})
+
+
+def delegate_path():
+    return str(Path(__file__).resolve().parent.parent / "delegate.py")
+
+
+def _oldest_ids(events, items, inbox, states):
+    """Untriaged message and inbox-item ids, oldest first.
+
+    An inbox item closed by any event, such as `item_dropped`, is not untriaged.
+    """
+    triaged = triaged_ids(events)
+    times = creation_times(events)
+    entries = []
+    for message in inbox:
+        message_id = message.get("id")
+        if message_id and str(message_id) not in triaged:
+            entries.append((str(message.get("at") or ""), str(message_id)))
+    for item in items:
+        item_id = item.get("id")
+        item_state = (states.get(item_id) or {}).get("state")
+        if item.get("type") == "inbox" and item_state not in CLOSED_STATES:
+            entries.append((str(times.get(item_id) or ""), str(item_id)))
+    entries.sort(key=lambda pair: (pair[0], pair[1]))
+    return [value for _, value in entries]
+
+
+def _triage_action(ids):
+    return {"item": ids[0], "actor": "agent", "kind": "triage",
+            "text": "triage: " + ", ".join(ids), "command": None}
+
+
+def _loose_action(loose):
+    """One action for every open loose end, before the inbox level."""
+    if not loose:
+        return None
+    listing = "; ".join("%s (%s)" % (entry["key"], entry["text"]) for entry in loose)
+    return {"item": loose[0]["key"], "actor": "agent", "kind": "triage_loose",
+            "text": "triage loose ends: " + listing, "command": None}
+
+
+def _advance_action(item, state):
+    item_id = item.get("id")
+    branch = item.get("branch") or ""
+    worktree = item.get("worktree") or ""
+    if state == "passed":
+        text = "integrate branch %s (pull request and merge)" % branch
+        command = None
+    elif state == "integrated":
+        text = "remove worktree %s and branch %s" % (worktree, branch)
+        command = None
+    else:
+        text = CARD_ACTION_TEXT[state]
+        command = None
+    return {"item": item_id, "actor": "agent", "kind": state, "text": text,
+            "command": command}
+
+
+def _wait_action(item, delegate):
+    text = "the wait is over: %s; close it with `workstream done`" % item.get("title")
+    command = "python3 %s workstream done %s --note \"the wait is over\"" % (
+        delegate, item.get("id"))
+    return {"item": item.get("id"), "actor": "agent", "kind": "wait_due",
+            "text": text, "command": command}
+
+
+def _first_advance(items, states, delegate):
+    for item in items:
+        state = (states.get(item.get("id")) or {}).get("state")
+        if item.get("type") == "card" and state in ADVANCE_STATES:
+            return _advance_action(item, state)
+        if item.get("type") == "wait" and state == "due":
+            return _wait_action(item, delegate)
+    return None
+
+
+def _pipeline_action(item, ws_id, delegate):
+    item_id = item.get("id")
+    command = "python3 %s pipeline --workstream %s --item %s --confirmed" % (
+        delegate, ws_id, item_id)
+    return {"item": item_id, "actor": "agent", "kind": "pipeline",
+            "text": "start %s" % item_id, "command": command}
+
+
+def _draft_action(item, delegate):
+    item_id = item.get("id")
+    return {"item": item_id, "actor": "agent", "kind": "write_card",
+            "text": "write the card of %s and attach it with `workstream card %s "
+                    "--card PATH [--review-card PATH]`" % (item_id, item_id),
+            "command": "python3 %s workstream card %s --card PATH" % (delegate, item_id)}
+
+
+def _slots(definition, items, states):
+    policy = definition.get("policy") if isinstance(definition.get("policy"), dict) else {}
+    try:
+        maximum = int(policy.get("max_parallel", 2))
+    except (TypeError, ValueError):
+        maximum = 2
+    running = sum(1 for item in items
+                  if (states.get(item.get("id")) or {}).get("state") == "running")
+    return max(0, maximum - running)
+
+
+def _parallel_candidates(items, states, definition, delegate, ws_id):
+    slots = _slots(definition, items, states)
+    actions = []
+    for item in items:
+        info = states.get(item.get("id")) or {}
+        if info.get("blocked"):
+            continue
+        state = info.get("state")
+        if state == "written":
+            if slots <= 0:
+                continue
+            slots -= 1
+            actions.append(_pipeline_action(item, ws_id, delegate))
+        elif state == "draft":
+            actions.append(_draft_action(item, delegate))
+    return actions
+
+
+def _operator_entries(items, states):
+    entries = []
+    for item in items:
+        state = (states.get(item.get("id")) or {}).get("state")
+        if item.get("type") == "decision" and state == "open":
+            entries.append({"item": item.get("id"), "kind": "decision",
+                            "title": item.get("title"),
+                            "options": list(item.get("options") or []),
+                            "recommendation": item.get("recommendation")})
+        elif item.get("type") == "operator_task" and state == "open":
+            entries.append({"item": item.get("id"), "kind": "operator_task",
+                            "title": item.get("title"), "options": [],
+                            "recommendation": None})
+    return entries
+
+
+def _idle_reason(items, states, operator):
+    if operator:
+        return "waiting for the operator: " + ", ".join(entry["item"] for entry in operator)
+    open_ids = [item.get("id") for item in items
+                if (states.get(item.get("id")) or {}).get("state") not in CLOSED_STATES]
+    if not open_ids:
+        return "all items closed: run workstream close"
+    active = [value for value in open_ids
+              if (states.get(value) or {}).get("state") in ACTIVE_RUN_STATES]
+    if active:
+        return "waiting for a running card: " + ", ".join(active)
+    return "no action for the agent: " + ", ".join(open_ids)
+
+
+def next_result(definition, items, states, ctx):
+    """The fixed-order answer of `workstream next`."""
+    delegate = delegate_path()
+    ws_id = ctx["ws_id"]
+    triage_ids = _oldest_ids(ctx["events"], items, ctx["inbox"], states)
+    parallel = _parallel_candidates(items, states, definition, delegate, ws_id)
+    action = _loose_action(ctx.get("loose_ends") or [])
+    if action is None:
+        action = _triage_action(triage_ids) if triage_ids else _first_advance(items, states, delegate)
+    if action is None and parallel:
+        action = parallel.pop(0)
+    operator = _operator_entries(items, states)
+    idle = None if action is not None else _idle_reason(items, states, operator)
+    return {"action": action, "parallel": parallel, "operator": operator, "idle": idle}

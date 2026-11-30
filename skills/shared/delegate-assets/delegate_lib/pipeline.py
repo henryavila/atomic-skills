@@ -118,6 +118,9 @@ class PipelineState:
     review_passes: object = None
     review_second_line: str = ""
     fix: object = None
+    # The workstream card this run comes from, when `--workstream` named one.
+    ws: object = None
+    run_token: object = None
 
 
 def pipeline_route_pair(a):

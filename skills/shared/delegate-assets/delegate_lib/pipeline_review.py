@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import os
 import sys
 import time
 
@@ -10,7 +11,7 @@ from delegate_lib.config import (
     CLAUDE_REVIEW, MODELS, NO_CAPACITY, OVER_MODEL_CAP, REVIEW_METHODS, REVIEW_RETRY,
 )
 from delegate_lib.core import (
-    append, git, tree_snapshot,
+    append, git, local_machine, tree_snapshot,
 )
 from delegate_lib.failures import (
     attempt_failure,
@@ -34,8 +35,11 @@ from delegate_lib.severity_data import (
     COUNTED,
 )
 from delegate_lib.slots import (
-    PausedError, check_paused, exception_reason,
+    PausedError, check_paused, exception_reason, process_identity,
 )
+from delegate_lib.ws_pipeline import prepare_pipeline
+from delegate_lib.ws_render import write_status_file
+from delegate_lib.ws_store import append_run, write_event
 
 
 def run_pipeline_review(st):
@@ -299,33 +303,87 @@ def pipeline_record(st, c, head, summary_file):
     return rec
 
 
-def cmd_pipeline(a):
-    st = build_pipeline_state(a)
+def _ws_event(st, event, **fields):
+    """Append one run event to the workstream's local log."""
+    ws = st.ws
+    append_run(ws["slug"], ws["ws_id"], event,
+               **{"item": ws["item"], "token": st.run_token, **fields})
+
+
+def _step_done(st, step):
+    if st.ws:
+        _ws_event(st, "step_done", step=step)
+
+
+def _start_run(st):
+    st.run_token = os.urandom(8).hex()
+    _ws_event(st, "run_started", pid=os.getpid(),
+              process_start=process_identity(os.getpid()), machine=local_machine(),
+              worktree=st.cwd)
+
+
+def _end_run(st, c):
+    if st.ws:
+        _ws_event(st, "run_ended", outcome=(c or {}).get("outcome") or st.outcome or "unknown")
+
+
+def _write_outcome(st, c, head):
+    """The one repository event: the workstream sees how the card ended."""
+    if st.ws:
+        write_event(Path(st.ws["home"]), st.ws["ws_id"], "run_outcome",
+                    {"item": st.ws["item"], "outcome": c["outcome"], "head": head,
+                     "findings": c["counts"]}, write_status_file)
+
+
+def run_pipeline_steps(st):
+    """Every pipeline step up to the verdict, recording the workstream steps that ran."""
     try:
         run_pipeline_executor(st)
         if st.outcome is None:
+            _step_done(st, "executor")
             run_pipeline_commit(st)
-        if st.outcome is None:
-            run_pipeline_gate(st)
-        if st.outcome is None:
-            run_pipeline_review(st)
+            if st.outcome is None:
+                _step_done(st, "commit")
+                run_pipeline_gate(st)
+                # The gate ran even when its exit is the failure this step records.
+                _step_done(st, "gate")
+                if st.outcome is None:
+                    run_pipeline_review(st)
+                    if st.outcome == "reviewed":
+                        _step_done(st, "review")
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         st.error = exception_reason(exc)
         st.outcome = "paused" if isinstance(exc, PausedError) else (
             "no_reviewer" if st.step == "review" else "gate_failed" if st.step == "gate" else "executor_failed")
     pipeline_fix_round(st)
-    c = conclude(st.outcome, st.review, st.fix)
-    head = git(st.cwd, "rev-parse", "HEAD")
-    summary_file = pipeline_summary(st, c, head)
-    record = pipeline_record(st, c, head, summary_file)
-    # The verdict goes first, so the pipeline record stays the last line of the
-    # run. A pending review has no verdict yet: review-pending writes it.
-    if c["outcome"] != "review_pending":
-        fix_gate = (st.fix or {}).get("gate") or {}
-        seen = fix_gate or {"ran": st.gate_ran, "exit": st.gate_exit, "timed_out": st.gate_timed_out}
-        append(pipeline_verdict(VerdictInput(st.task_id, c, observed_gate(seen), st.reviewer_profile,
-                                             st.fix, st.a.host)))
-    append(record)
+    if st.fix is not None and st.fix.get("state") == "reviewed":
+        _step_done(st, "fix")
+    return conclude(st.outcome, st.review, st.fix)
+
+
+def cmd_pipeline(a):
+    prepare_pipeline(a)
+    st = build_pipeline_state(a)
+    st.ws = getattr(a, "ws_context", None)
+    if st.ws:
+        _start_run(st)
+    c = None
+    try:
+        c = run_pipeline_steps(st)
+        head = git(st.cwd, "rev-parse", "HEAD")
+        summary_file = pipeline_summary(st, c, head)
+        record = pipeline_record(st, c, head, summary_file)
+        # The verdict goes first, so the pipeline record stays the last line of the
+        # run. A pending review has no verdict yet: review-pending writes it.
+        if c["outcome"] != "review_pending":
+            fix_gate = (st.fix or {}).get("gate") or {}
+            seen = fix_gate or {"ran": st.gate_ran, "exit": st.gate_exit, "timed_out": st.gate_timed_out}
+            append(pipeline_verdict(VerdictInput(st.task_id, c, observed_gate(seen), st.reviewer_profile,
+                                                 st.fix, st.a.host)))
+        append(record)
+        _write_outcome(st, c, head)
+    finally:
+        _end_run(st, c)
     if c["outcome"] == "paused":
         print("delegate: paused", file=sys.stderr)
     # An open major after the fix round is never a success.
