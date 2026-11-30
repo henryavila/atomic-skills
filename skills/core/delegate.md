@@ -204,7 +204,7 @@ Every command but `init` takes `--workstream <id>`; an unregistered id, or sever
 | `python3 {{ASSETS_PATH}}/delegate.py workstream done <item> --note <text> [--workstream <id>]` | Closes a `wait` or `operator_task`; refuses another type and an item already closed. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream drop <item> --reason <text> [--workstream <id>]` | Drops any open item; refuses an unknown item and one already closed. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream status [--workstream <id>] [--json]` | Prints every item with its state, the untriaged count and the skipped events, as JSON with `--json`; refuses a workstream that is not registered. |
-| `python3 {{ASSETS_PATH}}/delegate.py workstream next [--workstream <id>] [--json]` | Prints the one next action with its command, the cards that can start in parallel and what waits for the operator, as JSON with `--json`; same refusal as `status`. |
+| `python3 {{ASSETS_PATH}}/delegate.py workstream next [--workstream <id>] [--json]` | Prints the one next action with its command, the other actions that can run in parallel and what waits for the operator, as JSON with `--json`; same refusal as `status`. |
 | `python3 {{ASSETS_PATH}}/delegate.py workstream close [--workstream <id>]` | Closes the workstream; exits 1 and names them while an item is open or an inbox message is untriaged. |
 
 Item types:
@@ -223,7 +223,7 @@ Card states:
 - `running_elsewhere`: a run on another machine is in progress.
 - `interrupted`: a run started and no live process is left.
 - `passed`: the last run ended `reviewed` or `fixed`.
-- `gate_failed`, `executor_failed`, `no_changes`, `open_majors`, `no_reviewer`, `review_pending`, `paused`, `unknown`: the last run ended with that outcome.
+- `gate_failed`, `executor_failed`, `no_changes`, `open_majors`, `no_reviewer`, `review_pending`, `paused`, `fix_failed`, `no_executor`, `unknown`: the last run ended with that outcome.
 - `integrated`: on the integration ref, and the worktree or branch still exists.
 - `clean`: on the integration ref, with no worktree and no branch left.
 - `dropped`: dropped with `workstream drop`.
