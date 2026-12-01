@@ -159,14 +159,15 @@ else
 fi
 `);
     chmodSync(join(fastBin, 'ps'), 0o755);
-    const res = runDelegate(runArgs('CPU', ['--idle-timeout', '1']),
+    // Linux `ps` reports whole CPU seconds, so the reading only grows once per second.
+    const res = runDelegate(runArgs('CPU', ['--idle-timeout', '3']),
       { ...baseEnv, PATH: `${fastBin}:${baseEnv.PATH}`,
-        FAKE_BUSY_CPU: '3', FAKE_BUSY_CPU_WORKERS: '2',
+        FAKE_BUSY_CPU: '6', FAKE_BUSY_CPU_WORKERS: '2',
         DELEGATE_PROGRESS_POLL_S: '0.1' });
     const [rec] = readLogRecords(atomicHome);
     assert.equal(res.status, 0, res.stderr);
     assert.equal(rec.failure, 'none', JSON.stringify(rec));
-    assert.ok(rec.duration_s >= 2, JSON.stringify(rec));
+    assert.ok(rec.duration_s >= 4, JSON.stringify(rec));
   });
 
   it('still stops a silent executor that sleeps as stalled', () => {
