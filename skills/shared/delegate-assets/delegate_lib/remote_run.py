@@ -18,7 +18,8 @@ from delegate_lib.core import (
 )
 from delegate_lib.remote_disk import check_remote_disk, remote_gc_generation
 from delegate_lib.failures import (
-    FailureInput, agy_denied_permission, classify_failure, review_severity_fields,
+    FailureInput, agy_denied_permission, classify_failure, error_exit_fields,
+    review_severity_fields,
 )
 from delegate_lib.process import (
     ParentGone, ProgressWatch,
@@ -699,6 +700,8 @@ def _remote_run_record(run, meta, outcome):
             f"check `remote-runner runs --host {request.host}` on the host")
     variant = model_variant(request.model, request.role)
     method = review_method(request.family, request.role, request.review_method)
+    exit_fields = (error_exit_fields(outcome.remote_exit, request.stdout, request.stderr)
+                   if outcome.failure == "error" else {})
     rec = {
         "kind": "run", "id": request.task_id, "project": request.project,
         "task": request.task, "role": request.role, "executor": request.executor,
@@ -707,6 +710,7 @@ def _remote_run_record(run, meta, outcome):
         "family": request.family,
         "user_confirmed": bool(request.confirmed), "started": run.started,
         "duration_s": _remote_duration_s(run), "exit_code": outcome.remote_exit,
+        **exit_fields,
         "timed_out": run.timed_out, "completed": now().isoformat(timespec="microseconds"),
         "wait_s": round(run.run_s if run.remote_code == 74 else 0, 3),
         "failure": outcome.failure, "peak": run.peak, "base": run.sent[:10],
