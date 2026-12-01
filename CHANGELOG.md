@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The route warning no longer offers the Claude reviewer when its login is refused.** It prints the login help instead.
+
 ## [2.6.0] - 2026-12-01
 
 ### Added

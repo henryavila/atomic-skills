@@ -415,4 +415,20 @@ print(json.dumps(d.child_environment("codex", env, {"PWD": "/policy", "OLDPWD": 
     assert.equal(out.profiles['claude-review'].login, 'claude.ai (max)');
     assert.doesNotMatch(profiles.stdout.split('claude-review |')[1], /implement/);
   });
+
+  it('the route warning does not offer claude-review while its login is refused', () => {
+    const logDir = join(atomicHome, 'delegate');
+    mkdirSync(logDir, { recursive: true });
+    const completed = new Date(Date.now() - 60000).toISOString().replace('Z', '+00:00');
+    const limit = (executor, model) => JSON.stringify({ kind: 'run', id: 'OLD', role: 'review', executor, model,
+      completed, started: completed, duration_s: 1, failure: 'provider_limit' });
+    writeFileSync(join(logDir, 'runs.jsonl'),
+      [limit('codex', 'gpt-6.1-sol'), limit('agy', 'gemini-4-hydrogen-xhigh'),
+        limit('agy', 'claude-sonnet-5-5-medium'), limit('agy', 'gemini-4-argon-high'),
+        limit('opencode', 'opencode-go/muse-spark-1.3-contributor')].join('\n') + '\n');
+    const out = JSON.parse(runDelegate(['route', '--role', 'implement', '--json'],
+      env({ FAKE_AUTH_STATUS: '{"loggedIn": false}' })).stdout);
+    assert.doesNotMatch(out.warnings[0], /can review with the operator's yes/);
+    assert.match(out.warnings[0], /auth login --claudeai/);
+  });
 });
