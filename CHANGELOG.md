@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **When no reviewer of another family can run, `route` and the pipeline now
+  say why:** same family only, not installed, cooling until a time, or refused
+  login.
 - **Codex is the first reviewer of Flash work, and Muse Spark is the last.** On a
   measured diff with a race, Muse reported it in none of six reviews and Codex
   in its one run. Muse still reviews when the others are out of quota.
@@ -59,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error, and `panel status` reports a running job as running.
 - **A local executor starts in the `--cwd` directory.** It used to open in the
   folder the runner was launched from when that was another worktree.
+- **A run that ends by a signal or with no output now says so in its record and
+  summary instead of a bare `error`.**
 - **The progress panel reports a dead watch instead of a healthy one.** `panel
   install` picks an interpreter launchd can start and confirms both jobs are
   running; `panel status` names a failed job, stale data or an unresponsive panel.

@@ -620,7 +620,7 @@ finally:
       const res = runDelegate(pipelineArgs(extra), steps(configs));
       assert.equal(res.status, 1, res.stderr);
       const rec = readLogRecords(atomicHome).at(-1);
-      const reason = mode === 'same family' ? /no reviewer outside the executor family.*flash-review/ :
+      const reason = mode === 'same family' ? /no reviewer of another family in the route \(flash-review\)/ :
         mode === 'executor quota' ? /every executor route hit provider_limit.*flash.*codex/ :
         /every reviewer route hit provider_limit.*codex-review.*agy-review/;
       assert.match(rec.error, reason);
