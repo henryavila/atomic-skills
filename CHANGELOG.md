@@ -68,6 +68,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   install` picks an interpreter launchd can start and confirms both jobs are
   running; `panel status` names a failed job, stale data or an unresponsive panel.
 
+### Security
+
+- **The dev toolchain no longer resolves a cross-spawn version with a critical
+  advisory.**
+
 ## [2.6.0] - 2026-11-29
 
 ### Added
