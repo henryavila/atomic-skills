@@ -35,6 +35,14 @@ const AGY_DENIED = 'jetski: no output produced — a tool required the "command"
 const REVIEW_CHECKS = execFileSync(PYTHON3, ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); '
   + 'from delegate_lib.config import REVIEW_CHECKS; sys.stdout.write(REVIEW_CHECKS)',
   join(REPO_ROOT, 'skills/shared/delegate-assets')], { encoding: 'utf8' });
+// Signal 16 is SIGURG on macOS and SIGSTKFLT on Linux: ask the host's Python,
+// the interpreter the tests already use, instead of hard-coding the name.
+const SIGNAL_16 = execFileSync(PYTHON3, ['-c', 'import signal; print(signal.Signals(16).name)'],
+  { encoding: 'utf8' }).trim();
+const SIGNAL_16_HINT = `killed by ${SIGNAL_16} (16)`;
+// POSIX sh accepts a signal number in trap, so this works under bash and dash
+// even though each names signal 16 differently.
+const KILL_16 = "trap 'exit 144' 16\nkill -16 $$";
 
 describe('delegate.py runner', () => {
   let root;
@@ -602,25 +610,25 @@ spec.loader.exec_module(d)
     assert.equal(rec.signal, 'SIGTERM');
     assert.equal(rec.exit_hint, 'killed by SIGTERM (15)');
   });
-  it('records SIGURG and its exit hint for the 128+16 a shell wrapper reports', () => {
+  it(`records ${SIGNAL_16} and its exit hint for the 128+16 a shell wrapper reports`, () => {
     // macOS ignores SIGURG by default, so the wrapper traps it and exits 144,
     // the code the bug left behind: kill -16 $$ is still the signal sent.
-    writeFakeShell("trap 'exit 144' URG\nkill -16 $$");
+    writeFakeShell(KILL_16);
     const res = runCodexImplement();
     assert.equal(res.status, 1, res.stderr);
     const [rec] = readLogRecords(atomicHome);
     assert.equal(rec.failure, 'error');
-    assert.equal(rec.signal, 'SIGURG');
-    assert.equal(rec.exit_hint, 'killed by SIGURG (16)');
+    assert.equal(rec.signal, SIGNAL_16);
+    assert.equal(rec.exit_hint, SIGNAL_16_HINT);
   });
-  it('records SIGURG and its exit hint for a plain exit 144', () => {
+  it(`records ${SIGNAL_16} and its exit hint for a plain exit 144`, () => {
     writeFakeShell('exit 144');
     const res = runCodexImplement();
     assert.equal(res.status, 1, res.stderr);
     const [rec] = readLogRecords(atomicHome);
     assert.equal(rec.failure, 'error');
-    assert.equal(rec.signal, 'SIGURG');
-    assert.equal(rec.exit_hint, 'killed by SIGURG (16)');
+    assert.equal(rec.signal, SIGNAL_16);
+    assert.equal(rec.exit_hint, SIGNAL_16_HINT);
   });
   it('records the no-output hint for an error that printed nothing', () => {
     writeFakeShell('exit 3');
@@ -641,7 +649,7 @@ for code, expected in ((-15, 15), (143, 15), (144, 16), (1, None), (128, None), 
     assert.equal(res.status, 0, res.stderr);
   });
   for (const [label, body, hint] of [
-    ['a signal', "trap 'exit 144' URG\nkill -16 $$", 'killed by SIGURG (16)'],
+    ['a signal', KILL_16, SIGNAL_16_HINT],
     ['no output', 'exit 3', 'no output from the executor'],
   ]) {
     it(`the pipeline summary prints the ${label} hint after the failed run`, () => {
