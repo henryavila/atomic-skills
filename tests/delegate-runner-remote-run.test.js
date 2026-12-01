@@ -832,6 +832,15 @@ print(d.process_identity(${Number(pid)}))
     for (const rec of records) assert.equal(rec.machine, 'devbox', JSON.stringify(rec));
   });
 
+  it('records the signal that killed a --host executor, as a local run does', () => {
+    const killed = runDelegate(runArgs(), remoteEnv({ FAKE_EXIT: '137' }));
+    assert.equal(killed.status, 1, killed.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.failure, 'error');
+    assert.equal(rec.signal, 'SIGKILL');
+    assert.equal(rec.exit_hint, 'killed by SIGKILL (9)');
+  });
+
   it('removes the active file of a --host run stopped by a signal', async () => {
     const ready = join(root, 'ready');
     const release = join(root, 'release');
