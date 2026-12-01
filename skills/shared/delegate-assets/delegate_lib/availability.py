@@ -362,9 +362,13 @@ def review_warning(profile, avail):
     reviewers = REVIEW_ROUTES[family]
     if any(usable(r, avail) for r in reviewers if MODELS[r][2] != family):
         return None
-    code, reason = no_reviewer_reason(family, reviewers, avail)
-    fallback = (f"; {CLAUDE_REVIEW} can review with the operator's yes (--allow-claude-review)"
-                if usable(CLAUDE_REVIEW, avail) and "refused" not in code else "")
+    _, reason = no_reviewer_reason(family, reviewers, avail)
+    fallback = ""
+    if usable(CLAUDE_REVIEW, avail):
+        state, detail = claude_login()
+        problem = claude_login_problem(state, detail)
+        fallback = ("; " + claude_login_help(problem) if problem else
+                    f"; {CLAUDE_REVIEW} can review with the operator's yes (--allow-claude-review)")
     return f"{profile}: {reason}{fallback}"
 
 
