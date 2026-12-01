@@ -55,6 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A local executor starts in the `--cwd` directory.** It used to open in the
   folder the runner was launched from when that was another worktree.
+- **A run that ends by a signal or with no output now says so in its record and
+  summary instead of a bare `error`.**
 - **The progress panel reports a dead watch instead of a healthy one.** `panel
   install` picks an interpreter launchd can start and confirms both jobs are
   running; `panel status` names a failed job, stale data or an unresponsive panel.

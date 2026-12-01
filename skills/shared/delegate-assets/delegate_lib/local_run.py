@@ -21,7 +21,7 @@ from delegate_lib.core import (
 )
 from delegate_lib.failures import (
     FailureInput, agy_denied_permission, check_claude_login, child_environment, classify_failure,
-    claude_login_help, claude_login_missing, review_severity_fields,
+    claude_login_help, claude_login_missing, error_exit_fields, review_severity_fields,
 )
 from delegate_lib.outside import (
     outside_changes, outside_snapshot,
@@ -258,6 +258,8 @@ def _local_run_record(task, role, run, outcome, outside=None):
     setup, identity, options = run.setup, run.setup.identity, run.setup.options
     variant = model_variant(identity.model, role)
     method = review_method(identity.family, role, options.review_method)
+    exit_fields = (error_exit_fields(run.p.returncode, setup.stdout, setup.stderr)
+                   if outcome.failure == "error" else {})
     rec = {
         "kind": "run", "id": setup.task_id, "project": setup.project,
         "task": task, "role": role, "executor": identity.executor, "model": identity.model,
@@ -268,6 +270,7 @@ def _local_run_record(task, role, run, outcome, outside=None):
         "exit_code": run.p.returncode, "timed_out": run.timed_out,
         "completed": now().isoformat(timespec="microseconds"),
         "wait_s": round(run.wait_duration_s, 3), "failure": outcome.failure,
+        **exit_fields,
         "peak": run.peak, "base": run.head0[:10], "head": outcome.head1[:10],
         "commits": int(outcome.commits) if outcome.commits.isdigit() else 0,
         "files_changed": len([f for f in outcome.files.splitlines() if f]),

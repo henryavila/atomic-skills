@@ -578,6 +578,88 @@ spec.loader.exec_module(d)
     assert.equal(errRec.failure, 'error');
   });
 
+  function writeFakeShell(body) {
+    writeFileSync(fakePaths.codex, `#!/bin/sh\n${body}\n`);
+    chmodSync(fakePaths.codex, 0o755);
+  }
+  function runCodexImplement() {
+    return runDelegate(
+      [
+        'run', '--id', 'T-EXIT', '--task', 'how the executor ended',
+        '--role', 'implement', '--profile', 'codex',
+        '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
+      ],
+      baseEnv,
+    );
+  }
+  it('records the signal and exit hint when the executor dies by one', () => {
+    // A child killed by a signal reaches Python as a negative return code.
+    writeFakeShell("exec sh -c 'kill -15 $$'");
+    const res = runCodexImplement();
+    assert.equal(res.status, 1, res.stderr);
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(rec.failure, 'error');
+    assert.equal(rec.signal, 'SIGTERM');
+    assert.equal(rec.exit_hint, 'killed by SIGTERM (15)');
+  });
+  it('records SIGURG and its exit hint for the 128+16 a shell wrapper reports', () => {
+    // macOS ignores SIGURG by default, so the wrapper traps it and exits 144,
+    // the code the bug left behind: kill -16 $$ is still the signal sent.
+    writeFakeShell("trap 'exit 144' URG\nkill -16 $$");
+    const res = runCodexImplement();
+    assert.equal(res.status, 1, res.stderr);
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(rec.failure, 'error');
+    assert.equal(rec.signal, 'SIGURG');
+    assert.equal(rec.exit_hint, 'killed by SIGURG (16)');
+  });
+  it('records SIGURG and its exit hint for a plain exit 144', () => {
+    writeFakeShell('exit 144');
+    const res = runCodexImplement();
+    assert.equal(res.status, 1, res.stderr);
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(rec.failure, 'error');
+    assert.equal(rec.signal, 'SIGURG');
+    assert.equal(rec.exit_hint, 'killed by SIGURG (16)');
+  });
+  it('records the no-output hint for an error that printed nothing', () => {
+    writeFakeShell('exit 3');
+    const res = runCodexImplement();
+    assert.equal(res.status, 1, res.stderr);
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(rec.failure, 'error');
+    assert.equal('signal' in rec, false);
+    assert.equal(rec.exit_hint, 'no output from the executor');
+  });
+  it('exit_signal names only signals, not ordinary exits or an out-of-range code', () => {
+    const res = pythonHarness(`
+from delegate_lib.failures import exit_signal
+for code, expected in ((-15, 15), (143, 15), (144, 16), (1, None), (128, None), (300, None)):
+    got = exit_signal(code)
+    assert got == expected, (code, got, expected)
+`);
+    assert.equal(res.status, 0, res.stderr);
+  });
+  for (const [label, body, hint] of [
+    ['a signal', "trap 'exit 144' URG\nkill -16 $$", 'killed by SIGURG (16)'],
+    ['no output', 'exit 3', 'no output from the executor'],
+  ]) {
+    it(`the pipeline summary prints the ${label} hint after the failed run`, () => {
+      writeFakeShell(body);
+      const res = runDelegate(
+        [
+          'pipeline', '--id', 'R1', '--task', 'summary hint', '--role', 'implement',
+          '--cwd', repoDir, '--card', cardPath, '--route', 'codex', '--gate', 'true',
+          '--review-card', reviewCardPath, '--review-route', 'agy-review',
+          '--out', outDir, '--confirmed',
+        ],
+        baseEnv,
+      );
+      assert.equal(res.status, 1, res.stdout + res.stderr);
+      assert.ok(summary().includes(hint), summary());
+    });
+  }
+
   it('records failure=review_wrote and exits 1 when a review writes a file, and none/0 when clean', () => {
     const cleanRes = runDelegate(
       [

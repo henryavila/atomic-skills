@@ -3,6 +3,7 @@ import dataclasses
 import getpass
 import json
 import os
+import signal
 import socket
 import subprocess
 
@@ -181,11 +182,58 @@ def review_severity_fields(review_output):
     return fields
 
 
+def exit_signal(code):
+    """The signal number that ended a process, or None for an ordinary exit.
+
+    Python reports a child killed by a signal as a negative return code; a shell
+    wrapper reports 128+N instead. Codes 1..128 are ordinary exits, and 129..192
+    are the signals a wrapper can name.
+    """
+    if not isinstance(code, int):
+        return None
+    if code < 0:
+        return -code
+    if 129 <= code <= 128 + 64:
+        return code - 128
+    return None
+
+
+def signal_name(number):
+    """The name of a signal number: SIGURG, or `signal N` when it has none."""
+    try:
+        return signal.Signals(number).name
+    except ValueError:
+        return f"signal {number}"
+
+
+def error_exit_fields(code, stdout, stderr):
+    """The fields an `error` run records to say how the executor ended: its
+    signal and a hint, or that it printed nothing at all."""
+    number = exit_signal(code)
+    if number is not None:
+        name = signal_name(number)
+        return {"signal": name, "exit_hint": f"killed by {name} ({number})"}
+    if not output_size(stdout) and not output_size(stderr):
+        return {"exit_hint": "no output from the executor"}
+    return {}
+
+
+def output_size(path):
+    try:
+        return Path(path).stat().st_size
+    except (OSError, TypeError, ValueError):
+        return 0
+
+
 def attempt_failure(rec):
-    """The failure of an attempt as a summary names it, with its CLI version."""
+    """The failure of an attempt as a summary names it, with its CLI version and
+    the exit hint that explains how it ended."""
+    failure = rec["failure"]
     if rec.get("cli_version"):
-        return f"{rec['failure']} (opencode {rec['cli_version']})"
-    return rec["failure"]
+        failure = f"{failure} (opencode {rec['cli_version']})"
+    if rec.get("exit_hint"):
+        failure = f"{failure} ({rec['exit_hint']})"
+    return failure
 
 
 def classify_failure(input):
