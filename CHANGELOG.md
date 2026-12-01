@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **When no reviewer of another family can run, `route` and the pipeline now
+  say why:** same family only, not installed, cooling until a time, or refused
+  login.
 - **Codex is the first reviewer of Flash work, and Muse Spark is the last.** On a
   measured diff with a race, Muse reported it in none of six reviews and Codex
   in its one run. Muse still reviews when the others are out of quota.

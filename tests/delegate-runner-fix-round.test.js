@@ -312,6 +312,21 @@ describe('delegate.py fix round and pipeline verdict', () => {
       assert.equal(existsSync(join(atomicHome, 'delegate', 'pending')), false, 'a follow-up review is never pending');
     });
 
+    it('says why no reviewer of another family can read the fix', () => {
+      const LIMIT = { FAKE_EXIT: '1', FAKE_STDERR: 'ERROR: usage limit reached. Resets in 2h0m0s.\n' };
+      // Codex writes the fix, so codex-review is of an author family; flash-review
+      // is of the family that wrote the first version. No reviewer is left.
+      const res = runDelegate(
+        pipelineArgs(['--route', 'flash,codex', '--review-route', 'codex-review']),
+        steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, review(WITH_MAJOR), LIMIT, { FAKE_COMMIT_FILE: 'fix.txt' }]),
+      );
+      assert.equal(res.status, 1, res.stderr);
+      const rec = pipeRec();
+      assert.equal(rec.fix_round.state, 'not_reviewed');
+      assert.match(rec.fix_round.error,
+        /^no reviewer of another family in the route \(codex-review\)$/);
+    });
+
     it('names the OpenCode version when a V1 reviewer exhausts the follow-up route', () => {
       // Codex runs and fixes, so only opencode reviewers are left outside the
       // author's family. agy-review is out of quota; flash-review is a V1 CLI

@@ -1191,6 +1191,63 @@ spec.loader.exec_module(d)
     assert.equal(pipeRec.outcome, 'no_reviewer');
   });
 
+  it('pipeline says the reviewers of another family are cooling, then leaves it pending', () => {
+    const logDir = join(atomicHome, 'delegate');
+    mkdirSync(logDir, { recursive: true });
+    const completed = new Date(Date.now() - 60000).toISOString().replace('Z', '+00:00');
+    writeFileSync(join(logDir, 'runs.jsonl'), JSON.stringify({
+      kind: 'run', id: 'OLD', role: 'review', executor: 'codex', model: 'gpt-6.1-sol',
+      completed, started: completed, duration_s: 1, failure: 'provider_limit',
+    }) + '\n');
+
+    const res = runDelegate(
+      pipelineArgs(['--review-route', 'codex-review']),
+      steps([{ FAKE_COMMIT_FILE: 'feat.txt', FAKE_EXIT: '0' }]),
+    );
+
+    assert.equal(res.status, 1, res.stderr);
+    const pipeRec = readLogRecords(atomicHome).at(-1);
+    assert.equal(pipeRec.outcome, 'review_pending');
+    assert.match(pipeRec.error, /^reviewers of another family cooling: codex-review until \S+/);
+    assert.ok(summary().includes(`- stopped at review: ${pipeRec.error}`));
+  });
+
+  it('review_warning says when the route holds only the author family', () => {
+    const res = pythonHarness(`
+from delegate_lib import availability as av
+av.REVIEW_ROUTES['deepseek'] = ['flash-review']
+avail = av.availability()
+print(av.review_warning('flash', avail))
+code, text = av.no_reviewer_reason('deepseek', ['flash-review'], avail)
+print(code)
+print(text)
+`);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout,
+      /^flash: no reviewer of another family in the route \(flash-review\)/m);
+    assert.match(res.stdout, /^only_same_family$/m);
+    assert.match(res.stdout, /^no reviewer of another family in the route \(flash-review\)$/m);
+  });
+
+  it('review_warning joins the missing CLIs and a refused Claude login', () => {
+    const fakes = makeFakeBin(join(root, 'refusal'), ['opencode', 'claude']);
+    const res = pythonHarness(`
+from delegate_lib import availability as av
+avail = av.availability()
+code, text = av.no_reviewer_reason('deepseek', ['codex-review', 'claude-review'], avail)
+print(code)
+print(text)
+`, {
+      PATH: `${fakes.binDir}:/usr/bin:/bin`,
+      DELEGATE_NO_FALLBACK_PATHS: '1',
+      FAKE_AUTH_STATUS: '{"loggedIn": true, "authMethod": "console"}',
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /^cli_missing; refused$/m);
+    assert.match(res.stdout,
+      /^reviewers of another family not installed: codex; claude-review cannot run: the local login is "console", not a claude\.ai subscription\./m);
+  });
+
   it('pipeline replaces {{DIFF_RANGE}} in the reviewer card', () => {
     writeFileSync(
       join(seqDir, 'step_0.json'),

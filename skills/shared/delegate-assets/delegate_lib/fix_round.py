@@ -3,6 +3,9 @@ import dataclasses
 import subprocess
 import time
 
+from delegate_lib.availability import (
+    availability, no_reviewer_reason,
+)
 from delegate_lib.config import (
     EXECUTOR_SENTENCE, MAJOR_VERDICT_RE, MODELS, REVIEWER_SENTENCE, REVIEW_RETRY,
 )
@@ -314,6 +317,11 @@ def _run_fix_review(fix, request, run_step, review):
         else:
             fix.update(state="not_reviewed", error=rec["failure"])
         return
-    fix.update(state="not_reviewed", error="follow-up review route exhausted: " + ", ".join(
-        f"{r['profile']} ({attempt_failure(r)})" for r in tried) if tried
-        else "no reviewer outside the families of the authors")
+    route = list(dict.fromkeys([request.first_reviewer, *request.review_route]))
+    if tried:
+        error = "follow-up review route exhausted: " + ", ".join(
+            f"{r['profile']} ({attempt_failure(r)})" for r in tried)
+    else:
+        authors = {MODELS[request.executor_profile][2], review.family}
+        _, error = no_reviewer_reason(authors, route, availability())
+    fix.update(state="not_reviewed", error=error)

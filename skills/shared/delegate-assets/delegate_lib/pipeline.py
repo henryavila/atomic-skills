@@ -6,7 +6,7 @@ import tempfile
 import time
 
 from delegate_lib.availability import (
-    availability, order_route, run_output_paths, usable,
+    availability, no_reviewer_reason, order_route, run_output_paths, usable,
 )
 from delegate_lib.config import (
     ATTRIBUTION, CLAUDE_REVIEW, HOME, MODELS, PENDING,
@@ -355,8 +355,13 @@ def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
 def review_exhausted_error(tried, skipped, cooling=()):
     """Why no reviewer read the work, from the attempts and the cooling reviewers."""
     if not tried:
-        error = ("every reviewer route is cooling down" if cooling
-                 else "no reviewer outside the executor family")
+        if cooling:
+            _, error = no_reviewer_reason(
+                (), [entry["profile"] for entry in cooling], availability())
+        elif skipped:
+            _, error = no_reviewer_reason(MODELS[skipped[0]][2], skipped, availability())
+        else:
+            error = "no reviewer of another family usable now"
     elif all(rec["failure"] == "provider_limit" for rec in tried):
         error = "every reviewer route hit provider_limit: " + ", ".join(rec["profile"] for rec in tried)
     else:
