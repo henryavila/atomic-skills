@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.1] - 2026-12-01
+
 ### Fixed
 
 - A `--host` run killed by a signal now records which signal, as a local run does.
@@ -578,7 +580,8 @@ before the paid codex pass, and so codex sees a CLEANED artifact without
 anchoring on local findings (reverse order would let self-preference bias
 contaminate the cross-model invariant).
 
-[Unreleased]: https://github.com/henryavila/atomic-skills/compare/v2.6.0...HEAD
+[Unreleased]: https://github.com/henryavila/atomic-skills/compare/v2.6.1...HEAD
+[2.6.1]: https://github.com/henryavila/atomic-skills/releases/tag/v2.6.1
 [2.6.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.6.0
 [2.5.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.5.0
 [2.4.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.4.0
