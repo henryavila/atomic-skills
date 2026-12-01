@@ -126,6 +126,28 @@ def cooldown_s(executor):
     return DEFAULT_COOLDOWN_S
 
 
+def cpu_count():
+    """The core count `route` and `status` compare the local runs against.
+
+    `DELEGATE_CPU_COUNT` wins when it is a positive integer; anything else is
+    ignored in favour of the platform's count, which may be unknown (None).
+    """
+    override = os.environ.get("DELEGATE_CPU_COUNT", "")
+    try:
+        cores = int(override)
+    except (TypeError, ValueError):
+        cores = 0
+    return cores if cores > 0 else os.cpu_count()
+
+
+def oversubscription_warning(local_runs, cores):
+    """The one line shown when more local executors run than the machine has cores."""
+    if cores is not None and local_runs > cores:
+        return (f"warning: {local_runs} executors running on {cores} cores; "
+                "slow test suites may hit the idle limit (--idle-timeout)")
+    return None
+
+
 def run_end(rec):
     """When a run record ended, as an aware UTC time, or None."""
     raw = rec.get("completed") or rec.get("started")
@@ -352,6 +374,7 @@ def cmd_route(a):
     route = order_route(executor_route(a.role, a.open_design), avail)
     review_routes = {family: order_route(profiles, avail) for family, profiles in REVIEW_ROUTES.items()}
     warnings = [w for w in (review_warning(p, avail) for p in route) if w]
+    load_warning = oversubscription_warning(len(get_active_slots()), cpu_count())
     if warnings and avail[CLAUDE_REVIEW]["found"]:
         # Claude is the way out of that warning, so say now whether it can run.
         state, detail = claude_login()
@@ -370,6 +393,8 @@ def cmd_route(a):
         print(json.dumps(payload, indent=2))
         return
     print("route: " + ",".join(route))
+    if load_warning:
+        print(load_warning)
     if bad_names:
         print(f"incompatible: {', '.join(bad_names)} (opencode {bad_version}) "
               f"— {incompatible_message(bad_version)}")

@@ -35,6 +35,49 @@ def group_alive(pgid):
         return True
 
 
+PS_TIME_RE = re.compile(r"^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$")
+
+
+def parse_cpu_time(text):
+    """Seconds from a `ps` TIME field: [[dd-]hh:]mm:ss[.ff]."""
+    match = PS_TIME_RE.match(str(text).strip())
+    if not match:
+        raise ValueError(f"invalid ps time {text!r}")
+    days, hours, minutes, seconds = match.groups()
+    return (int(days or 0) * 86400 + int(hours or 0) * 3600
+            + int(minutes) * 60 + float(seconds))
+
+
+def group_cpu_seconds(pgid):
+    """The CPU time (user+sys) spent by every process in a group, or None.
+
+    `ps` is the portable reading on macOS and Linux. A missing `ps` or any
+    failure leaves the caller with its other progress signs.
+    """
+    if not pgid or pgid <= 0:
+        return None
+    try:
+        result = subprocess.run(
+            ["ps", "-o", "pgid=,time=", "-A"],
+            capture_output=True, text=True, timeout=ORPHAN_PS_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    total = 0.0
+    for line in result.stdout.splitlines():
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        try:
+            if int(parts[0]) != pgid:
+                continue
+            total += parse_cpu_time(parts[1])
+        except (TypeError, ValueError):
+            continue
+    return total
+
+
 def child_exited(pid):
     """Non-reaping ownership/exit probe; ECHILD means the PID is no longer ours."""
     if hasattr(os, "waitid"):
@@ -97,11 +140,12 @@ class ProgressWatch:
 
     Progress is any change in: the size of the captured stdout or stderr (and of
     Antigravity's own log, since it prints only at the end of a turn), the branch
-    HEAD, or the working tree (the `git status` entries and the size and
-    modification time of each listed path). A run with no local tree to read (a
-    `--host` run) passes `cwd` None and watches only the files it names. The
-    check runs at a modest interval; `idle_timeout` 0 keeps the bookkeeping for
-    `status` and never stops the run.
+    HEAD, the working tree (the `git status` entries and the size and
+    modification time of each listed path), or at least one CPU-second spent by
+    the executor's process group since the last progress. A run with no local
+    tree to read (a `--host` run) passes `cwd` None and watches only the files it
+    names. The check runs at a modest interval; `idle_timeout` 0 keeps the
+    bookkeeping for `status` and never stops the run.
     """
 
     def __init__(self, cwd, files, idle_timeout, slot_file=None, slot_data=None):
@@ -112,6 +156,13 @@ class ProgressWatch:
         self.last = time.monotonic()
         self.next_check = self.last
         self.signature = self._signature()
+        self.pgid = None
+        self.cpu = None
+
+    def track_group(self, pgid):
+        """Count the CPU time of this process group as a progress sign."""
+        self.pgid = pgid
+        self.cpu = group_cpu_seconds(pgid) if pgid else None
 
     def _signature(self):
         sizes = []
@@ -150,10 +201,21 @@ class ProgressWatch:
             return False
         self.next_check = moment + self.interval
         signature = self._signature()
+        cpu = group_cpu_seconds(self.pgid) if self.pgid else None
         if signature != self.signature:
             self.signature, self.last = signature, moment
+            if cpu is not None:
+                self.cpu = cpu
             self._publish()
             return False
+        if cpu is not None:
+            if self.cpu is not None and cpu >= self.cpu + 1.0:
+                self.cpu, self.last = cpu, moment
+                self._publish()
+                return False
+            # A lower reading is a restarted group, not negative progress.
+            if self.cpu is None or cpu < self.cpu:
+                self.cpu = cpu
         return self.idle_timeout > 0 and moment - self.last >= self.idle_timeout
 
     def _publish(self):

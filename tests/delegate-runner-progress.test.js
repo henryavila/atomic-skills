@@ -126,6 +126,67 @@ describe('delegate.py progress limit and resume', () => {
     assert.equal(rec.checkpoint, undefined);
   });
 
+  it('counts the CPU time of the executor group as progress', () => {
+    // The watch reads the group CPU with `ps`. A heavily loaded host may give
+    // the fake less than one CPU-second per wall second, so this wrapper
+    // reports the same real CPU time scaled up: the rule under test is that a
+    // growing reading resets the idle clock, not the host's spare capacity.
+    const fastBin = join(root, 'fast-ps-bin');
+    mkdirSync(fastBin, { recursive: true });
+    const realPs = execFileSync('/bin/sh', ['-c', 'command -v ps'], { encoding: 'utf8' }).trim();
+    writeFileSync(join(fastBin, 'ps'), `#!/bin/sh
+if [ "$1" = "-o" ] && [ "$2" = "pgid=,time=" ] && [ "$3" = "-A" ]; then
+  ${JSON.stringify(realPs)} -o pgid=,time= -A | awk '
+    function secs(t,   d,h,m,s,a,b,n) {
+      d = 0; h = 0
+      if (index(t, "-") > 0) { split(t, a, "-"); d = a[1]; t = a[2] }
+      n = split(t, b, ":")
+      if (n == 3) { h = b[1]; m = b[2]; s = b[3] } else { m = b[1]; s = b[2] }
+      return d * 86400 + h * 3600 + m * 60 + s
+    }
+    function fmt(x,   d,h,m,s) {
+      d = int(x / 86400); x -= d * 86400
+      h = int(x / 3600); x -= h * 3600
+      m = int(x / 60); s = x - m * 60
+      if (d > 0) return sprintf("%d-%02d:%02d:%05.2f", d, h, m, s)
+      if (h > 0) return sprintf("%02d:%02d:%05.2f", h, m, s)
+      return sprintf("%02d:%05.2f", m, s)
+    }
+    { printf "%s %s\\n", $1, fmt(secs($2) * 1000) }
+  '
+else
+  exec ${JSON.stringify(realPs)} "$@"
+fi
+`);
+    chmodSync(join(fastBin, 'ps'), 0o755);
+    const res = runDelegate(runArgs('CPU', ['--idle-timeout', '1']),
+      { ...baseEnv, PATH: `${fastBin}:${baseEnv.PATH}`,
+        FAKE_BUSY_CPU: '3', FAKE_BUSY_CPU_WORKERS: '2',
+        DELEGATE_PROGRESS_POLL_S: '0.1' });
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(rec.failure, 'none', JSON.stringify(rec));
+    assert.ok(rec.duration_s >= 2, JSON.stringify(rec));
+  });
+
+  it('still stops a silent executor that sleeps as stalled', () => {
+    const res = runDelegate(runArgs('SLEEP', ['--idle-timeout', '1']),
+      { ...baseEnv, FAKE_SLEEP: '5', DELEGATE_PROGRESS_POLL_S: '0.1' });
+    const [rec] = readLogRecords(atomicHome);
+    assert.equal(res.status, 1, res.stderr);
+    assert.equal(rec.failure, 'stalled', JSON.stringify(rec));
+  });
+
+  it('reads the ps CPU time format', () => {
+    const res = pythonHarness(`
+from delegate_lib.process import parse_cpu_time
+print(json.dumps([parse_cpu_time(text) for text in
+                  ['00:05', '01:02:03', '1-00:00:00', '00:01.50']]))
+`);
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(JSON.parse(res.stdout), [5, 3723, 86400, 1.5]);
+  });
+
   it('never makes the executor lose a git command to the progress check', () => {
     // The check runs every 0.05 s here while the executor adds and commits 60 times.
     const res = runDelegate(runArgs('GIT'),

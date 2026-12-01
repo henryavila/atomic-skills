@@ -11,7 +11,7 @@ from delegate_lib.access import (
     AccessRequest, access_policy,
 )
 from delegate_lib.availability import (
-    agy_claude_model,
+    agy_claude_model, cpu_count, oversubscription_warning,
 )
 from delegate_lib.config import (
     FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, MUSE_MODEL, PAUSED,
@@ -152,20 +152,6 @@ def print_provider_limits(limits):
             print(f"{ex}: provider_limit at {s_dt.strftime('%H:%M:%S UTC')}")
 
 
-def cpu_count():
-    """The core count `status` compares the local runs against.
-
-    `DELEGATE_CPU_COUNT` wins when it is a positive integer; anything else is
-    ignored in favour of the platform's count, which may be unknown (None).
-    """
-    override = os.environ.get("DELEGATE_CPU_COUNT", "")
-    try:
-        cores = int(override)
-    except (TypeError, ValueError):
-        cores = 0
-    return cores if cores > 0 else os.cpu_count()
-
-
 def print_orphan_warning(records):
     """Warn when the last runs left orphan processes behind."""
     recent = records[-10:]
@@ -195,8 +181,7 @@ def cmd_status(a):
         print_run_status(run)
 
     if cores is not None and local_runs > cores:
-        print(f"warning: {local_runs} local runs on {cores} cores; "
-              "a slow test suite can hit the idle limit (--idle-timeout)")
+        print(oversubscription_warning(local_runs, cores))
 
     pending = len(pending_files())
     if pending:

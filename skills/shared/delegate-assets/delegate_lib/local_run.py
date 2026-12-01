@@ -121,6 +121,7 @@ def _acquire_and_wait(run):
             # there must still end the executor and write the record.
             run.progress = ProgressWatch(cwd, run.progress_files, options.idle_timeout,
                                          run.slot_file, run.slot_data)
+            run.progress.track_group(run.p.pid)
             wait_for_exit(run.p, options.timeout, parent_pid=parent_pid,
                           tracker=setup.tracker, progress=run.progress)
             run.exit_seen = True
