@@ -1798,6 +1798,140 @@ print("ok")
     assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
   });
 
+  it('reads nested coalition state without overwriting the job state', () => {
+    const fixtureDir = join(REPO_ROOT, 'tests/fixtures/progress-launchctl');
+    const script = `
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("progress_panel", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+folder = Path(sys.argv[2])
+info = module.parse_launchctl_print((folder / "job-running-nested.txt").read_text())
+assert info["state"] == "running", info
+assert info["job_state"] == "running", info
+assert info["last_exit_code"] == "(never exited)", info
+assert info["penalty_box"] is False, info
+assert module.job_running(info), info
+cases = {
+    "job-running.txt": ("running", "running", "(never exited)", False, True),
+    "job-penalty-flat.txt": (
+        "spawn scheduled", "spawn failed", "78: EX_CONFIG", True, False),
+    "job-penalty-properties.txt": ("spawning", None, "78: EX_CONFIG", True, False),
+    "job-penalty-bare.txt": ("spawn scheduled", "spawn failed", None, True, False),
+}
+for name, (state, job_state, last_exit_code, penalty_box, running) in cases.items():
+    got = module.parse_launchctl_print((folder / name).read_text())
+    assert got["state"] == state, (name, got)
+    assert got["job_state"] == job_state, (name, got)
+    assert got["last_exit_code"] == last_exit_code, (name, got)
+    assert got["penalty_box"] is penalty_box, (name, got)
+    assert module.job_running(got) is running, (name, got)
+print("ok")
+`;
+    const res = spawnSync(PYTHON3, ['-c', script, PANEL_MODULE, fixtureDir], {
+      encoding: 'utf8',
+      env,
+      cwd: root,
+      timeout: 30000,
+    });
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+  });
+
+  it('retries a bootstrap that exits 5 until launchd accepts it', () => {
+    const script = `
+import importlib.util, sys, types
+spec = importlib.util.spec_from_file_location("progress_panel", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+def result(code, stderr=""):
+    return types.SimpleNamespace(returncode=code, stdout="", stderr=stderr)
+def runner(codes):
+    calls = []
+    def run(args):
+        calls.append(args)
+        return codes[min(len(calls) - 1, len(codes) - 1)]
+    return run, calls
+slept = []
+run, calls = runner([result(5, "Bootstrap failed: 5"),
+                     result(5, "Bootstrap failed: 5"), result(0)])
+module.panel_bootstrap("panel.plist", run=run, sleep=slept.append)
+assert len(calls) == 3, calls
+assert slept == [1, 1], slept
+run, calls = runner([result(5, "Bootstrap failed: 5")])
+try:
+    module.panel_bootstrap("panel.plist", run=run, sleep=slept.append)
+except module.PanelError as exc:
+    assert "launchctl bootstrap failed" in str(exc), exc
+else:
+    raise AssertionError("bootstrap should fail after three attempts")
+assert len(calls) == 3, calls
+run, calls = runner([result(1, "bad plist")])
+try:
+    module.panel_bootstrap("panel.plist", run=run)
+except module.PanelError as exc:
+    assert "bad plist" in str(exc), exc
+else:
+    raise AssertionError("a non-5 failure must raise")
+assert len(calls) == 1, calls
+print("ok")
+`;
+    const res = spawnSync(PYTHON3, ['-c', script, PANEL_MODULE], {
+      encoding: 'utf8',
+      env,
+      cwd: root,
+      timeout: 30000,
+    });
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+  });
+
+  it('waits for launchctl to drop a job before reinstalling it', () => {
+    const script = `
+import importlib.util, os, sys, types
+spec = importlib.util.spec_from_file_location("progress_panel", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+os.environ["PROGRESS_PANEL_START_TIMEOUT"] = "1"
+def run(args):
+    assert args[0] == "bootout", args
+    return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+clock = [0.0]
+slept = []
+def now():
+    return clock[0]
+def sleep(seconds):
+    slept.append(seconds)
+    clock[0] += seconds
+polls = []
+def info(label):
+    polls.append(clock[0])
+    if len(polls) > 2:
+        return None
+    return {"state": "running", "job_state": "running"}
+assert module.panel_bootout("watch", run=run, info=info,
+                            clock=now, sleep=sleep) is True
+assert len(polls) == 3, polls
+clock = [0.0]
+def always(label):
+    return {"state": "running", "job_state": "running"}
+try:
+    module.panel_bootout("watch", run=run, info=always, clock=now, sleep=sleep)
+except module.PanelError as exc:
+    assert "did not finish within" in str(exc), exc
+else:
+    raise AssertionError("bootout should time out")
+assert clock[0] >= 1, clock
+print("ok")
+`;
+    const res = spawnSync(PYTHON3, ['-c', script, PANEL_MODULE], {
+      encoding: 'utf8',
+      env,
+      cwd: root,
+      timeout: 30000,
+    });
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+  });
+
   it('chooses the watch interpreter and probes once per install', () => {
     const script = `
 import importlib.util, plistlib, sys, types
@@ -1824,6 +1958,43 @@ args = types.SimpleNamespace(port="7899", aideck=sys.argv[2])
 code = progress.cmd_panel_install(args)
 assert code == 0, code
 assert probes == [sys.executable], probes
+with open(sys.argv[3], "rb") as handle:
+    watch = plistlib.load(handle)
+assert watch["ProgramArguments"][0] == sys.executable, watch["ProgramArguments"]
+print("ok")
+`;
+    const cleanEnv = { ...env };
+    delete cleanEnv.PROGRESS_PYTHON;
+    const res = spawnSync(PYTHON3, ['-c', script, PROGRESS_PY, aideck, watchPlist()], {
+      encoding: 'utf8',
+      env: cleanEnv,
+      cwd: root,
+      timeout: 30000,
+    });
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+  });
+
+  it('selects the watch interpreter exactly once per install', () => {
+    const script = `
+import importlib.util, plistlib, sys, types
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]).resolve().parent))
+import progress_panel
+real_choose = progress_panel.choose_interpreter
+calls = []
+def spy(environ=None, executable=None, **kwargs):
+    calls.append(True)
+    return real_choose(
+        environ, executable, fallback=sys.executable, can_run=lambda *a: True
+    )
+progress_panel.choose_interpreter = spy
+spec = importlib.util.spec_from_file_location("progress", sys.argv[1])
+progress = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(progress)
+args = types.SimpleNamespace(port="7899", aideck=sys.argv[2])
+code = progress.cmd_panel_install(args)
+assert code == 0, code
+assert len(calls) == 1, calls
 with open(sys.argv[3], "rb") as handle:
     watch = plistlib.load(handle)
 assert watch["ProgramArguments"][0] == sys.executable, watch["ProgramArguments"]
