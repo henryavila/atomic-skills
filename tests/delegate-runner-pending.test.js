@@ -159,6 +159,18 @@ describe('delegate.py pending reviews', () => {
     assert.match(status.stdout, /^pending reviews: 1 \(list them with review-pending\)$/m);
   });
 
+  it('review-pending says when the route holds only the executor family', () => {
+    leavePending();
+    const pending = JSON.parse(readFileSync(pendingFile(), 'utf8'));
+    pending.review_route = ['flash-review'];
+    writeFileSync(pendingFile(), JSON.stringify(pending));
+    const res = runDelegate(['review-pending', '--id', 'P1', '--confirmed'], baseEnv);
+    assert.notEqual(res.status, 0, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.outcome, 'no_reviewer');
+    assert.match(rec.error, /^no reviewer of another family in the route \(flash-review\)$/);
+  });
+
   it('review-pending finishes the review, records it and removes the pending file', () => {
     leavePending();
     const before = readLogRecords(atomicHome).length;

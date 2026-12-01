@@ -162,6 +162,19 @@ if log_ticks and "--log-file" in sys.argv:
             log_file.write("tick\\n")
         time.sleep(1)
 
+busy_s = float(os.environ.get("FAKE_BUSY_CPU", "0") or "0")
+if busy_s > 0:
+    # A silent executor that keeps the CPU busy. Extra workers make the process
+    # group spend more than one CPU-second per wall second on a multicore host.
+    loop = "import time\\nend = time.time() + %r\\nwhile time.time() < end: pass" % busy_s
+    workers = max(1, int(os.environ.get("FAKE_BUSY_CPU_WORKERS", "1")))
+    helpers = [subprocess.Popen([sys.executable, "-c", loop]) for _ in range(workers - 1)]
+    end = time.time() + busy_s
+    while time.time() < end:
+        pass
+    for helper in helpers:
+        helper.wait()
+
 sleep_s = float(os.environ.get("FAKE_SLEEP", "0"))
 if sleep_s > 0:
     time.sleep(sleep_s)

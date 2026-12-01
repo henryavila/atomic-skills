@@ -6,7 +6,7 @@ import tempfile
 import time
 
 from delegate_lib.availability import (
-    availability, order_route,
+    availability, no_reviewer_reason, order_route,
 )
 from delegate_lib.config import (
     CLAUDE_REVIEW, DEFAULT_TIMEOUT_S, MODELS, NO_CAPACITY, OVER_MODEL_CAP,
@@ -194,9 +194,12 @@ def run_pending_route(ctx):
             ctx.outcome = "review_pending"
         else:
             ctx.outcome = "no_reviewer"
-        ctx.error = "reviewer routes exhausted: " + (", ".join(
-            f"{rec['profile']} ({attempt_failure(rec)})" for rec in ctx.attempts)
-            or "no reviewer outside the executor family")
+        if ctx.attempts:
+            ctx.error = "reviewer routes exhausted: " + ", ".join(
+                f"{rec['profile']} ({attempt_failure(rec)})" for rec in ctx.attempts)
+        else:
+            _, ctx.error = no_reviewer_reason(
+                ctx.executor_family, ctx.p["review_route"], availability())
 
 
 def pending_fix(ctx):

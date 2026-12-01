@@ -620,7 +620,7 @@ finally:
       const res = runDelegate(pipelineArgs(extra), steps(configs));
       assert.equal(res.status, 1, res.stderr);
       const rec = readLogRecords(atomicHome).at(-1);
-      const reason = mode === 'same family' ? /no reviewer outside the executor family.*flash-review/ :
+      const reason = mode === 'same family' ? /no reviewer of another family in the route \(flash-review\)/ :
         mode === 'executor quota' ? /every executor route hit provider_limit.*flash.*codex/ :
         /every reviewer route hit provider_limit.*codex-review.*agy-review/;
       assert.match(rec.error, reason);
@@ -1143,7 +1143,7 @@ assert rec['executor_ended'] == 'unknown', rec
   }
 
   const loadWarning = (runs, cores) =>
-    `warning: ${runs} local runs on ${cores} cores; a slow test suite can hit the idle limit (--idle-timeout)`;
+    `warning: ${runs} executors running on ${cores} cores; slow test suites may hit the idle limit (--idle-timeout)`;
 
   it('DG-10 status warns when the local runs outnumber the cores', () => {
     const bg = liveRuns({ local: ['D10-A', 'D10-B'] });
@@ -1156,12 +1156,42 @@ assert rec['executor_ended'] == 'unknown', rec
     }
   });
 
+  it('DG-10 status warns when the active slots exceed a patched cpu_count', () => {
+    const res = pythonHarness(`
+import contextlib, io, types
+g = d.cmd_status.__globals__
+g['os'].cpu_count = lambda: 1
+g['active_runs'] = lambda: [
+    {'id': 'D10-A', 'remote': False}, {'id': 'D10-B', 'remote': False}]
+g['print_run_status'] = lambda run: None
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    d.cmd_status(types.SimpleNamespace(json=False))
+text = out.getvalue()
+assert ${JSON.stringify(loadWarning(2, 1))} in text, text
+`, { DELEGATE_CPU_COUNT: '' });
+    assert.equal(res.status, 0, res.stderr);
+  });
+
+  it('DG-10 route warns when the local runs outnumber the cores', () => {
+    const bg = liveRuns({ local: ['D10-A', 'D10-B'] });
+    try {
+      const res = runDelegate(['route', '--role', 'implement'], {
+        ...baseEnv, DELEGATE_CPU_COUNT: '1',
+      });
+      assert.equal(res.status, 0, res.stderr);
+      assert.ok(res.stdout.split('\n').includes(loadWarning(2, 1)), res.stdout);
+    } finally {
+      try { process.kill(-bg.pid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+  });
+
   it('DG-10 status keeps quiet when the local runs fit the cores', () => {
     const bg = liveRuns({ local: ['D10-A', 'D10-B'] });
     try {
       const res = runDelegate(['status'], { ...baseEnv, DELEGATE_CPU_COUNT: '8' });
       assert.equal(res.status, 0, res.stderr);
-      assert.doesNotMatch(res.stdout, /local runs on .* cores/);
+      assert.doesNotMatch(res.stdout, /executors running on .* cores/);
     } finally {
       try { process.kill(-bg.pid, 'SIGKILL'); } catch { /* already gone */ }
     }
@@ -1172,7 +1202,7 @@ assert rec['executor_ended'] == 'unknown', rec
     try {
       const res = runDelegate(['status'], { ...baseEnv, DELEGATE_CPU_COUNT: '1' });
       assert.equal(res.status, 0, res.stderr);
-      assert.doesNotMatch(res.stdout, /local runs on .* cores/);
+      assert.doesNotMatch(res.stdout, /executors running on .* cores/);
       const json = runDelegate(['status', '--json'], { ...baseEnv, DELEGATE_CPU_COUNT: '1' });
       assert.equal(json.status, 0, json.stderr);
       assert.deepEqual(JSON.parse(json.stdout).load, { local_runs: 1, cores: 1 });
@@ -1222,7 +1252,7 @@ g['print_run_status'] = lambda run: None
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
     d.cmd_status(types.SimpleNamespace(json=False))
-assert 'local runs on' not in out.getvalue(), out.getvalue()
+assert 'executors running on' not in out.getvalue(), out.getvalue()
 `, { DELEGATE_CPU_COUNT: '' });
     assert.equal(res.status, 0, res.stderr);
   });
