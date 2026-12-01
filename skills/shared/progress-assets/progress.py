@@ -9,6 +9,7 @@ Python 3.9+, standard library only.
 """
 
 import argparse
+import datetime
 import hashlib
 import json
 import math
@@ -638,6 +639,15 @@ def summary(done, total, unit, percentage):
     return "%d/%d %s · %d%%" % (done, total, unit, percentage)
 
 
+def weighted_summary(counts, unit):
+    done, total, prontos, cards = counts
+    value = pct(done, total)
+    value = 99 if value == 100 and prontos < cards else value
+    if total != cards:
+        return value, "%d/%d pontos · %d%% · %d de %d %s" % (done, total, value, prontos, cards, unit)
+    return value, summary(done, total, unit, value)
+
+
 def has_evidence(value):
     return isinstance(value, str) and value.strip() != ""
 
@@ -692,12 +702,7 @@ def milestone_caption(prontos, cards, bloqueados, rodando):
 def milestone_rows(view, states):
     rows = []
     for milestone in view.milestones:
-        total = 0
-        done = 0
-        validated = 0
-        prontos = 0
-        bloqueados = 0
-        rodando = 0
+        total = done = validated = prontos = bloqueados = rodando = 0
         for card in milestone["cards"]:
             weight = card_weight(card)
             total += weight
@@ -711,56 +716,40 @@ def milestone_rows(view, states):
                 bloqueados += 1
             elif state == "running":
                 rodando += 1
+        cards = len(milestone["cards"])
         if total == 0:
-            cards = len(milestone["cards"])
-            if cards == 0:
-                percentage = 0
-                resumo = "sem cartões"
-            else:
-                percentage = 100 if prontos == cards else 0
-                resumo = "sem peso · %d de %d prontos" % (prontos, cards)
+            percentage = 0 if cards == 0 else 100 if prontos == cards else 0
+            resumo = "sem cartões" if cards == 0 else "sem peso · %d de %d prontos" % (prontos, cards)
         else:
-            percentage = pct(done, total)
-            resumo = summary(done, total, view.unit, percentage)
+            percentage, resumo = weighted_summary((done, total, prontos, cards), view.unit)
         rows.append({
-            "projeto": view.id,
-            "marco": milestone["id"],
-            "titulo": milestone["title"],
-            "legenda": milestone_caption(
-                prontos, len(milestone["cards"]), bloqueados, rodando,
-            ),
-            "feito": done,
-            "total": total,
-            "pct": percentage,
-            "resumo": resumo,
-            "prontos": prontos,
-            "bloqueados": bloqueados,
-            "rodando": rodando,
+            "projeto": view.id, "marco": milestone["id"], "titulo": milestone["title"],
+            "legenda": milestone_caption(prontos, cards, bloqueados, rodando),
+            "feito": done, "total": total, "pct": percentage, "resumo": resumo,
+            "prontos": prontos, "bloqueados": bloqueados, "rodando": rodando,
         })
     return rows
 
 
 def project_row(view, states):
-    total = done = validated = 0
+    total = done = validated = prontos = 0
     for card in view.cards:
         weight = card_weight(card)
         total += weight
         state = states[card["id"]]
         if state in ("integrated", "validated"):
             done += weight
+            prontos += 1
         if state == "validated":
             validated += weight
-    percentage = pct(done, total)
+    percentage, resumo = weighted_summary((done, total, prontos, len(view.cards)), view.unit)
+    validated_pct = pct(validated, total)
+    if validated_pct or any("validated" in card for card in view.cards):
+        resumo += " · validado %d%%" % validated_pct
     return {
-        "id": view.id,
-        "nome": view.title,
-        "feito": done,
-        "total": total,
-        "pct": percentage,
-        "validado": validated,
-        "validadoPct": pct(validated, total),
-        "resumo": summary(done, total, view.unit, percentage),
-        "legenda": view.note,
+        "id": view.id, "nome": view.title, "feito": done, "total": total,
+        "pct": percentage, "validado": validated, "validadoPct": validated_pct,
+        "resumo": resumo, "legenda": view.note,
     }
 
 
@@ -781,24 +770,23 @@ def unknown_card_alerts(view, subjects):
     prefixes = card_id_prefixes(view.cards)
     if not prefixes:
         return []
-    token = token_regex(
-        "(?:%s)\\d{1,5}[a-z]?"
-        % "|".join(re.escape(prefix) for prefix in prefixes)
-    )
+    token = token_regex("(?:%s)\\d{1,5}[a-z]?" % "|".join(re.escape(prefix) for prefix in prefixes))
     known = {card["id"] for card in view.cards}
+    matches = []
+    for card in view.cards:
+        match = card.get("match")
+        matches += match if isinstance(match, list) else [match] if isinstance(match, str) else []
+    matches = [value.lower() for value in matches if isinstance(value, str)]
     seen = set()
     alerts = []
     for subject in subjects:
         for match in token.finditer(subject):
             found = match.group(0)
-            if not found or found in known or found in seen:
+            if not found or found in seen or found in known or any(found.lower() in value for value in matches):
                 continue
             seen.add(found)
-            alerts.append({
-                "projeto": view.id,
-                "tipo": "card_desconhecido",
-                "detalhe": "%s aparece num merge e não está no mapa: %s" % (found, subject),
-            })
+            alerts.append({"projeto": view.id, "tipo": "card_desconhecido",
+                           "detalhe": "%s aparece num merge e não está no mapa: %s" % (found, subject)})
     return alerts
 
 
@@ -823,26 +811,38 @@ def read_logged_runs():
     return runs
 
 
-def unknown_milestone_alerts(view, active_runs, logged_runs):
+def logged_run_is_recent(run, now):
+    try:
+        started = datetime.datetime.fromisoformat(
+            str(run.get("started")).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return started.tzinfo is not None and now - started <= datetime.timedelta(days=7)
+
+
+def unknown_milestone_alerts(view, active_runs, logged_runs, now=None):
     if not view.valid or view.repo is None:
         return []
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=datetime.timezone.utc)
+    runs = [run for run in active_runs if isinstance(run, dict)]
+    runs += [run for run in logged_runs if isinstance(run, dict) and logged_run_is_recent(run, now)]
     known = {milestone["id"] for milestone in view.milestones}
-    seen = set()
-    alerts = []
-    for run in list(active_runs) + list(logged_runs):
-        if not isinstance(run, dict) or run.get("repo") != view.repo:
-            continue
+    by_milestone: dict = {}
+    for run in runs:
         milestone = run.get("milestone")
-        if not isinstance(milestone, str) or not milestone or milestone in known:
-            continue
-        if milestone in seen:
-            continue
-        seen.add(milestone)
-        alerts.append({
-            "projeto": view.id,
-            "tipo": "marco_desconhecido",
-            "detalhe": "execução %s usa o marco desconhecido %s" % (run.get("id", "?"), milestone),
-        })
+        if run.get("repo") == view.repo and isinstance(milestone, str) and milestone and milestone not in known:
+            by_milestone.setdefault(milestone, []).append(run.get("id", "?"))
+    alerts = []
+    for milestone, found in by_milestone.items():
+        count, example = len(found), found[0]
+        if count > 1:
+            detail = "%d execuções usam o marco desconhecido %s (ex.: %s)" % (
+                count, milestone, example)
+        else:
+            detail = "execução %s usa o marco desconhecido %s" % (example, milestone)
+        alerts.append({"projeto": view.id, "tipo": "marco_desconhecido", "detalhe": detail})
     return alerts
 
 

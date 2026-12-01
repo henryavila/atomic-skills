@@ -56,6 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The progress panel labels weighted bars as points with the card count,
+  never shows an unfinished milestone at 100%, and drops unknown-milestone
+  alerts from old history.**
 - **A busy executor that prints nothing is no longer killed as stalled, and
   `route`/`status` warn when more executors run than the machine has cores.**
 - Reinstalling the progress panel no longer fails with a launchd input/output

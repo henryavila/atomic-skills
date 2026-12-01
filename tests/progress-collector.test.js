@@ -714,8 +714,8 @@ print(pathlib.Path(os.environ["FAKE_DELEGATE_JSON"]).read_text())
     assert.equal(projetos[0].total, 205);
     assert.equal(projetos[0].feito, 10);
     assert.equal(projetos[0].pct, 5);
-    assert.equal(projetos[0].resumo, '10/205 cartões · 5%');
-    assert.equal(marcos[0].resumo, '10/205 cartões · 5%');
+    assert.equal(projetos[0].resumo, '10/205 pontos · 5% · 3 de 5 cartões');
+    assert.equal(marcos[0].resumo, '10/205 pontos · 5% · 3 de 5 cartões');
 
     writeMap(
       project,
@@ -734,7 +734,7 @@ print(pathlib.Path(os.environ["FAKE_DELEGATE_JSON"]).read_text())
     );
     [projetos] = collect();
     assert.equal(projetos[0].pct, 67);
-    assert.equal(projetos[0].resumo, '2/3 cartões · 67%');
+    assert.equal(projetos[0].resumo, '2/3 pontos · 67% · 1 de 2 cartões');
 
     writeMap(
       project,
@@ -775,6 +775,84 @@ print(pathlib.Path(os.environ["FAKE_DELEGATE_JSON"]).read_text())
     [projetos] = collect();
     assert.equal(projetos[0].pct, 100);
     assert.equal(projetos[0].validadoPct, 67);
+  });
+
+  it('labels a weighted summary as points with the card count', () => {
+    writeMap(project, baseMap({
+      id: 'points',
+      title: 'Points',
+      milestones: [{
+        id: 'm',
+        title: 'M',
+        cards: [
+          { id: 'A-1', size: 'M', done: 'x' },
+          { id: 'A-2', size: 'M' },
+          { id: 'A-3', size: 'P', done: 'x' },
+        ],
+      }],
+    }));
+    register(project);
+    const [projetos, marcos] = collect();
+    assert.equal(marcos[0].resumo, '3/5 pontos · 60% · 2 de 3 cartões');
+    assert.equal(projetos[0].resumo, '3/5 pontos · 60% · 2 de 3 cartões');
+  });
+
+  it('keeps the item count wording when every card weighs one', () => {
+    writeMap(project, baseMap({
+      id: 'unit-weight',
+      title: 'Unit weight',
+      milestones: [{
+        id: 'm',
+        title: 'M',
+        cards: [
+          { id: 'A-1', size: 'P', done: 'x' },
+          { id: 'A-2', size: 'P', done: 'x' },
+          { id: 'A-3', size: 'P' },
+        ],
+      }],
+    }));
+    register(project);
+    const [projetos, marcos] = collect();
+    assert.equal(projetos[0].resumo, '2/3 cartões · 67%');
+    assert.equal(marcos[0].resumo, '2/3 cartões · 67%');
+  });
+
+  it('never shows a milestone with unfinished cards at 100%', () => {
+    writeMap(project, baseMap({
+      id: 'zero-tail',
+      title: 'Zero tail',
+      milestones: [{
+        id: 'm',
+        title: 'M',
+        cards: [
+          { id: 'A-1', size: 'P', done: 'x' },
+          { id: 'A-2', weight: 0 },
+        ],
+      }],
+    }));
+    register(project);
+    const [projetos, marcos] = collect();
+    assert.equal(marcos[0].pct, 99);
+    assert.equal(projetos[0].pct, 99);
+  });
+
+  it('shows the validation percentage in the project summary only', () => {
+    writeMap(project, baseMap({
+      id: 'validated',
+      title: 'Validated',
+      milestones: [{
+        id: 'm',
+        title: 'M',
+        cards: [
+          validCard('V-1', { validated: 'gate' }),
+          validCard('V-2'),
+        ],
+      }],
+    }));
+    register(project);
+    const [projetos, marcos] = collect();
+    assert.match(projetos[0].resumo, / · validado 50%$/);
+    assert.doesNotMatch(marcos[0].resumo, /validado/);
   });
 
   // ------------------------------------------------------- runs and alerts
@@ -909,6 +987,29 @@ print(pathlib.Path(os.environ["FAKE_DELEGATE_JSON"]).read_text())
     assert.match(alert.detalhe, /F-9/);
   });
 
+  it('treats a token inside a card match as a known card', () => {
+    writeMap(project, baseMap({
+      id: 'match-known',
+      title: 'Match known',
+      milestones: [{
+        id: 'm',
+        title: 'M',
+        cards: [
+          validCard('WEB-01'),
+          validCard('WEB-02', { match: ['feat/web-09b-'] }),
+        ],
+      }],
+    }));
+    mergeSubject(project, 'docs: WEB-09b — x', 'docs-web-09b');
+    register(project);
+    const [, , , alertas] = collect();
+    assert.equal(
+      alertas.filter((a) => a.tipo === 'card_desconhecido').length,
+      0,
+      JSON.stringify(alertas),
+    );
+  });
+
   it('alerts on active and logged runs of an unknown milestone but not on null', () => {
     writeMap(project, baseMap());
     git(project, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
@@ -918,14 +1019,15 @@ print(pathlib.Path(os.environ["FAKE_DELEGATE_JSON"]).read_text())
     ]);
     const logDir = join(atomicHome, 'delegate');
     mkdirSync(logDir, { recursive: true });
+    const recent = new Date().toISOString().replace('Z', '+00:00');
     writeFileSync(
       join(logDir, 'runs.jsonl'),
       [
-        { kind: 'run', id: 'T-3', repo: 'acme/app', milestone: 'ghost-logged' },
-        { kind: 'run', id: 'T-4', repo: 'acme/app', milestone: null },
-        { kind: 'run', id: 'T-5', repo: 'acme/app', milestone: 'fundacao' },
-        { kind: 'pipeline', id: 'P-1', repo: 'acme/app', milestone: 'ghost-pipeline' },
-        { kind: 'verdict', id: 'T-6', repo: 'acme/app', milestone: 'not-a-run' },
+        { kind: 'run', id: 'T-3', repo: 'acme/app', milestone: 'ghost-logged', started: recent },
+        { kind: 'run', id: 'T-4', repo: 'acme/app', milestone: null, started: recent },
+        { kind: 'run', id: 'T-5', repo: 'acme/app', milestone: 'fundacao', started: recent },
+        { kind: 'pipeline', id: 'P-1', repo: 'acme/app', milestone: 'ghost-pipeline', started: recent },
+        { kind: 'verdict', id: 'T-6', repo: 'acme/app', milestone: 'not-a-run', started: recent },
       ].map((r) => JSON.stringify(r)).join('\n') + '\n',
     );
     register(project);
@@ -936,6 +1038,75 @@ print(pathlib.Path(os.environ["FAKE_DELEGATE_JSON"]).read_text())
     assert.match(text, /ghost-active/);
     assert.match(text, /ghost-logged/);
     assert.match(text, /ghost-pipeline/);
+  });
+
+  it('drops unknown-milestone alerts from logged runs older than seven days', () => {
+    writeMap(project, baseMap());
+    git(project, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
+    const logDir = join(atomicHome, 'delegate');
+    mkdirSync(logDir, { recursive: true });
+    const startedDaysAgo = (days) => new Date(Date.now() - days * 86400000)
+      .toISOString()
+      .replace('Z', '+00:00');
+    writeFileSync(
+      join(logDir, 'runs.jsonl'),
+      [
+        { kind: 'run', id: 'OLD-1', repo: 'acme/app', milestone: 'ghost-old', started: startedDaysAgo(8) },
+        { kind: 'run', id: 'NEW-1', repo: 'acme/app', milestone: 'ghost-new', started: startedDaysAgo(2) },
+        { kind: 'run', id: 'NODATE-1', repo: 'acme/app', milestone: 'ghost-undated' },
+      ].map((r) => JSON.stringify(r)).join('\n') + '\n',
+    );
+    register(project);
+    const [, , , alertas] = collect();
+    const unknown = alertas.filter((a) => a.tipo === 'marco_desconhecido');
+    assert.equal(unknown.length, 1, JSON.stringify(alertas));
+    assert.match(unknown[0].detalhe, /ghost-new/);
+  });
+
+  it('uses an explicit now for the seven-day milestone window', () => {
+    const script = `
+import datetime, importlib.util, sys
+spec = importlib.util.spec_from_file_location("progress", sys.argv[1])
+progress = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(progress)
+view = progress.ProjectView(sys.argv[2], "main")
+view.repo = "acme/app"
+view.id = "app"
+view.milestones = [{"id": "fundacao"}]
+now = datetime.datetime(2026, 11, 30, 12, 0, tzinfo=datetime.timezone.utc)
+logged = [
+    {"id": "OLD", "repo": "acme/app", "milestone": "ghost-old", "started": "2026-11-23T11:59:59+00:00"},
+    {"id": "NEW", "repo": "acme/app", "milestone": "ghost-new", "started": "2026-11-23T12:00:01+00:00"},
+]
+alerts = progress.unknown_milestone_alerts(view, [], logged, now=now)
+assert [a["detalhe"] for a in alerts] == [
+    "execução NEW usa o marco desconhecido ghost-new",
+], alerts
+`;
+    const res = spawnSync(PYTHON3, ['-c', script, PROGRESS_PY, project], {
+      encoding: 'utf8',
+      env,
+      cwd: root,
+      timeout: 30000,
+    });
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+  });
+
+  it('names the count when several active runs share an unknown milestone', () => {
+    writeMap(project, baseMap());
+    git(project, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
+    activeStatus([
+      { id: 'T-1', project: 'p', profile: 'flash', role: 'implement', machine: 'box', repo: 'acme/app', milestone: 'ghost', remote: false, started: '2026-01-01T00:00:00+00:00', age_s: 60, idle_s: 1, runner_gone: false },
+      { id: 'T-2', project: 'p', profile: 'flash', role: 'implement', machine: 'box', repo: 'acme/app', milestone: 'ghost', remote: false, started: '2026-01-01T00:00:00+00:00', age_s: 60, idle_s: 1, runner_gone: false },
+    ]);
+    register(project);
+    const [, , , alertas] = collect();
+    const unknown = alertas.filter((a) => a.tipo === 'marco_desconhecido');
+    assert.equal(unknown.length, 1, JSON.stringify(alertas));
+    assert.equal(
+      unknown[0].detalhe,
+      '2 execuções usam o marco desconhecido ghost (ex.: T-1)',
+    );
   });
 
   it('lists a broken map with its error without affecting another project', () => {
