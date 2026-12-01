@@ -221,7 +221,7 @@ describe('delegate.py route and availability', () => {
     assert.equal(route().profiles.codex.cooling_until, null);
   });
 
-  it('warns when no reviewer of another family is usable and names the first one back', () => {
+  it('warns when every reviewer of another family is cooling, with the time it returns', () => {
     writeLog([
       run('codex', CODEX, '2026-11-20T14:00:00+00:00', 'provider_limit', 'try again at 5:51 PM.'),
       run('agy', AGY_REVIEW, '2026-11-20T14:10:00+00:00', 'provider_limit', 'Resets in 100h0m0s.'),
@@ -231,13 +231,23 @@ describe('delegate.py route and availability', () => {
     ]);
     const out = route();
     assert.equal(out.warnings.length, 1);
-    assert.match(out.warnings[0], /^flash: no reviewer usable now; first back: muse-review at 2026-11-20T15:50:00\+00:00/);
+    assert.match(out.warnings[0],
+      /^flash: reviewers of another family cooling: codex-review until 2026-11-20T17:51:00\+00:00/);
+    assert.match(out.warnings[0], /muse-review until 2026-11-20T15:50:00\+00:00/);
     const text = runDelegate(['route', '--role', 'implement'], baseEnv);
     assert.equal(text.status, 0, text.stderr);
     assert.match(text.stdout, /^route: flash,codex,agy-argon$/m);
     assert.match(text.stdout, /^review route after flash \(deepseek\): codex-review,agy-sonnet-review,agy-argon-review,agy-review,muse-review$/m);
     assert.match(text.stdout, /^cooling: codex, codex-review until 2026-11-20T17:51:00\+00:00 \(provider\)$/m);
-    assert.match(text.stdout, /^warning: flash: no reviewer usable now/m);
+    assert.match(text.stdout,
+      /^warning: flash: reviewers of another family cooling: codex-review until 2026-11-20T17:51:00\+00:00/m);
+  });
+
+  it('warns with the CLIs of another family that are not installed', () => {
+    const text = runDelegate(['route', '--role', 'implement'], { ...baseEnv, PATH: '/usr/bin:/bin' });
+    assert.equal(text.status, 0, text.stderr);
+    assert.match(text.stdout,
+      /^warning: flash: reviewers of another family not installed: codex, agy, opencode$/m);
   });
 
   it('a missing CLI moves its profiles to the end and is named', () => {

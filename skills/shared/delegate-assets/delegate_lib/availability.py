@@ -287,17 +287,63 @@ def order_route(route, avail):
     return ready + [p for p in route if p not in ready]
 
 
+def no_reviewer_reason(author_families, review_route, avail):
+    """Why no reviewer of another family can run: (code, text).
+
+    `author_families` is one family or a collection of the families that wrote
+    the work; `review_route` is the route as it was given, including any profile
+    of an author family. The parts are joined in their fixed order, so a mixed
+    case reads as one sentence: same family only, CLIs not installed, cooling
+    until a time, then a refused Claude login with the runner's own help text.
+    """
+    authors = ({author_families} if isinstance(author_families, str)
+               else set(author_families or ()))
+    route = list(review_route)
+    others = [p for p in route if MODELS[p][2] not in authors]
+    codes, parts = [], []
+    if not others:
+        codes.append("only_same_family")
+        parts.append(f"no reviewer of another family in the route ({', '.join(route)})")
+    else:
+        missing = []
+        for profile in others:
+            cli = avail[profile]["executor"]
+            if not avail[profile]["found"] and cli not in missing:
+                missing.append(cli)
+        if missing:
+            codes.append("cli_missing")
+            parts.append("reviewers of another family not installed: " + ", ".join(missing))
+        cooling = [(p, avail[p]["cooling_until"]) for p in others
+                   if avail[p]["found"] and avail[p]["cooling_until"]]
+        if cooling:
+            codes.append("cooling")
+            parts.append("reviewers of another family cooling: " + ", ".join(
+                f"{profile} until {until}" for profile, until in cooling))
+    claude = avail.get(CLAUDE_REVIEW)
+    if CLAUDE_REVIEW in route and claude and claude.get("found"):
+        state, detail = claude_login()
+        reason = claude_login_problem(state, detail)
+        if reason:
+            codes.append("refused")
+            parts.append(claude_login_help(reason))
+    if not parts:
+        # Installed but unusable for a reason the codes above do not name
+        # (an OpenCode the runner cannot launch, for one).
+        codes.append("unusable")
+        parts.append(f"no reviewer of another family usable now ({', '.join(route)})")
+    return "; ".join(codes), "; ".join(parts)
+
+
 def review_warning(profile, avail):
     """One line when the work of `profile` would have no reviewer now, else None."""
-    reviewers = REVIEW_ROUTES[MODELS[profile][2]]
-    if any(usable(r, avail) for r in reviewers):
+    family = MODELS[profile][2]
+    reviewers = REVIEW_ROUTES[family]
+    if any(usable(r, avail) for r in reviewers if MODELS[r][2] != family):
         return None
-    back = sorted((avail[r]["cooling_until"], r) for r in reviewers
-                  if avail[r]["found"] and avail[r]["cooling_until"])
-    first = f"first back: {back[0][1]} at {back[0][0]}" if back else "no reviewer CLI was found"
+    code, reason = no_reviewer_reason(family, reviewers, avail)
     fallback = (f"; {CLAUDE_REVIEW} can review with the operator's yes (--allow-claude-review)"
-                if usable(CLAUDE_REVIEW, avail) else "")
-    return f"{profile}: no reviewer usable now; {first}{fallback}"
+                if usable(CLAUDE_REVIEW, avail) and "refused" not in code else "")
+    return f"{profile}: {reason}{fallback}"
 
 
 def executor_route(role, open_design=False):
