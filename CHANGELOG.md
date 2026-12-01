@@ -53,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reinstalling the progress panel no longer fails with a launchd input/output
+  error, and `panel status` reports a running job as running.
 - **A local executor starts in the `--cwd` directory.** It used to open in the
   folder the runner was launched from when that was another worktree.
 - **A run that ends by a signal or with no output now says so in its record and

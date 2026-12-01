@@ -1,0 +1,32 @@
+gui/501/com.example.watch = {
+	active count = 1
+	path = /tmp/com.example.watch.plist
+	type = LaunchAgent
+	state = running
+
+	program = /usr/bin/python3
+	arguments = {
+		/usr/bin/python3
+		watch
+	}
+
+	resource coalition = {
+		ID = 100
+		type = resource
+		state = active
+		active count = 1
+	}
+
+	jetsam coalition = {
+		ID = 101
+		type = jetsam
+		state = active
+		active count = 1
+	}
+
+	runs = 1
+	pid = 4242
+	last exit code = (never exited)
+	job state = running
+	properties = keepalive | runatload | inferred program
+}
