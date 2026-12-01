@@ -56,6 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A busy executor that prints nothing is no longer killed as stalled, and
+  `route`/`status` warn when more executors run than the machine has cores.**
 - Reinstalling the progress panel no longer fails with a launchd input/output
   error, and `panel status` reports a running job as running.
 - **A local executor starts in the `--cwd` directory.** It used to open in the
