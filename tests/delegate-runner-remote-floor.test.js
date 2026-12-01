@@ -419,6 +419,26 @@ assert reads["second"] == 2, reads
     assert.equal(res.status, 0, res.stderr);
   });
 
+  it('F12 _check_remote_host reads the gc generation before the disk report and passes it on', () => {
+    const code = `import json, sys, types
+sys.path.insert(0, ${JSON.stringify(dirname(DELEGATE_PY))})
+import delegate_lib.remote_run as r
+order = []
+r.remote_gc_generation = lambda h: (order.append("gen"), "TOKEN")[1]
+r.remote_checks = lambda h: (order.append("checks"), {})[1]
+r.remote_ready = lambda *a, **k: None
+r.check_remote_disk = lambda host, cwd, checks, pending, generation=None: order.append(("disk", generation))
+r._check_remote_host(types.SimpleNamespace(host="h", cwd=".", pending={}, executor="x"))
+print(json.dumps(order))
+`;
+    const res = spawnSync(PYTHON3, ['-B', '-c', code], {
+      encoding: 'utf8', env: { ...process.env, ...baseEnv }, timeout: 60000,
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(JSON.parse(res.stdout.trim().split('\n').pop()),
+      ['gen', 'checks', ['disk', 'TOKEN']]);
+  });
+
   it('F10 a single floor caller reads the disk once before collecting', () => {
     const marker = join(root, 'gc-ran');
     const res = runDelegate(runArgs(), env({
