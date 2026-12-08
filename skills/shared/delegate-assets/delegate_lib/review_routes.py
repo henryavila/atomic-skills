@@ -2,7 +2,8 @@ from delegate_lib.availability import (
     usable,
 )
 from delegate_lib.config import (
-    ALIASES, MODELS, PENDING, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE, REVIEW_PROFILES,
+    AGY_MODEL_PATTERNS, ALIASES, MODELS, PENDING, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE,
+    REVIEW_PROFILES,
 )
 from delegate_lib.remote_protocol import (
     safe_remote_name,
@@ -24,7 +25,15 @@ def first_reviewer_back(executor_family, review_route, avail):
         return "a reviewer is usable now"
     back = sorted((avail[p]["cooling_until"], p) for p in reviewers
                   if avail[p]["found"] and avail[p]["cooling_until"])
-    return f"first back: {back[0][1]} at {back[0][0]}" if back else "no reviewer CLI was found"
+    gone = [p for p in reviewers if avail[p].get("offered") is False]
+    parts = []
+    if back:
+        parts.append(f"first back: {back[0][1]} at {back[0][0]}")
+    if gone:
+        parts.append("not offered: " + ", ".join(
+            f"{p} ({AGY_MODEL_PATTERNS[p]} not in agy models)" if p in AGY_MODEL_PATTERNS else p
+            for p in gone))
+    return "; ".join(parts) if parts else "no reviewer CLI was found"
 
 
 def route_profiles(raw):

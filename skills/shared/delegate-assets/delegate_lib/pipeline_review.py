@@ -230,8 +230,17 @@ def pipeline_summary(st, c, head):
     if st.error:
         lines.append(f"- stopped at {st.step}: {st.error}")
     if st.pending_file:
-        lines.append("- review pending: every reviewer was out of quota or had no free slot; the work "
-                     f"passed the gate. Finish with `review-pending --id {st.task_id} --confirmed` "
+        reasons = []
+        if st.skipped_not_offered:
+            reasons.append("not offered: " + ", ".join(
+                f"{entry['profile']} ({entry['pattern']} not in agy models)"
+                for entry in st.skipped_not_offered))
+        if st.skipped_cooling:
+            reasons.append("out of quota or without a free slot")
+        reason = ("; ".join(reasons) if reasons
+                  else "every reviewer was out of quota or had no free slot")
+        lines.append(f"- review pending: {reason}; the work passed the gate. Finish with "
+                     f"`review-pending --id {st.task_id} --confirmed` "
                      f"({first_reviewer_back(MODELS[st.executor_profile][2], st.review_route, availability())}).")
     if st.reordered:
         lines.append("- tried last (provider limit or missing CLI): " + ", ".join(st.reordered))

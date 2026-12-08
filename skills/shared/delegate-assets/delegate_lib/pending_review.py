@@ -28,7 +28,7 @@ from delegate_lib.model_policy import (
     check_claude_review, claude_last,
 )
 from delegate_lib.pipeline import (
-    VerdictInput, pipeline_verdict,
+    VerdictInput, not_offered_entries, pipeline_verdict, review_exhausted_error,
 )
 from delegate_lib.prompts import (
     read_severity_rubric,
@@ -68,6 +68,7 @@ class PendingReview:
     t0: float
     route: list = dataclasses.field(default_factory=list)
     attempts: list = dataclasses.field(default_factory=list)
+    skipped_not_offered: list = dataclasses.field(default_factory=list)
     reviewer_profile: object = None
     review_rec: object = None
     outcome: object = None
@@ -141,8 +142,10 @@ def pending_route(a, ctx):
         check_claude_login()
     avail = availability()
     reviewers = [r for r in dict.fromkeys(
-        r for r in wanted if MODELS[r][2] != ctx.executor_family)
-        if avail[r].get("offered") is not False]
+        r for r in wanted if MODELS[r][2] != ctx.executor_family)]
+    ctx.skipped_not_offered = not_offered_entries(reviewers, avail)
+    gone = {entry["profile"] for entry in ctx.skipped_not_offered}
+    reviewers = [r for r in reviewers if r not in gone]
     return claude_last(order_route(reviewers, avail))
 
 
@@ -193,16 +196,25 @@ def run_pending_route(ctx):
         ctx.error, ctx.outcome = "paused", "paused"
     if ctx.outcome is None:
         waiting = [rec for rec in ctx.attempts if rec["failure"] != OVER_MODEL_CAP]
-        if waiting and all(rec["failure"] in NO_CAPACITY for rec in waiting):
+        # A skipped not-offered reviewer leaves the review pending, as a cooling
+        # one does: the catalogue may offer the model again later.
+        if ((waiting or ctx.skipped_not_offered)
+                and all(rec["failure"] in NO_CAPACITY for rec in waiting)):
             ctx.outcome = "review_pending"
         else:
             ctx.outcome = "no_reviewer"
+        gone = [entry["profile"] for entry in ctx.skipped_not_offered]
         if ctx.attempts:
             ctx.error = "reviewer routes exhausted: " + ", ".join(
                 f"{rec['profile']} ({attempt_failure(rec)})" for rec in ctx.attempts)
+            if gone:
+                ctx.error += "; not offered: " + ", ".join(gone)
         else:
-            _, ctx.error = no_reviewer_reason(
-                ctx.executor_family, ctx.p["review_route"], availability())
+            if gone:
+                ctx.error = review_exhausted_error([], [], [], gone)
+            else:
+                _, ctx.error = no_reviewer_reason(
+                    ctx.executor_family, ctx.p["review_route"], availability())
 
 
 def pending_fix(ctx):
@@ -237,6 +249,10 @@ def pending_summary(ctx, c):
              f"- committed: {ctx.base}..{ctx.head}; review finished after a pending review"]
     if outcome == "review_pending":
         lines.append(f"- still pending: {first_reviewer_back(ctx.executor_family, ctx.p['review_route'], availability())}")
+    if ctx.skipped_not_offered:
+        lines.append("- skipped not offered: " + ", ".join(
+            f"{entry['profile']} ({entry['pattern']} not in agy models)"
+            for entry in ctx.skipped_not_offered))
     if ctx.error:
         lines.append(f"- stopped at review: {ctx.error}")
     if ctx.reviewer_profile == CLAUDE_REVIEW:
@@ -297,6 +313,8 @@ def pending_record(ctx, c, summary_file):
         rec["deviation"] = c["deviation"]
     if ctx.p.get("diff_exclude"):
         rec["diff_excluded"] = ctx.p["diff_exclude"]
+    if ctx.skipped_not_offered:
+        rec["skipped_not_offered"] = ctx.skipped_not_offered
     if ctx.pending_file.exists():
         rec["pending"] = str(ctx.pending_file)
     if ctx.reviewer_profile == CLAUDE_REVIEW:
