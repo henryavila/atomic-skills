@@ -58,6 +58,9 @@ def _publish_slot(run):
         "profile": identity.profile,
         "role": setup.role,
         "cwd": str(Path(setup.cwd).resolve()),
+        # The id this run launched. The catalogue may resolve another one by the
+        # time a lost runner is recorded; the slot keeps the launched model.
+        "model": identity.model,
         **({"review_method": method} if method else {}),
         "machine": local_machine(),
         **ATTRIBUTION,

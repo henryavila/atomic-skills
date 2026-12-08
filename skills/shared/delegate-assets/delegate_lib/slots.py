@@ -1,5 +1,6 @@
 import dataclasses, datetime as dt, fcntl, json, os, sys, time
 from pathlib import Path
+from typing import Optional
 
 from delegate_lib.config import (
     ATTRIBUTION, DEFAULT_MAX_SLOTS, LOG, MODELS, PAUSED, REMOTE_ACTIVE_FALLBACK_S, RUNNING,
@@ -135,7 +136,8 @@ def record_lost_runner(path, slot, remote=False):
     except (TypeError, ValueError):
         duration = 0
     profile = slot.get("profile")
-    model, family = ((model_for(profile) or MODELS[profile][1], MODELS[profile][2])
+    model, family = ((slot.get("model") or model_for(profile) or MODELS[profile][1],
+                      MODELS[profile][2])
                      if profile in MODELS else (None, None))
     variant = model_variant(model, slot.get("role"))
     method = review_method(family, slot.get("role"), slot.get("review_method", "first"))
@@ -209,6 +211,9 @@ class RemoteActiveSpec:
     host: str
     limit_s: float
     review_method: str = "first"
+    # The model the run launched, kept for a runner_lost record. Absent on files
+    # written before the catalogue resolved models.
+    model: Optional[str] = None
 
 
 def new_remote_active(request=None, *legacy, **fields):
@@ -231,6 +236,7 @@ def new_remote_active(request=None, *legacy, **fields):
         "id": request.task_id, "project": request.project, "profile": request.profile,
         "role": request.role, "machine": request.host, **ATTRIBUTION,
         **({"review_method": request.review_method} if request.role == "review" else {}),
+        **({"model": request.model} if request.model else {}),
         "started": started.isoformat(timespec="microseconds"),
         "runner_pid": os.getpid(), "runner_start": process_identity(os.getpid()),
         "token": token,

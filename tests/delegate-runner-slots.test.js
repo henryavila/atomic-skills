@@ -1075,7 +1075,8 @@ setup.role = 'review'
 setup.cwd = str(d.RUNNING)
 setup.options = type('Options', (), {'review_method': 'second'})()
 setup.identity = type('Identity', (), {
-    'executor': 'opencode', 'profile': 'muse-review', 'family': 'meta'})()
+    'executor': 'opencode', 'profile': 'muse-review', 'family': 'meta',
+    'model': 'opencode-go/muse-spark-1.3-contributor'})()
 run = type('Run', (), {})()
 run.setup, run.p, run.slot_file, run.slot_data = setup, P(), None, None
 run.started = d.now().isoformat(timespec='microseconds')
@@ -1088,6 +1089,34 @@ path, active = d.new_remote_active(d.RemoteActiveSpec(
 assert active['review_method'] == 'second', active
 assert not path.exists(), 'new_remote_active writes nothing'
 `);
+    assert.equal(res.status, 0, res.stderr);
+  });
+
+  it('R12 a published slot and its runner_lost record keep the launched model', () => {
+    const res = pythonHarness(`
+class P: pid = os.getpid()
+setup = type('Setup', (), {})()
+setup.task_id = 'SLOT-MODEL'
+setup.project = 'repo'
+setup.role = 'implement'
+setup.cwd = str(d.RUNNING)
+setup.options = type('Options', (), {'review_method': 'first'})()
+setup.identity = type('Identity', (), {
+    'executor': 'agy', 'profile': 'agy', 'family': 'gemini',
+    'model': 'gemini-4-hydrogen-high'})()
+run = type('Run', (), {})()
+run.setup, run.p, run.slot_file, run.slot_data = setup, P(), None, None
+run.started = d.now().isoformat(timespec='microseconds')
+d.RUNNING.mkdir(parents=True)
+d._publish_slot(run)
+data = json.loads(run.slot_file.read_text())
+assert data['model'] == 'gemini-4-hydrogen-high', data
+d.record_lost_runner(run.slot_file, data)
+rec = json.loads(d.LOG.read_text().splitlines()[-1])
+assert rec['failure'] == 'runner_lost', rec
+assert rec['model'] == 'gemini-4-hydrogen-high', rec
+assert rec['family'] == 'gemini', rec
+`, { FAKE_AGY_MODELS: 'Fetching available models...\\ngemini-5-hydrogen-high\\tlabel\\n' });
     assert.equal(res.status, 0, res.stderr);
   });
 
