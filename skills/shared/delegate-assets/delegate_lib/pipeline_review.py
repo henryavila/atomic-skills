@@ -20,9 +20,9 @@ from delegate_lib.fix_round import (
     FixRoundRequest, StepRequest, fix_round, observed_gate,
 )
 from delegate_lib.pipeline import (
-    VerdictInput, build_pipeline_state, cooling_until, pipeline_attempt, pipeline_pending_file,
-    pipeline_verdict, review_exhausted_error, run_pipeline_commit, run_pipeline_executor,
-    run_pipeline_gate,
+    VerdictInput, build_pipeline_state, cooling_until, not_offered_entries, pipeline_attempt,
+    pipeline_pending_file, pipeline_verdict, review_exhausted_error, run_pipeline_commit,
+    run_pipeline_executor, run_pipeline_gate,
 )
 from delegate_lib.review_routes import (
     first_reviewer_back,
@@ -52,10 +52,17 @@ def run_pipeline_review(st):
         "{{DIFF_RANGE}}", f"{st.base_commit}...HEAD"))
     executor_family = MODELS[st.executor_profile][2]
     skipped_reviewers = []
+    # A reviewer the catalogue dropped is skipped even when an earlier one runs.
+    gone = not_offered_entries(
+        [p for p in st.review_route if MODELS[p][2] != executor_family])
+    st.skipped_not_offered.extend(gone)
+    not_offered_reviewers = [entry["profile"] for entry in gone]
     for profile in st.review_route:
         check_paused()
         if MODELS[profile][2] == executor_family:
             skipped_reviewers.append(profile)
+            continue
+        if profile in not_offered_reviewers:
             continue
         until = cooling_until(profile)
         if until:
@@ -89,11 +96,12 @@ def run_pipeline_review(st):
     tried = [rec for rec in st.attempts if rec["role"] == "review"]
     # A reviewer refused for size will refuse again: it does not decide this.
     waiting = [rec for rec in tried if rec["failure"] != OVER_MODEL_CAP]
-    if ((waiting or st.skipped_cooling_review)
+    if ((waiting or st.skipped_cooling_review or not_offered_reviewers)
             and all(rec["failure"] in NO_CAPACITY for rec in waiting)):
         st.outcome = "review_pending"
         st.pending_file = pipeline_pending_file(st, review_card_copy, gated_snapshot[0], executor_family)
-    st.error = review_exhausted_error(tried, skipped_reviewers, st.skipped_cooling_review)
+    st.error = review_exhausted_error(tried, skipped_reviewers, st.skipped_cooling_review,
+                                      not_offered_reviewers)
 
 
 def review_second_pass(st, profile, review_card_copy, gated_snapshot):
@@ -194,7 +202,8 @@ def trim_pipeline_lines(st, lines, head_count, fix_lines):
     decisive = [i for i, rec in enumerate(st.attempts)
                 if rec is st.executor_rec or rec is st.review_rec]
     prefix = (head_count + bool(st.error) + bool(st.pending_file) + bool(st.reordered)
-              + bool(st.skipped_cooling) + (st.reviewer_profile == CLAUDE_REVIEW)
+              + bool(st.skipped_cooling) + bool(st.skipped_not_offered)
+              + (st.reviewer_profile == CLAUDE_REVIEW)
               + bool(st.executor_error_after_commit))
     tail = 2 + len(fix_lines)
     keep = set(range(prefix)) | {prefix + i for i in decisive} | set(range(len(lines) - tail, len(lines)))
@@ -229,6 +238,10 @@ def pipeline_summary(st, c, head):
     if st.skipped_cooling:
         lines.append("- skipped cooling: " + ", ".join(
             f"{entry['profile']} until {entry['until']}" for entry in st.skipped_cooling))
+    if st.skipped_not_offered:
+        lines.append("- skipped not offered: " + ", ".join(
+            f"{entry['profile']} ({entry['pattern']} not in agy models)"
+            for entry in st.skipped_not_offered))
     if st.reviewer_profile == CLAUDE_REVIEW:
         lines.append(f"- reviewed by the fallback reviewer {CLAUDE_REVIEW} "
                      f"({MODELS[CLAUDE_REVIEW][1]}), allowed by the operator")
@@ -298,6 +311,8 @@ def pipeline_record(st, c, head, summary_file):
         rec["reordered"] = st.reordered
     if st.skipped_cooling:
         rec["skipped_cooling"] = st.skipped_cooling
+    if st.skipped_not_offered:
+        rec["skipped_not_offered"] = st.skipped_not_offered
     if st.executor_error_after_commit:
         rec["executor_error_after_commit"] = True
     if st.a.host:

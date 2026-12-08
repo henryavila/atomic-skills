@@ -14,7 +14,7 @@ from delegate_lib.availability import (
     agy_claude_model, cpu_count, oversubscription_warning,
 )
 from delegate_lib.config import (
-    FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, MUSE_MODEL, PAUSED,
+    AGY_MODEL_PATTERNS, FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, MUSE_MODEL, PAUSED,
     TRAINS_ON_REQUESTS, model_variant,
 )
 from delegate_lib.core import (
@@ -23,6 +23,7 @@ from delegate_lib.core import (
 from delegate_lib.failures import (
     claude_login, claude_login_help, claude_login_problem,
 )
+from delegate_lib.model_catalog import agy_models, resolve_model
 from delegate_lib.opencode_version import incompatible_message, opencode_version
 from delegate_lib.remote_protocol import (
     RemoteError, remote_checks, remote_ready,
@@ -264,7 +265,11 @@ def cmd_profiles(a):
         except RemoteError as exc:
             host_error = exc.detail
     incompatible_printed = False
+    catalogue = agy_models()
     for name, (executor, model, family) in MODELS.items():
+        if executor == "agy":
+            resolved = resolve_model(name, catalogue)
+            model = resolved if resolved is not None else model
         if name in FLASH_PROFILES and model != FLASH_MODEL:
             # `run` refuses the same override; show Flash and mark the entries
             # refused instead of advertising a model that will never launch.
@@ -307,3 +312,6 @@ def cmd_profiles(a):
                 continue
             policy = access_policy(AccessRequest(executor, role, cwd))
             print(f"  {label} | {format_access(policy['access'])}")
+    for name, pattern in AGY_MODEL_PATTERNS.items():
+        if resolve_model(name, catalogue) is None and catalogue is not None:
+            print(f"not offered: {name} ({pattern} not in agy models)")

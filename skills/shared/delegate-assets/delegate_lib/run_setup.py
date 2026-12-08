@@ -15,7 +15,8 @@ from delegate_lib.checkpoint import (
     find_resume,
 )
 from delegate_lib.config import (
-    AGY_OPUS_MAX_INPUT_BYTES, ALIASES, ARGV_PROMPT_EXECUTORS, DEFAULT_IDLE_TIMEOUT_S, DEFAULT_TIMEOUT_S,
+    AGY_MODEL_PATTERNS, AGY_OPUS_MAX_INPUT_BYTES, ALIASES, ARGV_PROMPT_EXECUTORS,
+    DEFAULT_IDLE_TIMEOUT_S, DEFAULT_TIMEOUT_S,
     EXECUTOR_FLAGS, HOME, MAX_ARG_BYTES, MAX_REVIEW_INPUT_BYTES, MODELS,
     OVER_MODEL_CAP, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE, RESUME_SECTION, REVIEW_CHECKS,
     REVIEW_METHODS, REVIEW_PROFILES, model_variant, review_method,
@@ -27,6 +28,7 @@ from delegate_lib.core import (
 from delegate_lib.model_policy import (
     check_agy_claude, check_claude_review, check_model_allowed, check_review_family,
 )
+from delegate_lib.model_catalog import model_for
 from delegate_lib.opencode_version import incompatible_message, opencode_version
 from delegate_lib.process import (
     ProcessTracker, ProgressWatch,
@@ -181,6 +183,11 @@ def _resolve_run_identity(role, options):
     family: Optional[str]
     if profile:
         executor, model, family = MODELS[profile]
+        if profile in AGY_MODEL_PATTERNS:
+            model = model_for(profile)
+            if model is None:
+                usage_error(f"not offered: {profile} "
+                            f"({AGY_MODEL_PATTERNS[profile]} not in agy models)")
     else:
         executor, model = options.executor, options.model
         family = "anthropic" if agy_claude_model(executor, model) else None

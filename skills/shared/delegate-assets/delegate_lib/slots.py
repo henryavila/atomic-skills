@@ -8,6 +8,7 @@ from delegate_lib.config import (
 from delegate_lib.core import (
     append, now,
 )
+from delegate_lib.model_catalog import model_for
 
 
 def get_max_slots(executor):
@@ -134,7 +135,8 @@ def record_lost_runner(path, slot, remote=False):
     except (TypeError, ValueError):
         duration = 0
     profile = slot.get("profile")
-    model, family = (MODELS[profile][1:] if profile in MODELS else (None, None))
+    model, family = ((model_for(profile) or MODELS[profile][1], MODELS[profile][2])
+                     if profile in MODELS else (None, None))
     variant = model_variant(model, slot.get("role"))
     method = review_method(family, slot.get("role"), slot.get("review_method", "first"))
     rec = {

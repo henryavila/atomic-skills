@@ -139,8 +139,11 @@ def pending_route(a, ctx):
                             ctx.executor_family, ctx.p["host"])
     if CLAUDE_REVIEW in wanted:
         check_claude_login()
-    return claude_last(order_route(
-        list(dict.fromkeys(r for r in wanted if MODELS[r][2] != ctx.executor_family)), availability()))
+    avail = availability()
+    reviewers = [r for r in dict.fromkeys(
+        r for r in wanted if MODELS[r][2] != ctx.executor_family)
+        if avail[r].get("offered") is not False]
+    return claude_last(order_route(reviewers, avail))
 
 
 def pending_run_step(ctx, request):

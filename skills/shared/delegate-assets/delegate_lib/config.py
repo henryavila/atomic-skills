@@ -96,17 +96,29 @@ MODELS = {
     "agy-opus-review": ("agy", "claude-opus-5-5-medium", "anthropic"),
     CLAUDE_REVIEW: ("claude", CLAUDE_MODEL, "anthropic"),
 }
-# Antigravity's independent quota groups, as `agy -p /quota` lists them. Models of
-# a group share its limits; a model outside this list keeps a limit of its own.
+# What `agy models` offers decides the id of each Antigravity profile: `*` is the
+# version, compared as a tuple of integers (5-5 > 4-6, 5 > 4), and the id in
+# MODELS is the fallback while the catalogue is unknown.
+AGY_MODEL_PATTERNS = {
+    "agy": "gemini-*-hydrogen-high",
+    "agy-review": "gemini-*-hydrogen-xhigh",
+    "agy-argon": "gemini-*-argon-high",
+    "agy-argon-review": "gemini-*-argon-high",
+    "agy-sonnet-review": "claude-sonnet-*-medium",
+    "agy-opus-review": "claude-opus-*-medium",
+}
+# The catalogue is an `agy models` listing, not a model call. A missing CLI,
+# a failure or unreadable output means unknown, never "nothing offered".
+AGY_MODELS_TIMEOUT_S = 15
+AGY_MODELS_TTL_S = 6 * 3600
+# Antigravity's independent quota groups, by model family. Models of a group
+# share its limits; a model outside these families keeps a limit of its own.
 AGY_POOLS = ("gemini", "claude-gpt", "argon")
-AGY_POOL_PREFIXES = (
-    ("gemini-4-argon-", "argon"),
-    ("claude-", "claude-gpt"),
-    ("gpt-oss-", "claude-gpt"),
-    ("gemini-4-neon-", "gemini"),
-    ("gemini-4-hydrogen-", "gemini"),
-    ("gemini-3.8-flash-", "gemini"),
-    ("gemini-pro-orchestrator-neon", "gemini"),
+AGY_POOL_PATTERNS = (
+    ("gemini-*-argon-*", "argon"),
+    ("claude-*", "claude-gpt"),
+    ("gpt-oss-*", "claude-gpt"),
+    ("gemini-*", "gemini"),
 )
 # Bucket ids in the same output; the Argon prefix has to be tried before Gemini's.
 AGY_BUCKET_POOLS = (("gemini-argon-", "argon"), ("3p-", "claude-gpt"), ("gemini-", "gemini"))
