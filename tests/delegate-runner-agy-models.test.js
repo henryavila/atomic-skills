@@ -1,0 +1,280 @@
+import { describe, it, beforeEach, afterEach } from 'node:test';
+import { strict as assert } from 'node:assert';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import {
+  DELEGATE_PY,
+  PYTHON3,
+  git,
+  initGitRepo,
+  makeFakeBin,
+  readLogRecords,
+  runDelegate,
+} from './helpers/delegate-runner-kit.js';
+
+const HYDROGEN_HIGH = 'gemini-4-hydrogen-high';
+const HYDROGEN_XHIGH = 'gemini-4-hydrogen-xhigh';
+const ARGON = 'gemini-4-argon-high';
+const SONNET = 'claude-sonnet-5-5-medium';
+const REVIEW = 'R01 | minor | feature.txt:1 | nit | test | fix it\nTOTAL major=0 medium=0 minor=1\n';
+
+function catalogue(ids) {
+  return ['Fetching available models...', ...ids.map(id => `${id}\tlabel`)].join('\n') + '\n';
+}
+
+// What `agy models` printed on 2026-12-08: no Argon group is offered any more.
+const TODAY = catalogue([
+  'gemini-4-neon-high',
+  'gemini-4-neon-low',
+  'gemini-4-carbon-high',
+  'gemini-pro-orchestrator-medium',
+  HYDROGEN_HIGH,
+  HYDROGEN_XHIGH,
+  'claude-opus-5-5-medium',
+  SONNET,
+]);
+
+describe('delegate.py Antigravity model catalogue', () => {
+  let root;
+  let atomicHome;
+  let repoDir;
+  let outDir;
+  let seqDir;
+  let argvFile;
+  let countFile;
+  let cardPath;
+  let reviewCardPath;
+  let baseEnv;
+
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'as-delegate-agy-models-')));
+    atomicHome = join(root, 'atomic-home');
+    repoDir = join(root, 'repo');
+    outDir = join(root, 'out');
+    seqDir = join(root, 'seq');
+    argvFile = join(root, 'argv.json');
+    countFile = join(root, 'models-count.txt');
+    mkdirSync(join(atomicHome, 'delegate'), { recursive: true });
+    mkdirSync(join(root, 'empty-home'), { recursive: true });
+    mkdirSync(repoDir, { recursive: true });
+    mkdirSync(seqDir, { recursive: true });
+    initGitRepo(repoDir);
+    cardPath = join(root, 'card.md');
+    reviewCardPath = join(root, 'review-card.md');
+    writeFileSync(cardPath, '# Task\nDo it.\n');
+    writeFileSync(reviewCardPath, '# Review\nReview the diff below.\n');
+    const fakes = makeFakeBin(root, ['opencode', 'codex', 'agy', 'claude']);
+    baseEnv = {
+      PATH: `${fakes.binDir}:${process.env.PATH || '/usr/bin:/bin'}`,
+      HOME: join(root, 'empty-home'),
+      ATOMIC_SKILLS_HOME: atomicHome,
+      DELEGATE_PEAK_WINDOWS: '',
+      DELEGATE_NO_FALLBACK_PATHS: '1',
+      DELEGATE_CODEX_MODEL: undefined,
+      DELEGATE_OPENCODE_MODEL: undefined,
+      DELEGATE_CLAUDE_MODEL: undefined,
+      FAKE_AGY_MODELS: undefined,
+      FAKE_AGY_MODELS_EXIT: undefined,
+      FAKE_AGY_MODELS_COUNT: undefined,
+      FAKE_AGY_QUOTA: undefined,
+      FAKE_ARGV_FILE: argvFile,
+      FAKE_STDOUT: '',
+      FAKE_LAST_MESSAGE: undefined,
+      FAKE_STDERR: undefined,
+      FAKE_EXIT: '0',
+      TZ: 'UTC',
+      DELEGATE_NOW: '2026-11-20T15:00:00Z',
+    };
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function route(env = {}, args = []) {
+    const res = runDelegate(['route', '--role', 'implement', '--json', ...args], { ...baseEnv, ...env });
+    assert.equal(res.status, 0, res.stderr);
+    return JSON.parse(res.stdout);
+  }
+  function modelsCount() {
+    if (!existsSync(countFile)) return 0;
+    return readFileSync(countFile, 'utf8').trim().split('\n').filter(Boolean).length;
+  }
+  function steps(configs, extra = {}) {
+    rmSync(seqDir, { recursive: true, force: true });
+    mkdirSync(seqDir, { recursive: true });
+    configs.forEach((cfg, i) => writeFileSync(join(seqDir, `step_${i}.json`), JSON.stringify(cfg)));
+    return { ...baseEnv, DELEGATE_NOW: undefined, FAKE_SEQ_DIR: seqDir, ...extra };
+  }
+  function commitFeature() {
+    const base = git(repoDir, 'rev-parse', 'HEAD');
+    writeFileSync(join(repoDir, 'feature.txt'), 'work\n');
+    git(repoDir, 'add', 'feature.txt');
+    git(repoDir, 'commit', '-m', 'feature');
+    return `${base}...HEAD`;
+  }
+  function pipelineArgs(routeList, reviewRoute = 'codex-review') {
+    return ['pipeline', '--id', 'P1', '--task', 'catalogue pipeline', '--role', 'implement',
+      '--cwd', repoDir, '--card', cardPath, '--route', routeList, '--gate', 'true',
+      '--review-card', reviewCardPath, '--review-route', reviewRoute, '--out', outDir, '--confirmed'];
+  }
+  function argv() {
+    return JSON.parse(readFileSync(argvFile, 'utf8'));
+  }
+  function modelArg() {
+    const args = argv();
+    return args[args.indexOf('--model') + 1];
+  }
+
+  it('route names each profile the catalogue no longer offers and moves it last', () => {
+    const env = { FAKE_AGY_MODELS: TODAY };
+    const text = runDelegate(['route', '--role', 'implement', '--open-design'], { ...baseEnv, ...env });
+    assert.equal(text.status, 0, text.stderr);
+    assert.match(text.stdout,
+      /^not offered: agy-argon \(gemini-\*-argon-high not in agy models\)$/m);
+    assert.match(text.stdout,
+      /^not offered: agy-argon-review \(gemini-\*-argon-high not in agy models\)$/m);
+    assert.doesNotMatch(text.stdout, /^not offered: agy-review/m);
+    const out = route(env, ['--open-design']);
+    assert.equal(out.profiles.agy.offered, true);
+    assert.equal(out.profiles.agy.model, HYDROGEN_HIGH);
+    assert.equal(out.profiles['agy-argon'].offered, false);
+    assert.equal(out.profiles['agy-argon-review'].offered, false);
+    assert.deepEqual(out.route, ['codex', 'agy', 'agy-argon']);
+    const profiles = runDelegate(['profiles'], { ...baseEnv, ...env });
+    assert.equal(profiles.status, 0, profiles.stderr);
+    assert.match(profiles.stdout, /^agy \| agy \| gemini-4-hydrogen-high \| gemini \| found$/m);
+    assert.match(profiles.stdout,
+      /^not offered: agy-argon \(gemini-\*-argon-high not in agy models\)$/m);
+  });
+
+  it('a pipeline skips a not offered executor with no attempt and launches the next one', () => {
+    const env = steps([
+      { FAKE_COMMIT_FILE: 'feature.txt' },
+      { FAKE_STDOUT: REVIEW, FAKE_LAST_MESSAGE: REVIEW },
+    ], { FAKE_AGY_MODELS: TODAY });
+    const res = runDelegate(pipelineArgs('agy-argon,agy'), env);
+    assert.equal(res.status, 0, res.stderr + res.stdout);
+    const recs = readLogRecords(atomicHome);
+    const runs = recs.filter(r => r.kind === 'run');
+    assert.deepEqual(runs.map(r => r.executor), ['agy', 'codex']);
+    assert.equal(runs[0].model, HYDROGEN_HIGH);
+    const launched = JSON.parse(readFileSync(join(seqDir, 'argv_0.json'), 'utf8'));
+    assert.equal(launched[launched.indexOf('--model') + 1], HYDROGEN_HIGH);
+    const pipe = recs.find(r => r.kind === 'pipeline');
+    assert.deepEqual(pipe.attempts.map(r => r.profile), ['agy', 'codex-review']);
+    assert.deepEqual(pipe.skipped_not_offered.map(s => s.profile), ['agy-argon']);
+    assert.match(readFileSync(join(outDir, 'P1.summary.md'), 'utf8'),
+      /skipped not offered: agy-argon \(gemini-\*-argon-high not in agy models\)/);
+  });
+
+  it('a pipeline skips a not offered reviewer and records where it skipped it', () => {
+    const env = steps([
+      { FAKE_COMMIT_FILE: 'feature.txt' },
+      { FAKE_STDOUT: REVIEW, FAKE_LAST_MESSAGE: REVIEW },
+    ], { FAKE_AGY_MODELS: TODAY });
+    const res = runDelegate(pipelineArgs('codex', 'agy-argon-review,agy-review'), env);
+    assert.equal(res.status, 0, res.stderr + res.stdout);
+    const recs = readLogRecords(atomicHome);
+    const pipe = recs.find(r => r.kind === 'pipeline');
+    assert.equal(pipe.outcome, 'reviewed');
+    assert.equal(pipe.reviewer_profile, 'agy-review');
+    assert.deepEqual(pipe.skipped_not_offered.map(s => s.profile), ['agy-argon-review']);
+    const review = recs.filter(r => r.kind === 'run' && r.role === 'review');
+    assert.equal(review.length, 1);
+    assert.equal(review[0].model, HYDROGEN_XHIGH);
+  });
+
+  it('a pipeline whose whole executor route is gone ends no_executor without a run', () => {
+    const env = steps([], { FAKE_AGY_MODELS: TODAY });
+    const res = runDelegate(pipelineArgs('agy-argon'), env);
+    assert.equal(res.status, 1, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    assert.deepEqual(recs.filter(r => r.kind === 'run'), []);
+    const pipe = recs.find(r => r.kind === 'pipeline');
+    assert.equal(pipe.outcome, 'no_executor');
+    assert.match(pipe.error, /not offered: agy-argon/);
+    assert.deepEqual(pipe.skipped_not_offered.map(s => s.profile), ['agy-argon']);
+  });
+
+  it('a pipeline whose whole review route is gone stays review_pending', () => {
+    const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }], { FAKE_AGY_MODELS: TODAY });
+    const res = runDelegate(pipelineArgs('codex', 'agy-argon-review'), env);
+    assert.equal(res.status, 1, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    assert.deepEqual(recs.filter(r => r.kind === 'run' && r.role === 'review'), []);
+    const pipe = recs.find(r => r.kind === 'pipeline');
+    assert.equal(pipe.outcome, 'review_pending');
+    assert.deepEqual(pipe.skipped_not_offered.map(s => s.profile), ['agy-argon-review']);
+    assert.match(pipe.error, /not offered: agy-argon-review/);
+  });
+
+  it('agy launches the highest offered version of its pattern', () => {
+    const res = runDelegate(['run', '--id', 'M1', '--task', 'catalogue', '--role', 'implement',
+      '--profile', 'agy', '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed'],
+    { ...baseEnv, FAKE_AGY_MODELS: catalogue(['gemini-4-hydrogen-high', 'gemini-5-hydrogen-high']) });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(modelArg(), 'gemini-5-hydrogen-high');
+    const rec = readLogRecords(atomicHome).find(r => r.kind === 'run');
+    assert.equal(rec.model, 'gemini-5-hydrogen-high');
+  });
+
+  it('agy-sonnet-review picks the highest offered Sonnet version', () => {
+    const range = commitFeature();
+    const offered = catalogue([
+      'claude-sonnet-5-5-medium',
+      'claude-sonnet-6-medium',
+      'claude-opus-5-5-medium',
+    ]);
+    assert.equal(route({ FAKE_AGY_MODELS: offered }).profiles['agy-sonnet-review'].model,
+      'claude-sonnet-6-medium');
+    const res = runDelegate(['run', '--id', 'M2', '--task', 'catalogue', '--role', 'review',
+      '--profile', 'agy-sonnet-review', '--cwd', repoDir, '--card', reviewCardPath,
+      '--diff-range', range, '--out', outDir, '--confirmed', '--author-family', 'deepseek'],
+    { ...baseEnv, FAKE_AGY_MODELS: offered, FAKE_STDOUT: REVIEW, FAKE_LAST_MESSAGE: REVIEW });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(modelArg(), 'claude-sonnet-6-medium');
+  });
+
+  it('a failing or unparsable catalogue keeps every fallback id and offers no skip', () => {
+    for (const env of [{ FAKE_AGY_MODELS: undefined },
+      { FAKE_AGY_MODELS: TODAY, FAKE_AGY_MODELS_EXIT: '1' },
+      { FAKE_AGY_MODELS: 'Fetching available models...\nnot an id label line\n' }]) {
+      const out = route(env);
+      assert.equal(out.profiles.agy.model, HYDROGEN_HIGH, JSON.stringify(env));
+      assert.equal(out.profiles['agy-argon'].model, ARGON, JSON.stringify(env));
+      assert.equal(out.profiles['agy-argon'].offered, null, JSON.stringify(env));
+      const text = runDelegate(['route', '--role', 'implement'], { ...baseEnv, ...env });
+      assert.doesNotMatch(text.stdout, /not offered:/);
+    }
+  });
+
+  it('caches the catalogue for the TTL and asks again when the TTL is 0', () => {
+    const env = { ...baseEnv, FAKE_AGY_MODELS: TODAY, FAKE_AGY_MODELS_COUNT: countFile };
+    route(env);
+    assert.equal(modelsCount(), 1);
+    route(env);
+    assert.equal(modelsCount(), 1);
+    route({ ...env, DELEGATE_MODEL_CATALOG_TTL: '0' });
+    assert.equal(modelsCount(), 2);
+    route({ ...env, DELEGATE_MODEL_CATALOG_TTL: '0' });
+    assert.equal(modelsCount(), 3);
+  });
+
+  it('groups any Gemini version and any Claude or GPT id by family', () => {
+    const script = ('import sys; sys.path.insert(0, sys.argv[1]); '
+      + 'from delegate_lib.availability import agy_pool; '
+      + 'print(agy_pool(sys.argv[2])); print(agy_pool(sys.argv[3]))');
+    const res = spawnSync(PYTHON3, ['-B', '-c', script, dirname(DELEGATE_PY),
+      'gemini-5-neon-high', 'claude-opus-6-high'], {
+      encoding: 'utf8',
+      env: { ...process.env, ATOMIC_SKILLS_HOME: atomicHome },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(res.stdout.trim().split('\n'), ['gemini', 'claude-gpt']);
+  });
+});
