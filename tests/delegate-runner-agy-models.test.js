@@ -129,6 +129,9 @@ describe('delegate.py Antigravity model catalogue', () => {
     const args = argv();
     return args[args.indexOf('--model') + 1];
   }
+  function pendingPath() {
+    return join(atomicHome, 'delegate', 'pending', 'repo', 'P1.json');
+  }
 
   it('route names each profile the catalogue no longer offers and moves it last', () => {
     const env = { FAKE_AGY_MODELS: TODAY };
@@ -211,6 +214,30 @@ describe('delegate.py Antigravity model catalogue', () => {
     assert.equal(pipe.outcome, 'review_pending');
     assert.deepEqual(pipe.skipped_not_offered.map(s => s.profile), ['agy-argon-review']);
     assert.match(pipe.error, /not offered: agy-argon-review/);
+    const summaryText = readFileSync(join(outDir, 'P1.summary.md'), 'utf8');
+    assert.match(summaryText, /review pending: not offered: agy-argon-review/);
+    assert.doesNotMatch(summaryText, /every reviewer was out of quota or had no free slot/);
+  });
+
+  it('review-pending keeps a review pending when every reviewer is not offered', () => {
+    const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }], { FAKE_AGY_MODELS: TODAY });
+    const left = runDelegate(pipelineArgs('codex', 'agy-argon-review'), env);
+    assert.equal(left.status, 1, left.stderr);
+    const listing = runDelegate(['review-pending'], { ...baseEnv, FAKE_AGY_MODELS: TODAY });
+    assert.equal(listing.status, 0, listing.stderr);
+    assert.match(listing.stdout, /not offered: agy-argon-review/);
+    assert.doesNotMatch(listing.stdout, /no reviewer CLI was found/);
+    const before = readLogRecords(atomicHome).length;
+    const res = runDelegate(['review-pending', '--id', 'P1', '--confirmed'],
+      { ...baseEnv, FAKE_AGY_MODELS: TODAY });
+    assert.equal(res.status, 1, res.stderr);
+    const recs = readLogRecords(atomicHome).slice(before);
+    assert.deepEqual(recs.map(r => r.kind), ['pipeline']);
+    assert.equal(recs[0].outcome, 'review_pending');
+    assert.deepEqual(recs[0].skipped_not_offered.map(s => s.profile), ['agy-argon-review']);
+    assert.match(recs[0].error, /not offered: agy-argon-review/);
+    assert.ok(existsSync(pendingPath()));
+    assert.match(res.stdout, /still pending: not offered: agy-argon-review/);
   });
 
   it('agy launches the highest offered version of its pattern', () => {
@@ -221,6 +248,13 @@ describe('delegate.py Antigravity model catalogue', () => {
     assert.equal(modelArg(), 'gemini-5-hydrogen-high');
     const rec = readLogRecords(atomicHome).find(r => r.kind === 'run');
     assert.equal(rec.model, 'gemini-5-hydrogen-high');
+    // Text order would pick 9; the version is a tuple of integers, so 10 wins.
+    const numeric = runDelegate(['run', '--id', 'M1B', '--task', 'catalogue', '--role', 'implement',
+      '--profile', 'agy', '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed'],
+    { ...baseEnv, FAKE_AGY_MODELS: catalogue(['gemini-9-hydrogen-high', 'gemini-10-hydrogen-high']),
+      DELEGATE_MODEL_CATALOG_TTL: '0' });
+    assert.equal(numeric.status, 0, numeric.stderr);
+    assert.equal(modelArg(), 'gemini-10-hydrogen-high');
   });
 
   it('agy-sonnet-review picks the highest offered Sonnet version', () => {
@@ -238,6 +272,14 @@ describe('delegate.py Antigravity model catalogue', () => {
     { ...baseEnv, FAKE_AGY_MODELS: offered, FAKE_STDOUT: REVIEW, FAKE_LAST_MESSAGE: REVIEW });
     assert.equal(res.status, 0, res.stderr);
     assert.equal(modelArg(), 'claude-sonnet-6-medium');
+    // As with Gemini, `sonnet-10` is above `sonnet-9` only as an integer tuple.
+    const numeric = runDelegate(['run', '--id', 'M2B', '--task', 'catalogue', '--role', 'review',
+      '--profile', 'agy-sonnet-review', '--cwd', repoDir, '--card', reviewCardPath,
+      '--diff-range', range, '--out', outDir, '--confirmed', '--author-family', 'deepseek'],
+    { ...baseEnv, FAKE_AGY_MODELS: catalogue(['claude-sonnet-9-medium', 'claude-sonnet-10-medium']),
+      DELEGATE_MODEL_CATALOG_TTL: '0', FAKE_STDOUT: REVIEW, FAKE_LAST_MESSAGE: REVIEW });
+    assert.equal(numeric.status, 0, numeric.stderr);
+    assert.equal(modelArg(), 'claude-sonnet-10-medium');
   });
 
   it('a failing or unparsable catalogue keeps every fallback id and offers no skip', () => {
