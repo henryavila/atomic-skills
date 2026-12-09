@@ -107,6 +107,14 @@ AGY_MODEL_PATTERNS = {
     "agy-sonnet-review": "claude-sonnet-*-medium",
     "agy-opus-review": "claude-opus-*-medium",
 }
+# The family of an Antigravity model, read from its id like the patterns above:
+# the catalogue may resolve an id no table names, and the review rule still has
+# to know whose family it is. An id matching none of them has no known family.
+AGY_MODEL_FAMILIES = (
+    ("gemini-*", "gemini"),
+    ("claude-*", "anthropic"),
+    ("gpt-oss-*", "openai"),
+)
 # The catalogue is an `agy models` listing, not a model call. A missing CLI,
 # a failure or unreadable output means unknown, never "nothing offered".
 AGY_MODELS_TIMEOUT_S = 15
