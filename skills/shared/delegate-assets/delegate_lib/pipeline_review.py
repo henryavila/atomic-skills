@@ -56,6 +56,7 @@ def run_pipeline_review(st):
     gone = not_offered_entries(
         [p for p in st.review_route if MODELS[p][2] != executor_family])
     st.skipped_not_offered.extend(gone)
+    st.skipped_not_offered_review.extend(gone)
     not_offered_reviewers = [entry["profile"] for entry in gone]
     for profile in st.review_route:
         check_paused()
@@ -217,6 +218,25 @@ def trim_pipeline_lines(st, lines, head_count, fix_lines):
     return lines
 
 
+def review_pending_reason(st):
+    """Why the review is pending, naming each reviewer of the review route.
+
+    Built from the review route alone: a reviewer that hit a provider limit or
+    a full slot, then the cooling ones, then the ones the catalogue no longer
+    offers, each with its own cause. An executor skipped earlier is not part of
+    this reason.
+    """
+    reasons = [f"{rec['profile']} ({attempt_failure(rec)})" for rec in st.attempts
+               if rec["role"] == "review" and rec["failure"] in NO_CAPACITY]
+    reasons += [f"{entry['profile']} (cooling until {entry['until']})"
+                for entry in st.skipped_cooling_review]
+    reasons += [(f"{entry['profile']} (not offered: {entry['pattern']} not in agy models)"
+                 if entry.get("pattern") else f"{entry['profile']} (not offered)")
+                for entry in st.skipped_not_offered_review]
+    return (", ".join(reasons) if reasons
+            else "every reviewer was out of quota or had no free slot")
+
+
 def pipeline_summary(st, c, head):
     """Print and write the pipeline summary; return its path."""
     details = st.attempt_root / "steps.json"
@@ -230,17 +250,8 @@ def pipeline_summary(st, c, head):
     if st.error:
         lines.append(f"- stopped at {st.step}: {st.error}")
     if st.pending_file:
-        reasons = []
-        if st.skipped_not_offered:
-            reasons.append("not offered: " + ", ".join(
-                f"{entry['profile']} ({entry['pattern']} not in agy models)"
-                for entry in st.skipped_not_offered))
-        if st.skipped_cooling:
-            reasons.append("out of quota or without a free slot")
-        reason = ("; ".join(reasons) if reasons
-                  else "every reviewer was out of quota or had no free slot")
-        lines.append(f"- review pending: {reason}; the work passed the gate. Finish with "
-                     f"`review-pending --id {st.task_id} --confirmed` "
+        lines.append(f"- review pending: {review_pending_reason(st)}; the work passed the gate. "
+                     f"Finish with `review-pending --id {st.task_id} --confirmed` "
                      f"({first_reviewer_back(MODELS[st.executor_profile][2], st.review_route, availability())}).")
     if st.reordered:
         lines.append("- tried last (provider limit or missing CLI): " + ", ".join(st.reordered))

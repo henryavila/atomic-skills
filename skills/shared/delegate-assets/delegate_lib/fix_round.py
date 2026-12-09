@@ -216,6 +216,9 @@ def _fix_route(fix, request, run_step, fix_card):
     for profile in dict.fromkeys([request.executor_profile, *request.route]):
         check_paused()
         if offered(profile) is False:
+            # The catalogue dropped this profile: it is named with its own
+            # reason, and no executor is launched for it.
+            tried.append({"profile": profile, "failure": "not offered"})
             continue
         rec = run_step(StepRequest(profile, "fix", str(fix_card),
                                    attachments=[request.card] if request.card else []))

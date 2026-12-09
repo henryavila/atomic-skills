@@ -335,20 +335,25 @@ def no_reviewer_reason(author_families, review_route, avail):
         codes.append("only_same_family")
         parts.append(f"no reviewer of another family in the route ({', '.join(route)})")
     else:
+        gone = [p for p in others if avail[p].get("offered") is False]
+        live = [p for p in others if p not in gone]
         missing = []
-        for profile in others:
+        for profile in live:
             cli = avail[profile]["executor"]
             if not avail[profile]["found"] and cli not in missing:
                 missing.append(cli)
         if missing:
             codes.append("cli_missing")
             parts.append("reviewers of another family not installed: " + ", ".join(missing))
-        cooling = [(p, avail[p]["cooling_until"]) for p in others
+        cooling = [(p, avail[p]["cooling_until"]) for p in live
                    if avail[p]["found"] and avail[p]["cooling_until"]]
         if cooling:
             codes.append("cooling")
             parts.append("reviewers of another family cooling: " + ", ".join(
                 f"{profile} until {until}" for profile, until in cooling))
+        if gone:
+            codes.append("not_offered")
+            parts.append("reviewers of another family not offered: " + ", ".join(gone))
     claude = avail.get(CLAUDE_REVIEW)
     if CLAUDE_REVIEW in route and claude and claude.get("found"):
         state, detail = claude_login()
@@ -434,6 +439,13 @@ def incompatible_profiles(avail):
     return names, avail[names[0]]["incompatible"]
 
 
+def print_not_offered(avail):
+    """One line per profile the catalogue no longer offers."""
+    for name, pattern in AGY_MODEL_PATTERNS.items():
+        if avail[name]["offered"] is False:
+            print(f"not offered: {name} ({pattern} not in agy models)")
+
+
 def cmd_route(a):
     avail = availability()
     peak = in_peak()
@@ -464,9 +476,7 @@ def cmd_route(a):
     if bad_names:
         print(f"incompatible: {', '.join(bad_names)} (opencode {bad_version}) "
               f"— {incompatible_message(bad_version)}")
-    for name, pattern in AGY_MODEL_PATTERNS.items():
-        if avail[name]["offered"] is False:
-            print(f"not offered: {name} ({pattern} not in agy models)")
+    print_not_offered(avail)
     if peak and not a.open_design:
         print(f"peak: {PEAK_EXECUTOR} first (DeepSeek peak hours)" if usable(PEAK_EXECUTOR, avail)
               else f"peak: {PEAK_EXECUTOR} is not usable now (DeepSeek peak hours)")
