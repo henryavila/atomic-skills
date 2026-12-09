@@ -67,6 +67,8 @@ class PendingReview:
     executor_timeout: int
     t0: float
     route: list = dataclasses.field(default_factory=list)
+    # The route as given, including an explicit --reviewer outside the stored one.
+    wanted: list = dataclasses.field(default_factory=list)
     attempts: list = dataclasses.field(default_factory=list)
     skipped_not_offered: list = dataclasses.field(default_factory=list)
     reviewer_profile: object = None
@@ -135,6 +137,7 @@ def pending_context(a, pending_file, p):
 def pending_route(a, ctx):
     """The reviewers of this pending review, checked and ordered by availability."""
     wanted = [*ctx.p["review_route"], *([a.reviewer] if a.reviewer else [])]
+    ctx.wanted = wanted
     for profile in wanted:
         check_claude_review(MODELS[profile][0], "review", a.allow_claude_review,
                             ctx.executor_family, ctx.p["host"])
@@ -211,7 +214,7 @@ def run_pending_route(ctx):
                 ctx.error += "; not offered: " + ", ".join(gone)
         else:
             _, ctx.error = no_reviewer_reason(
-                ctx.executor_family, ctx.p["review_route"], availability())
+                ctx.executor_family, ctx.wanted, availability())
 
 
 def pending_fix(ctx):

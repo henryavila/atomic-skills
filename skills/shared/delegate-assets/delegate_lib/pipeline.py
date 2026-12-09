@@ -268,8 +268,15 @@ def not_offered_entries(route, avail=None):
 def executor_exhausted_error(attempts, skipped_cooling=(), skipped_not_offered=()):
     """Why no executor ran, from the attempts and the skipped profiles."""
     if all(rec["failure"] == "provider_limit" for rec in attempts) and attempts:
-        error = "every executor route hit provider_limit: " + ", ".join(
-            rec["profile"] for rec in attempts)
+        if skipped_cooling:
+            named = [f"{rec['profile']} (provider_limit)" for rec in attempts]
+            named += [f"{entry['profile']} (cooling until {entry['until']})"
+                      for entry in skipped_cooling]
+            error = ("every executor route hit provider_limit or is cooling down: "
+                     + ", ".join(named))
+        else:
+            error = "every executor route hit provider_limit: " + ", ".join(
+                rec["profile"] for rec in attempts)
     elif not attempts:
         if skipped_cooling and skipped_not_offered:
             error = "every executor route is cooling down or not offered"
