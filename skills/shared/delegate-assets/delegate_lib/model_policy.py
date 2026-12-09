@@ -5,7 +5,7 @@ from delegate_lib.availability import (
     agy_claude_model,
 )
 from delegate_lib.config import (
-    AGY_MODEL_FAMILIES, CLAUDE_REVIEW, FAMILIES_TEXT, FLASH_MODEL, FLASH_PROFILES, MUSE_MODEL,
+    AGY_MODEL_FAMILIES, CLAUDE_REVIEW, FAMILIES_TEXT, FLASH_MODEL, FLASH_PROFILES, MODELS, MUSE_MODEL,
     OPENCODE_FAMILIES, OPENCODE_MODELS,
 )
 from delegate_lib.core import (
@@ -45,6 +45,10 @@ def model_family(executor, model, family=None):
         return next((f for pattern, f in AGY_MODEL_FAMILIES if fnmatchcase(model, pattern)), None)
     if executor == "claude":
         return "anthropic"
+    if executor == "codex":
+        # A raw --model has no profile family; the table names the model the
+        # runner launches, exactly as it did before an agy id could be resolved.
+        return family or next((f for e, m, f in MODELS.values() if e == executor and m == model), None)
     return family
 
 
