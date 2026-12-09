@@ -295,6 +295,24 @@ describe('delegate.py Antigravity model catalogue', () => {
     assert.throws(() => readFileSync(argvFile), { code: 'ENOENT' });
   });
 
+  it('a codex review of a non-openai family still launches its own model', () => {
+    const range = commitFeature();
+    const review = (id, model, author) => runDelegate(
+      ['run', '--id', id, '--task', 'family', '--role', 'review', '--executor', 'codex',
+        '--model', model, '--author-family', author, '--cwd', repoDir, '--card', reviewCardPath,
+        '--diff-range', range, '--out', outDir, '--confirmed'],
+      { ...baseEnv, FAKE_STDOUT: REVIEW, FAKE_LAST_MESSAGE: REVIEW });
+    const allowed = review('COD1', 'gpt-6.1-sol', 'deepseek');
+    assert.equal(allowed.status, 0, allowed.stderr);
+    assert.equal(modelArg(), 'gpt-6.1-sol');
+    const same = review('COD2', 'gpt-6.1-sol', 'openai');
+    assert.equal(same.status, 2, same.stderr);
+    assert.match(same.stderr, /gpt-6\.1-sol is openai and cannot review openai work/);
+    const unknown = review('COD3', 'llama-5-70b', 'deepseek');
+    assert.equal(unknown.status, 2, unknown.stderr);
+    assert.match(unknown.stderr, /the family of llama-5-70b is unknown/);
+  });
+
   it('an all-limit executor error names a not-offered profile as not offered', () => {
     const env = steps([LIMIT], { FAKE_AGY_MODELS: TODAY });
     const res = runDelegate(pipelineArgs('agy-argon,flash'), env);
@@ -303,6 +321,22 @@ describe('delegate.py Antigravity model catalogue', () => {
     assert.equal(pipe.outcome, 'no_executor');
     assert.match(pipe.error, /^every executor route hit provider_limit: flash; not offered: agy-argon$/);
     assert.doesNotMatch(pipe.error, /hit provider_limit: [^;]*agy-argon/);
+  });
+
+  it('an all-limit executor error keeps naming a cooling executor', () => {
+    const logDir = join(atomicHome, 'delegate');
+    mkdirSync(logDir, { recursive: true });
+    const completed = new Date(Date.now() - 60000).toISOString().replace('Z', '+00:00');
+    writeFileSync(join(logDir, 'runs.jsonl'), JSON.stringify({
+      kind: 'run', id: 'OLD', role: 'implement', executor: 'codex', model: 'gpt-6.1-sol',
+      family: 'openai', started: completed, completed, duration_s: 1, failure: 'provider_limit',
+    }) + '\n');
+    const res = runDelegate(pipelineArgs('codex,flash'), steps([LIMIT]));
+    assert.equal(res.status, 1, res.stderr);
+    const pipe = readLogRecords(atomicHome).find(r => r.kind === 'pipeline');
+    assert.equal(pipe.outcome, 'no_executor');
+    assert.match(pipe.error,
+      /^every executor route hit provider_limit or is cooling down: flash \(provider_limit\), codex \(cooling until [^)]+\)/);
   });
 
   it('a same-family reviewer and a not-offered other-family one say it is not offered', () => {
@@ -425,17 +459,17 @@ describe('delegate.py Antigravity model catalogue', () => {
   it('expires the cached catalogue once the TTL has passed, without sleeping', () => {
     const env = {
       ...baseEnv, FAKE_AGY_MODELS: catalogue(['gemini-4-hydrogen-high']),
-      FAKE_AGY_MODELS_COUNT: countFile,
+      FAKE_AGY_MODELS_COUNT: countFile, DELEGATE_MODEL_CATALOG_TTL: '2h',
     };
     assert.equal(route(env).profiles.agy.model, 'gemini-4-hydrogen-high');
     assert.equal(modelsCount(), 1);
-    // Five hours after the fetch: still inside the six-hour TTL.
-    assert.equal(route({ ...env, DELEGATE_NOW: '2026-11-20T20:00:00Z' })
+    // One hour after the fetch: still inside the two-hour TTL.
+    assert.equal(route({ ...env, DELEGATE_NOW: '2026-11-20T16:00:00Z' })
       .profiles.agy.model, 'gemini-4-hydrogen-high');
     assert.equal(modelsCount(), 1);
-    // Seven hours after it: the cached list is stale and the CLI is asked again.
+    // Three hours after it: the cached list is stale and the CLI is asked again.
     assert.equal(route({
-      ...env, DELEGATE_NOW: '2026-11-20T22:00:00Z',
+      ...env, DELEGATE_NOW: '2026-11-20T18:00:00Z',
       FAKE_AGY_MODELS: catalogue(['gemini-6-hydrogen-high']),
     }).profiles.agy.model, 'gemini-6-hydrogen-high');
     assert.equal(modelsCount(), 2);

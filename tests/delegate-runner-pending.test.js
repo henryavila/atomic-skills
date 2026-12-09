@@ -173,6 +173,43 @@ describe('delegate.py pending reviews', () => {
     assert.match(rec.error, /^no reviewer of another family in the route \(flash-review\)$/);
   });
 
+  it('review-pending names a not-offered --reviewer outside the stored route', () => {
+    leavePending();
+    const pending = JSON.parse(readFileSync(pendingFile(), 'utf8'));
+    pending.review_route = ['flash-review'];
+    writeFileSync(pendingFile(), JSON.stringify(pending));
+    const script = `
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location('delegate', sys.argv[1])
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
+d = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(d)
+a = type('A', (), {})()
+a.id, a.project, a.confirmed = 'P1', None, True
+a.reviewer, a.allow_claude_review, a.review_timeout, a.wait = 'agy-argon-review', False, None, 0
+try:
+    d.cmd_review_pending(a)
+except SystemExit as exc:
+    code = exc.code
+else:
+    code = None
+rec = json.loads(d.LOG.read_text().splitlines()[-1])
+print(json.dumps({'code': code, 'outcome': rec.get('outcome'), 'error': rec.get('error')}))
+`;
+    const res = spawnSync(PYTHON3, ['-B', '-c', script, DELEGATE_PY], {
+      env: {
+        ...process.env, ...baseEnv,
+        FAKE_AGY_MODELS: 'Fetching available models...\ngemini-4-hydrogen-high\tlabel\n',
+      },
+      encoding: 'utf8',
+    });
+    assert.equal(res.status, 0, res.stderr);
+    const result = JSON.parse(res.stdout.trim().split('\n').at(-1));
+    assert.equal(result.code, 1);
+    assert.equal(result.outcome, 'review_pending');
+    assert.equal(result.error, 'reviewers of another family not offered: agy-argon-review');
+  });
+
   it('review-pending finishes the review, records it and removes the pending file', () => {
     leavePending();
     const before = readLogRecords(atomicHome).length;

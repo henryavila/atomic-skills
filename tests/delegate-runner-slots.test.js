@@ -1117,7 +1117,7 @@ rec = json.loads(d.LOG.read_text().splitlines()[-1])
 assert rec['failure'] == 'runner_lost', rec
 assert rec['model'] == 'gemini-3-hydrogen-high', rec
 assert rec['family'] == 'gemini', rec
-`, { FAKE_AGY_MODELS: 'Fetching available models...\\ngemini-5-hydrogen-high\\tlabel\\n' });
+`, { FAKE_AGY_MODELS: 'Fetching available models...\ngemini-5-hydrogen-high\tlabel\n' });
     assert.equal(res.status, 0, res.stderr);
   });
 

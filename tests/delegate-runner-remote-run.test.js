@@ -33,6 +33,10 @@ import {
   runDelegateAsync,
 } from './helpers/delegate-runner-kit.js';
 
+// The catalogue resolves the agy profile to a model its table does not name, so
+// the active file has to keep the launched id rather than look it up again.
+const AGY_MODELS = ['Fetching available models...', 'gemini-5-hydrogen-high\tlabel'].join('\n') + '\n';
+
 describe('delegate.py remote host', () => {
   let root;
   let atomicHome;
@@ -751,8 +755,9 @@ print(d.process_identity(${Number(pid)}))
   it('a --host run is visible in running-remote while it works, takes no local slot and is gone after success', async () => {
     const ready = join(root, 'ready');
     const release = join(root, 'release');
-    const run = runDelegateAsync(runArgs(), remoteEnv({
+    const run = runDelegateAsync(runArgs(['--profile', 'agy']), remoteEnv({
       FAKE_READY_FILE: ready, FAKE_WAIT_FILE: release, FAKE_WAIT_TIMEOUT: '120', DELEGATE_MAX_OPENCODE: '1',
+      FAKE_AGY_MODELS: AGY_MODELS,
     }));
     try {
       await waitFor(() => existsSync(ready), 60000, 'remote executor start');
@@ -761,15 +766,15 @@ print(d.process_identity(${Number(pid)}))
       const active = JSON.parse(readFileSync(files[0], 'utf8'));
       assert.equal(active.id, 'RMT');
       assert.equal(active.project, 'repo');
-      assert.equal(active.profile, 'flash');
+      assert.equal(active.profile, 'agy');
       assert.equal(active.role, 'implement');
       assert.equal(active.machine, 'devbox');
-      assert.equal(active.model, 'opencode-go/deepseek-v4.1-flash',
-        'the active file names the model the run launched');
+      assert.equal(active.model, 'gemini-5-hydrogen-high',
+        'the active file names the model the run launched, not the profile table one');
       assert.equal(active.runner_pid, run.child.pid);
       assert.ok(active.runner_start, JSON.stringify(active));
       assert.match(active.token, /^[0-9a-f]{16,}$/);
-      assert.ok(files[0].endsWith(`/opencode-RMT-${active.token}.json`), files[0]);
+      assert.ok(files[0].endsWith(`/agy-RMT-${active.token}.json`), files[0]);
       assert.ok(Date.parse(active.expires) > Date.parse(active.started), JSON.stringify(active));
       assert.ok(!Number.isNaN(Date.parse(active.started)), JSON.stringify(active));
       assert.deepEqual(localSlots(), [], 'a remote run never has a local slot');
@@ -778,14 +783,14 @@ print(d.process_identity(${Number(pid)}))
 
       const status = runDelegate(['status'], remoteEnv());
       assert.equal(status.status, 0, status.stderr);
-      assert.match(status.stdout, /^RMT \| repo \| flash \| implement \| devbox \| \d+m \| remote$/m);
+      assert.match(status.stdout, /^RMT \| repo \| agy \| implement \| devbox \| \d+m \| remote$/m);
       const json = runDelegate(['status', '--json'], remoteEnv());
       assert.equal(json.status, 0, json.stderr);
       const listed = JSON.parse(json.stdout).active;
       assert.equal(listed.length, 1, json.stdout);
       assert.deepEqual(
         { ...listed[0], age_s: typeof listed[0].age_s },
-        { id: 'RMT', project: 'repo', profile: 'flash', role: 'implement', machine: 'devbox',
+        { id: 'RMT', project: 'repo', profile: 'agy', role: 'implement', machine: 'devbox',
           repo: 'repo', milestone: null, remote: true, started: active.started, age_s: 'number', idle_s: null, runner_gone: false });
 
       // The only OpenCode slot of this machine is still free.
