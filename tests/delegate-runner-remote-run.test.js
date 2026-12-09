@@ -764,6 +764,8 @@ print(d.process_identity(${Number(pid)}))
       assert.equal(active.profile, 'flash');
       assert.equal(active.role, 'implement');
       assert.equal(active.machine, 'devbox');
+      assert.equal(active.model, 'opencode-go/deepseek-v4.1-flash',
+        'the active file names the model the run launched');
       assert.equal(active.runner_pid, run.child.pid);
       assert.ok(active.runner_start, JSON.stringify(active));
       assert.match(active.token, /^[0-9a-f]{16,}$/);

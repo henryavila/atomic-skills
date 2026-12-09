@@ -37,6 +37,14 @@ const TODAY = catalogue([
   'claude-opus-5-5-medium',
   SONNET,
 ]);
+// The same day without the Claude groups: agy-sonnet-review is gone too.
+const NO_CLAUDE = catalogue([
+  'gemini-4-neon-high',
+  'gemini-4-carbon-high',
+  HYDROGEN_HIGH,
+  HYDROGEN_XHIGH,
+]);
+const LIMIT = { FAKE_EXIT: '1', FAKE_STDERR: 'ERROR: usage limit reached. Resets in 2h0m0s.\n' };
 
 describe('delegate.py Antigravity model catalogue', () => {
   let root;
@@ -215,7 +223,8 @@ describe('delegate.py Antigravity model catalogue', () => {
     assert.deepEqual(pipe.skipped_not_offered.map(s => s.profile), ['agy-argon-review']);
     assert.match(pipe.error, /not offered: agy-argon-review/);
     const summaryText = readFileSync(join(outDir, 'P1.summary.md'), 'utf8');
-    assert.match(summaryText, /review pending: not offered: agy-argon-review/);
+    assert.match(summaryText,
+      /review pending: agy-argon-review \(not offered: gemini-\*-argon-high not in agy models\)/);
     assert.doesNotMatch(summaryText, /every reviewer was out of quota or had no free slot/);
   });
 
@@ -238,6 +247,112 @@ describe('delegate.py Antigravity model catalogue', () => {
     assert.match(recs[0].error, /not offered: agy-argon-review/);
     assert.ok(existsSync(pendingPath()));
     assert.match(res.stdout, /still pending: not offered: agy-argon-review/);
+  });
+
+  it('review-pending skips a not-offered reviewer and does not launch it', () => {
+    const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, LIMIT], { FAKE_AGY_MODELS: TODAY });
+    const left = runDelegate(pipelineArgs('flash', 'agy-argon-review,codex-review'), env);
+    assert.equal(left.status, 1, left.stderr);
+    const before = readLogRecords(atomicHome).length;
+    const res = runDelegate(['review-pending', '--id', 'P1', '--confirmed'],
+      steps([LIMIT], { FAKE_AGY_MODELS: TODAY }));
+    assert.equal(res.status, 1, res.stderr);
+    const recs = readLogRecords(atomicHome).slice(before);
+    assert.deepEqual(recs.map(r => r.kind), ['run', 'pipeline']);
+    assert.equal(recs[0].executor, 'codex');
+    assert.equal(recs[1].outcome, 'review_pending');
+    assert.deepEqual(recs[1].skipped_not_offered.map(s => s.profile), ['agy-argon-review']);
+    assert.deepEqual(recs[1].attempts.map(a => a.profile), ['codex-review']);
+  });
+
+  it('derives the family of an explicit agy model from its id, never a table', () => {
+    const range = commitFeature();
+    const review = (id, model, author) => runDelegate(
+      ['run', '--id', id, '--task', 'family', '--role', 'review', '--executor', 'agy',
+        '--model', model, '--author-family', author, '--cwd', repoDir, '--card', reviewCardPath,
+        '--diff-range', range, '--out', outDir, '--confirmed'],
+      { ...baseEnv, FAKE_AGY_MODELS: TODAY, FAKE_STDOUT: REVIEW, FAKE_LAST_MESSAGE: REVIEW });
+    const gemini = review('FAM1', 'gemini-5-hydrogen-xhigh', 'gemini');
+    assert.equal(gemini.status, 2, gemini.stderr);
+    assert.match(gemini.stderr,
+      /gemini-5-hydrogen-xhigh is gemini and cannot review gemini work/);
+    const gpt = review('FAM2', 'gpt-oss-120b', 'openai');
+    assert.equal(gpt.status, 2, gpt.stderr);
+    assert.match(gpt.stderr, /gpt-oss-120b is openai and cannot review openai work/);
+    const allowed = review('FAM3', 'gemini-5-hydrogen-xhigh', 'deepseek');
+    assert.equal(allowed.status, 0, allowed.stderr);
+  });
+
+  it('refuses a review by a model whose family cannot be derived', () => {
+    const range = commitFeature();
+    const res = runDelegate(
+      ['run', '--id', 'FAM4', '--task', 'family', '--role', 'review', '--executor', 'agy',
+        '--model', 'llama-5-70b', '--author-family', 'deepseek', '--cwd', repoDir,
+        '--card', reviewCardPath, '--diff-range', range, '--out', outDir, '--confirmed'],
+      { ...baseEnv, FAKE_AGY_MODELS: TODAY });
+    assert.equal(res.status, 2, res.stderr);
+    assert.match(res.stderr, /the family of llama-5-70b is unknown/);
+    assert.throws(() => readFileSync(argvFile), { code: 'ENOENT' });
+  });
+
+  it('an all-limit executor error names a not-offered profile as not offered', () => {
+    const env = steps([LIMIT], { FAKE_AGY_MODELS: TODAY });
+    const res = runDelegate(pipelineArgs('agy-argon,flash'), env);
+    assert.equal(res.status, 1, res.stderr);
+    const pipe = readLogRecords(atomicHome).find(r => r.kind === 'pipeline');
+    assert.equal(pipe.outcome, 'no_executor');
+    assert.match(pipe.error, /^every executor route hit provider_limit: flash; not offered: agy-argon$/);
+    assert.doesNotMatch(pipe.error, /hit provider_limit: [^;]*agy-argon/);
+  });
+
+  it('a same-family reviewer and a not-offered other-family one say it is not offered', () => {
+    const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }], { FAKE_AGY_MODELS: TODAY });
+    const res = runDelegate(pipelineArgs('codex', 'codex-review,agy-argon-review'), env);
+    assert.equal(res.status, 1, res.stderr);
+    const pipe = readLogRecords(atomicHome).find(r => r.kind === 'pipeline');
+    assert.equal(pipe.outcome, 'review_pending');
+    assert.match(pipe.error,
+      /^reviewers of another family not offered: agy-argon-review; skipped executor family: codex-review$/);
+    assert.doesNotMatch(pipe.error, /no reviewer of another family in the route/);
+  });
+
+  it('review pending names each reviewer of the review route and its own cause', () => {
+    const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, LIMIT], { FAKE_AGY_MODELS: NO_CLAUDE });
+    const res = runDelegate(pipelineArgs('codex', 'agy-review,agy-sonnet-review'), env);
+    assert.equal(res.status, 1, res.stderr);
+    const pipe = readLogRecords(atomicHome).find(r => r.kind === 'pipeline');
+    assert.equal(pipe.outcome, 'review_pending');
+    const text = readFileSync(join(outDir, 'P1.summary.md'), 'utf8');
+    assert.match(text, /review pending: agy-review \(provider_limit\), agy-sonnet-review \(not offered: claude-sonnet-\*-medium not in agy models\)/);
+  });
+
+  it('review pending leaves out an executor skipped earlier in the pipeline', () => {
+    const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, LIMIT], { FAKE_AGY_MODELS: TODAY });
+    const res = runDelegate(pipelineArgs('agy-argon,codex', 'agy-review'), env);
+    assert.equal(res.status, 1, res.stderr);
+    const pipe = readLogRecords(atomicHome).find(r => r.kind === 'pipeline');
+    assert.equal(pipe.outcome, 'review_pending');
+    assert.deepEqual(pipe.skipped_not_offered.map(s => s.profile), ['agy-argon']);
+    const text = readFileSync(join(outDir, 'P1.summary.md'), 'utf8');
+    assert.match(text, /review pending: agy-review \(provider_limit\)/);
+    assert.doesNotMatch(text, /review pending:.*agy-argon/);
+  });
+
+  it('review pending names a cooling reviewer and a not-offered one', () => {
+    const logDir = join(atomicHome, 'delegate');
+    mkdirSync(logDir, { recursive: true });
+    const completed = new Date(Date.now() - 60000).toISOString().replace('Z', '+00:00');
+    writeFileSync(join(logDir, 'runs.jsonl'), JSON.stringify({
+      kind: 'run', id: 'OLD', role: 'review', executor: 'agy', model: HYDROGEN_HIGH,
+      family: 'gemini', started: completed, completed, duration_s: 1, failure: 'provider_limit',
+    }) + '\n');
+    const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }], { FAKE_AGY_MODELS: NO_CLAUDE });
+    const res = runDelegate(pipelineArgs('codex', 'agy-review,agy-sonnet-review'), env);
+    assert.equal(res.status, 1, res.stderr);
+    const pipe = readLogRecords(atomicHome).find(r => r.kind === 'pipeline');
+    assert.equal(pipe.outcome, 'review_pending');
+    const text = readFileSync(join(outDir, 'P1.summary.md'), 'utf8');
+    assert.match(text, /review pending: agy-review \(cooling until [^)]+\), agy-sonnet-review \(not offered: claude-sonnet-\*-medium not in agy models\)/);
   });
 
   it('agy launches the highest offered version of its pattern', () => {
@@ -305,6 +420,25 @@ describe('delegate.py Antigravity model catalogue', () => {
     assert.equal(modelsCount(), 2);
     route({ ...env, DELEGATE_MODEL_CATALOG_TTL: '0' });
     assert.equal(modelsCount(), 3);
+  });
+
+  it('expires the cached catalogue once the TTL has passed, without sleeping', () => {
+    const env = {
+      ...baseEnv, FAKE_AGY_MODELS: catalogue(['gemini-4-hydrogen-high']),
+      FAKE_AGY_MODELS_COUNT: countFile,
+    };
+    assert.equal(route(env).profiles.agy.model, 'gemini-4-hydrogen-high');
+    assert.equal(modelsCount(), 1);
+    // Five hours after the fetch: still inside the six-hour TTL.
+    assert.equal(route({ ...env, DELEGATE_NOW: '2026-11-20T20:00:00Z' })
+      .profiles.agy.model, 'gemini-4-hydrogen-high');
+    assert.equal(modelsCount(), 1);
+    // Seven hours after it: the cached list is stale and the CLI is asked again.
+    assert.equal(route({
+      ...env, DELEGATE_NOW: '2026-11-20T22:00:00Z',
+      FAKE_AGY_MODELS: catalogue(['gemini-6-hydrogen-high']),
+    }).profiles.agy.model, 'gemini-6-hydrogen-high');
+    assert.equal(modelsCount(), 2);
   });
 
   it('groups any Gemini version and any Claude or GPT id by family', () => {

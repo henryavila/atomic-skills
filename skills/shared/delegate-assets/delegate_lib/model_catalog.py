@@ -1,5 +1,4 @@
 import argparse, datetime as dt, json, os, re, subprocess, tempfile
-from pathlib import Path
 
 from delegate_lib.config import (
     AGY_MODEL_PATTERNS, AGY_MODELS_TIMEOUT_S, AGY_MODELS_TTL_S, HOME, MODELS,

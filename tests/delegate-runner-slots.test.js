@@ -1101,20 +1101,21 @@ setup.project = 'repo'
 setup.role = 'implement'
 setup.cwd = str(d.RUNNING)
 setup.options = type('Options', (), {'review_method': 'first'})()
+# The launched id differs from both the table fallback (4) and the catalogue (5).
 setup.identity = type('Identity', (), {
     'executor': 'agy', 'profile': 'agy', 'family': 'gemini',
-    'model': 'gemini-4-hydrogen-high'})()
+    'model': 'gemini-3-hydrogen-high'})()
 run = type('Run', (), {})()
 run.setup, run.p, run.slot_file, run.slot_data = setup, P(), None, None
 run.started = d.now().isoformat(timespec='microseconds')
 d.RUNNING.mkdir(parents=True)
 d._publish_slot(run)
 data = json.loads(run.slot_file.read_text())
-assert data['model'] == 'gemini-4-hydrogen-high', data
+assert data['model'] == 'gemini-3-hydrogen-high', data
 d.record_lost_runner(run.slot_file, data)
 rec = json.loads(d.LOG.read_text().splitlines()[-1])
 assert rec['failure'] == 'runner_lost', rec
-assert rec['model'] == 'gemini-4-hydrogen-high', rec
+assert rec['model'] == 'gemini-3-hydrogen-high', rec
 assert rec['family'] == 'gemini', rec
 `, { FAKE_AGY_MODELS: 'Fetching available models...\\ngemini-5-hydrogen-high\\tlabel\\n' });
     assert.equal(res.status, 0, res.stderr);

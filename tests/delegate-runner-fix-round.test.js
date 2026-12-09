@@ -55,6 +55,10 @@ const NEW_MAJOR = [
   'F04 | fix.txt:1 | origin=diff | dup=none | card=none | kind=data | reach=normal | proof=shown | the fix deletes the cache file | ran it: cache gone',
   'FINDINGS 1',
 ].join('\n') + '\n';
+// What `agy models` offers here: the hydrogen group only, so every Argon
+// profile the routes still name is not offered.
+const AGY_MODELS = ['Fetching available models...', 'gemini-4-hydrogen-high\tlabel',
+  'gemini-4-hydrogen-xhigh\tlabel'].join('\n') + '\n';
 
 describe('delegate.py fix round and pipeline verdict', () => {
   let root;
@@ -325,6 +329,38 @@ describe('delegate.py fix round and pipeline verdict', () => {
       assert.equal(rec.fix_round.state, 'not_reviewed');
       assert.match(rec.fix_round.error,
         /^no reviewer of another family in the route \(codex-review\)$/);
+    });
+
+    it('names a not-offered profile of the fix route with its own reason', () => {
+      const LIMIT = { FAKE_EXIT: '1', FAKE_STDERR: 'ERROR: usage limit reached. Resets in 2h0m0s.\n' };
+      const res = runDelegate(
+        pipelineArgs(['--route', 'codex,agy-argon', '--review-route', 'agy-review']),
+        { ...steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, review(WITH_MAJOR), LIMIT]),
+          FAKE_AGY_MODELS: AGY_MODELS },
+      );
+      assert.equal(res.status, 1, res.stderr);
+      const rec = pipeRec();
+      assert.equal(rec.fix_round.state, 'no_fixer');
+      assert.match(rec.fix_round.error,
+        /^fix route exhausted: codex \(provider_limit\), agy-argon \(not offered\)$/);
+      assert.ok(!runs().some((r) => r.profile === 'agy-argon' && r.role === 'fix'),
+        'a not-offered fixer is never launched');
+    });
+
+    it('skips a not-offered reviewer in the follow-up review instead of launching it', () => {
+      const LIMIT = { FAKE_EXIT: '1', FAKE_STDERR: 'ERROR: usage limit reached. Resets in 2h0m0s.\n' };
+      const res = runDelegate(
+        pipelineArgs(['--route', 'flash', '--review-route', 'agy-review,agy-argon-review,codex-review']),
+        { ...steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, review(WITH_MAJOR),
+          { FAKE_COMMIT_FILE: 'fix.txt' }, LIMIT, review(FIXED)]),
+        FAKE_AGY_MODELS: AGY_MODELS },
+      );
+      assert.equal(res.status, 0, res.stderr);
+      const rec = pipeRec();
+      assert.equal(rec.fix_round.state, 'reviewed');
+      assert.equal(rec.fix_round.reviewer_profile, 'codex-review');
+      assert.ok(!runs().some((r) => r.profile === 'agy-argon-review'),
+        'the not-offered reviewer is never launched');
     });
 
     it('names the OpenCode version when a V1 reviewer exhausts the follow-up route', () => {

@@ -135,7 +135,9 @@ describe('delegate.py pending reviews', () => {
     assert.deepEqual(pending.review_route, ['codex-review', 'agy-review']);
     assert.ok(existsSync(pending.review_card));
     assert.deepEqual(pending.attachments, [cardPath]);
-    assert.match(summary(), /review pending: every reviewer was out of quota or had no free slot/);
+    assert.match(summary(),
+      /review pending: codex-review \(provider_limit\), agy-review \(provider_limit\)/);
+    assert.doesNotMatch(summary(), /every reviewer was out of quota or had no free slot/);
     assert.match(summary(), /review-pending --id P1 --confirmed/);
   });
 
