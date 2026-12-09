@@ -28,7 +28,7 @@ from delegate_lib.model_policy import (
     check_claude_review, claude_last,
 )
 from delegate_lib.pipeline import (
-    VerdictInput, not_offered_entries, pipeline_verdict, review_exhausted_error,
+    VerdictInput, not_offered_entries, pipeline_verdict,
 )
 from delegate_lib.prompts import (
     read_severity_rubric,
@@ -210,11 +210,8 @@ def run_pending_route(ctx):
             if gone:
                 ctx.error += "; not offered: " + ", ".join(gone)
         else:
-            if gone:
-                ctx.error = review_exhausted_error([], [], [], gone)
-            else:
-                _, ctx.error = no_reviewer_reason(
-                    ctx.executor_family, ctx.p["review_route"], availability())
+            _, ctx.error = no_reviewer_reason(
+                ctx.executor_family, ctx.p["review_route"], availability())
 
 
 def pending_fix(ctx):
