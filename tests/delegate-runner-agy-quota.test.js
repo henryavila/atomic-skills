@@ -137,13 +137,14 @@ describe('delegate.py Antigravity quota groups', () => {
 
   it('the fixed routes spend the idle Antigravity quotas before the exhausted one', () => {
     const out = route();
-    assert.deepEqual(out.route, ['flash', 'codex', 'agy-argon']);
-    assert.deepEqual(route({}, ['--open-design']).route, ['codex', 'agy-argon', 'agy']);
+    assert.deepEqual(out.route, ['flash', 'codex', 'agy']);
+    assert.deepEqual(route({}, ['--open-design']).route, ['flash', 'codex', 'agy']);
+    // Argon is in no route: Antigravity no longer serves gemini-4-argon-high.
     assert.deepEqual(out.review_routes, {
-      deepseek: ['codex-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review', 'muse-review'],
-      meta: ['codex-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review', 'flash-review'],
-      openai: ['flash-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review'],
-      gemini: ['codex-review', 'flash-review', 'agy-sonnet-review'],
+      deepseek: ['codex-review', 'agy-review', 'agy-sonnet-review'],
+      meta: ['codex-review', 'agy-review', 'agy-sonnet-review'],
+      openai: ['agy-review', 'agy-sonnet-review'],
+      gemini: ['codex-review', 'agy-sonnet-review'],
     });
     assert.equal(out.profiles['agy-sonnet-review'].model, SONNET);
     assert.equal(out.profiles['agy-sonnet-review'].family, 'anthropic');
@@ -202,7 +203,7 @@ describe('delegate.py Antigravity quota groups', () => {
     assert.equal(out.profiles['agy-argon'].cooling_until, null);
     assert.equal(out.profiles['agy-sonnet-review'].cooling_until, null);
     assert.deepEqual(out.review_routes.deepseek,
-      ['codex-review', 'agy-sonnet-review', 'agy-argon-review', 'muse-review', 'agy-review']);
+      ['codex-review', 'agy-sonnet-review', 'agy-review']);
     assert.equal(out.quota.gemini.remaining, 0);
     assert.equal(out.quota['claude-gpt'].remaining, 1);
   });

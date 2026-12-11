@@ -401,16 +401,20 @@ print(json.dumps(d.child_environment("codex", env, {"PWD": "/policy", "OLDPWD": 
       [limit('codex', 'gpt-6.1-sol'), limit('agy', 'gemini-4-hydrogen-xhigh'),
         limit('agy', 'claude-sonnet-5-5-medium'), limit('agy', 'gemini-4-argon-high'),
         limit('opencode', 'opencode-go/muse-spark-1.3-contributor')].join('\n') + '\n');
-    const out = JSON.parse(runDelegate(['route', '--role', 'implement', '--json'], env()).stdout);
+    const out = JSON.parse(runDelegate(['route', '--role', 'implement', '--json', '--risk', 'high'], env()).stdout);
     assert.equal(out.profiles['claude-review'].found, true);
-    assert.deepEqual(out.review_routes.deepseek,
-      ['codex-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review', 'muse-review']);
-    assert.match(out.warnings[0], /claude-review can review with the operator's yes \(--allow-claude-review\)/);
+    assert.deepEqual(out.review_routes.deepseek, ['codex-review', 'agy-review', 'agy-sonnet-review']);
+    assert.equal(out.cheap_reviewer, 'claude-review');
+    assert.match(out.warnings[0], /the cheap reviewer claude-review can review with the operator's yes \(--allow-claude-review or --cheap-review-grant\)/);
+    const haiku = JSON.parse(runDelegate(['route', '--role', 'implement', '--json'], env()).stdout);
+    assert.match(haiku.warnings[0], /the cheap reviewer claude-haiku-review can review with the operator's yes/);
+    assert.equal(haiku.profiles['claude-haiku-review'].login, 'claude.ai (max)');
     const profiles = runDelegate(['profiles'], env());
-    assert.match(profiles.stdout, /^claude-review \| claude \| claude-sonnet-5-5 \| anthropic \| found \| login=claude\.ai \(max\)$/m);
+    assert.match(profiles.stdout, /^claude-review \| claude \| claude-sonnet-5-5 \| anthropic \| found \| login=claude\.ai \(max\) \| cheap reviewer: only when every default reviewer is out of quota$/m);
+    assert.match(profiles.stdout, /^claude-haiku-review \| claude \| claude-haiku-5-5 \| anthropic \| found \| login=claude\.ai \(max\) \| cheap reviewer: only when every default reviewer is out of quota$/m);
     const noLogin = runDelegate(['profiles'], env({ FAKE_AUTH_STATUS: '{"loggedIn": false}' }));
     assert.equal(noLogin.status, 0);
-    assert.match(noLogin.stdout, /^claude-review \| .* \| found \| login=missing$/m);
+    assert.match(noLogin.stdout, /^claude-review \| .* \| found \| login=missing \| cheap reviewer/m);
     assertLoginHelp(noLogin.stderr);
     assert.equal(out.profiles['claude-review'].login, 'claude.ai (max)');
     assert.doesNotMatch(profiles.stdout.split('claude-review |')[1], /implement/);
@@ -430,5 +434,113 @@ print(json.dumps(d.child_environment("codex", env, {"PWD": "/policy", "OLDPWD": 
       env({ FAKE_AUTH_STATUS: '{"loggedIn": false}' })).stdout);
     assert.doesNotMatch(out.warnings[0], /can review with the operator's yes/);
     assert.match(out.warnings[0], /auth login --claudeai/);
+  });
+  it('claude-haiku-review runs the Claude CLI on the Haiku model, under the same rules', () => {
+    const range = commitFeature();
+    let res = runDelegate(['run', '--id', 'H1', '--task', 'haiku review', '--role', 'review',
+      '--profile', 'claude-haiku-review', '--cwd', repoDir, '--card', reviewCardPath, '--out', outDir,
+      '--confirmed', '--diff-range', range, '--author-family', 'deepseek'], env());
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /needs --allow-claude-review/);
+    res = runDelegate(['run', '--id', 'H1', '--task', 'haiku review', '--role', 'review',
+      '--profile', 'claude-haiku-review', '--cwd', repoDir, '--card', reviewCardPath, '--out', outDir,
+      '--confirmed', '--diff-range', range, '--author-family', 'anthropic', '--allow-claude-review'], env());
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /the reviewer is never of the family that wrote the code/);
+    res = runDelegate(['run', '--id', 'H1', '--task', 'haiku review', '--role', 'review',
+      '--profile', 'claude-haiku-review', '--cwd', repoDir, '--card', reviewCardPath, '--out', outDir,
+      '--confirmed', '--diff-range', range, '--author-family', 'deepseek', '--allow-claude-review'], env());
+    assert.equal(res.status, 0, res.stderr);
+    const argv = JSON.parse(readFileSync(argvFile, 'utf8'));
+    assert.equal(argv[argv.indexOf('--model') + 1], 'claude-haiku-5-5');
+    assert.equal(readLogRecords(atomicHome).at(-1).model, 'claude-haiku-5-5');
+  });
+
+  it('a review route names one cheap reviewer at most, never Sonnet and Haiku together', () => {
+    let res = runDelegate(pipelineArgs(['--review-route', 'codex-review,claude-review,claude-haiku-review',
+      '--allow-claude-review']), steps([]));
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /one cheap reviewer at most, never two: claude-review, claude-haiku-review/);
+    assert.equal(logLength(), 0);
+    res = runDelegate(pipelineArgs(), steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, LIMIT, LIMIT]));
+    assert.equal(readLogRecords(atomicHome).at(-1).outcome, 'review_pending');
+    // The pending route has no cheap reviewer; adding one is fine, adding a second is not possible.
+    res = runDelegate(['review-pending', '--id', 'P1', '--confirmed', '--reviewer', 'claude-haiku-review',
+      '--allow-claude-review'], steps([LIMIT, LIMIT, OK]));
+    assert.equal(res.status, 0, res.stderr);
+    const pipeRec = readLogRecords(atomicHome).at(-1);
+    assert.equal(pipeRec.reviewer_profile, 'claude-haiku-review');
+    assert.equal(pipeRec.fallback_reviewer, true);
+  });
+
+  it('a cheap-review grant records the yes once and stands for --allow-claude-review until it ends', () => {
+    let res = runDelegate(['cheap-review', 'allow', '--scope', 'batch-7'], env());
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /--reason is required/);
+    res = runDelegate(['cheap-review', 'allow', '--scope', 'batch-7', '--reason', 'yes', '--hours', '48'], env());
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /at most 24/);
+    // A grant that does not exist is refused before anything runs.
+    res = runDelegate(pipelineArgs(['--review-route', 'codex-review,claude-review',
+      '--cheap-review-grant', 'batch-7']), steps([]));
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /no cheap-review grant "batch-7"/);
+    assert.equal(logLength(), 0);
+
+    const t0 = '2030-01-01T10:00:00Z';
+    res = runDelegate(['cheap-review', 'allow', '--scope', 'batch-7', '--reason',
+      'Henry: "pode usar o Claude barato nesta leva"', '--hours', '2'], env({ DELEGATE_NOW: t0 }));
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /grant "batch-7" until 2030-01-01T12:00:00\+00:00/);
+    const grantRec = readLogRecords(atomicHome).at(-1);
+    assert.equal(grantRec.kind, 'cheap_review_grant');
+    assert.equal(grantRec.scope, 'batch-7');
+    assert.match(grantRec.reason, /Claude barato/);
+    assert.match(runDelegate(['cheap-review', 'show'], env({ DELEGATE_NOW: t0 })).stdout,
+      /^batch-7 \| active until 2030-01-01T12:00:00\+00:00 \| Henry/m);
+
+    res = runDelegate(pipelineArgs(['--review-route', 'codex-review,agy-review,claude-review',
+      '--cheap-review-grant', 'batch-7']),
+    steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, LIMIT, LIMIT, OK], { DELEGATE_NOW: '2030-01-01T11:00:00Z' }));
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stderr, /cheap reviewer allowed by grant "batch-7"/);
+    const pipeRec = readLogRecords(atomicHome).at(-1);
+    assert.equal(pipeRec.reviewer_profile, 'claude-review');
+    assert.equal(pipeRec.cheap_review_grant, 'batch-7');
+
+    // After its end the grant allows nothing; a revoked one neither.
+    res = runDelegate(pipelineArgs(['--review-route', 'codex-review,claude-review',
+      '--cheap-review-grant', 'batch-7']), steps([], { DELEGATE_NOW: '2030-01-01T12:00:00Z' }));
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /grant "batch-7" ended at 2030-01-01T12:00:00\+00:00/);
+    runDelegate(['cheap-review', 'revoke', '--scope', 'batch-7'], env());
+    res = runDelegate(pipelineArgs(['--review-route', 'codex-review,claude-review',
+      '--cheap-review-grant', 'batch-7']), steps([], { DELEGATE_NOW: t0 }));
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /no cheap-review grant "batch-7"/);
+  });
+
+  it('Muse runs only when asked by name, and always after the warning', () => {
+    const range = commitFeature();
+    const museArgs = ['run', '--id', 'M1', '--task', 'muse review', '--role', 'review', '--profile', 'muse-review',
+      '--author-family', 'deepseek', '--cwd', repoDir, '--card', reviewCardPath, '--out', outDir,
+      '--confirmed', '--diff-range', range];
+    let res = runDelegate(museArgs, env());
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /Muse Spark \(muse, muse-review\) is never used by default: its measured quality is low/);
+    assert.match(res.stderr, /Meta trains on the prompts and answers sent to it/);
+    assert.match(res.stderr, /pass --allow-muse/);
+    assert.equal(logLength(), 0);
+    res = runDelegate([...museArgs, '--allow-muse'], env());
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stderr, /^delegate: WARNING: Muse Spark .* Meta trains on the prompts and answers sent to it$/m);
+
+    for (const [route, reviewRoute] of [['muse', 'codex-review'], ['flash', 'codex-review,muse-review']]) {
+      res = runDelegate(pipelineArgs(['--route', route, '--review-route', reviewRoute]), steps([]));
+      assert.equal(res.status, 2, route);
+      assert.match(res.stderr, /The route names muse/);
+      assert.match(res.stderr, /Meta trains on the prompts/);
+    }
+    assert.equal(logLength(), 1);
   });
 });

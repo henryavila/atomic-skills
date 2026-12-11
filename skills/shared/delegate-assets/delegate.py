@@ -42,7 +42,10 @@ from delegate_lib.availability import (
     run_output_paths, parse_reset, cooldown_s, run_end, agy_pool,
     limit_key, agy_claude_model, parse_utc, agy_quota, provider_limits,
     quota_summary, usable, order_route, review_warning, executor_route,
-    availability, cmd_route,
+    availability, cmd_route, cheap_reviewer,
+)
+from delegate_lib.cheap_grant import (
+    add_cheap_review_parser, apply_cheap_review_grant,
 )
 from delegate_lib.checkpoint import (
     output_tail, CheckpointSpec, write_checkpoint, find_resume,
@@ -52,7 +55,7 @@ from delegate_lib.config import (
     HOME, LOG, RUNNING, RUNNING_REMOTE, REMOTE_ACTIVE_FALLBACK_S,
     PAUSED, PENDING, NO_CAPACITY, DEFAULT_PEAK_WINDOWS, CODEX_MODEL,
     FLASH_MODEL, MUSE_MODEL, OPENCODE_MODELS, OPENCODE_FAMILIES, TRAINS_ON_REQUESTS,
-    OPENCODE_MODEL, LIMIT_RE, AGY_DENIED_RE, CLAUDE_MODEL, CLAUDE_REVIEW,
+    OPENCODE_MODEL, LIMIT_RE, AGY_DENIED_RE, CLAUDE_MODEL, CLAUDE_REVIEW, CLAUDE_REVIEWS, RISKS,
     CLAUDE_LIMIT_RE, RESET_ZONE_RE, MODELS, AGY_POOLS, AGY_POOL_PREFIXES,
     AGY_BUCKET_POOLS, AGY_QUOTA_TIMEOUT_S, AGY_OPUS_MAX_INPUT_BYTES, OVER_MODEL_CAP, EXECUTOR_FLAGS,
     MAX_REVIEW_INPUT_BYTES, REMOTE_BASE_DEFAULT, REMOTE_POLICY_ROOT, REMOTE_BASE_PLACEHOLDER, REMOTE_RESULT_PREFIX,
@@ -61,7 +64,7 @@ from delegate_lib.config import (
     ORPHAN_SAMPLE, ORPHAN_SAMPLE_CHARS, DEFAULT_TIMEOUT_S, DEFAULT_IDLE_TIMEOUT_S, MIN_TIMEOUT_S,
     PROGRESS_POLL_S, RESUME_TAIL_LINES, CHECKPOINT_SUFFIX, STOP_REASONS, RUN_OUTPUT_SUFFIXES,
     ALIASES, REVIEW_PROFILES, FLASH_PROFILES, FAMILIES, FAMILIES_TEXT,
-    REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE, EXECUTOR_ROUTES, OPEN_DESIGN_ROUTE, PEAK_EXECUTOR,
+    REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE, EXECUTOR_ROUTES, OPEN_DESIGN_ROUTE,
     REVIEW_ROUTES, RESET_AT_RE, RESET_AT_DATE_RE, MONTHS, RESET_IN_RE,
     DEFAULT_COOLDOWN_S, LIMIT_CLEARED_BY, ROLES, GATE, DELIVERED,
     DEFAULT_MAX_SLOTS, ATTRIBUTION, MILESTONE_RE, REPO_PART_RE, AGY_GIT_GLOBAL_LIMIT,
@@ -247,7 +250,11 @@ def add_run_parser(sub):
     r.add_argument("--milestone", type=milestone_arg,
                    help="id of the project milestone this run works for, recorded as `milestone`")
     r.add_argument("--allow-claude-review", action="store_true",
-                   help="the operator said yes to a Claude review for this task (the fallback reviewer)")
+                   help="the operator said yes to the cheap reviewer (claude-review or claude-haiku-review) for this task")
+    r.add_argument("--cheap-review-grant", metavar="SCOPE", help="the operator's yes to the cheap reviewer, recorded once for this session or batch "
+                        "with `cheap-review allow --scope <name>`; stands for --allow-claude-review")
+    r.add_argument("--allow-muse", action="store_true", help="the operator asked for Muse by name after seeing its warning (low measured "
+                        "quality; Meta trains on the data); without it a Muse run is refused")
     r.add_argument("--author-family", choices=FAMILIES,
                    help="family of the model that wrote the code; required for claude-review")
     r.set_defaults(f=cmd_run)
@@ -296,7 +303,11 @@ def add_pipeline_parser(sub):
                       help="id of the project milestone this pipeline works for, recorded as "
                            "`milestone` on its record and on every run it launches")
     pipe.add_argument("--allow-claude-review", action="store_true",
-                      help="the operator said yes to a Claude review for this task (the fallback reviewer)")
+                      help="the operator said yes to the cheap reviewer for this task")
+    pipe.add_argument("--cheap-review-grant", metavar="SCOPE", help="the operator's yes to the cheap reviewer, recorded once for this session or batch "
+                        "with `cheap-review allow --scope <name>`; stands for --allow-claude-review")
+    pipe.add_argument("--allow-muse", action="store_true", help="the operator asked for Muse by name after seeing its warning (low measured "
+                        "quality; Meta trains on the data); without it a Muse run is refused")
     pipe.set_defaults(f=cmd_pipeline)
 
 
@@ -356,10 +367,14 @@ def add_review_pending_parser(sub):
                            help="how long to wait for a free slot, default 60m")
     p_pending.add_argument("--review-timeout", type=duration_arg, default=None,
                            help="cap on each review run; default: the pipeline's own")
-    p_pending.add_argument("--reviewer", choices=[CLAUDE_REVIEW],
-                           help="add the fallback reviewer to the pending review route")
+    p_pending.add_argument("--reviewer", choices=list(CLAUDE_REVIEWS),
+                           help="add the cheap reviewer to the pending review route")
     p_pending.add_argument("--allow-claude-review", action="store_true",
-                   help="the operator said yes to a Claude review for this task (the fallback reviewer)")
+                   help="the operator said yes to the cheap reviewer for this task")
+    p_pending.add_argument("--cheap-review-grant", metavar="SCOPE", help="the operator's yes to the cheap reviewer, recorded once for this session or batch "
+                        "with `cheap-review allow --scope <name>`; stands for --allow-claude-review")
+    p_pending.add_argument("--allow-muse", action="store_true", help="the operator asked for Muse by name after seeing its warning (low measured "
+                        "quality; Meta trains on the data); without it a Muse run is refused")
     p_pending.set_defaults(f=cmd_review_pending)
 
 
@@ -368,7 +383,13 @@ def add_route_parser(sub):
     p_route.add_argument("--role", required=True, choices=sorted(EXECUTOR_ROUTES))
     p_route.add_argument("--open-design", action="store_true",
                          help="the card leaves a design decision open, or touches concurrency, "
-                              "security or a migration")
+                              "security or a migration (implies --risk high)")
+    p_route.add_argument("--risk", choices=RISKS, default="normal",
+                         help="high: open design, concurrency, security, a migration, data, or a "
+                              "diff above 300 lines; picks the stronger cheap reviewer")
+    p_route.add_argument("--orchestrator-family", choices=FAMILIES, default="anthropic",
+                         help="family of the model orchestrating this session, default anthropic; "
+                              "it decides the cheap reviewer")
     p_route.add_argument("--json", action="store_true")
     p_route.set_defaults(f=cmd_route)
 
@@ -457,9 +478,11 @@ def main():
     add_remote_clean_parser(sub)
     add_remote_gc_parser(sub)
     add_workstream_parser(sub)
+    add_cheap_review_parser(sub)
     install_signal_handlers()
     a = ap.parse_args()
     normalize_timeout_args(a)
+    apply_cheap_review_grant(a)
     try:
         a.f(a)
     except (PausedError, SlotTimeoutError) as exc:

@@ -618,7 +618,7 @@ except delegate.RemoteError as exc:
     const ready = join(root, 'muse-review-ready');
     const release = join(root, 'muse-review-release');
     const args = ['run', '--id', 'RMT-MUSE', '--task', 'remote muse review',
-      '--role', 'review', '--profile', 'muse-review', '--author-family', 'deepseek',
+      '--role', 'review', '--profile', 'muse-review', '--allow-muse', '--author-family', 'deepseek',
       '--cwd', repoDir, '--card', museReviewCard, '--out', outDir,
       '--confirmed', '--host', 'devbox'];
     const child = spawnDelegate(args, remoteEnv({
@@ -645,7 +645,7 @@ except delegate.RemoteError as exc:
     assert.equal(res.status, 0, res.stderr);
     assert.match(res.stdout, /^flash \| opencode \| .* \| host=devbox ready$/m);
     assert.match(res.stdout, /^agy \| agy \| .* \| host=devbox ready$/m);
-    assert.equal(res.stdout.trim().split('\n').length, 36);
+    assert.equal(res.stdout.trim().split('\n').length, 38);
     assert.match(res.stdout, /^muse \| opencode \| .* \| host=devbox ready$/m);
   });
 

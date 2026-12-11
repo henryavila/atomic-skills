@@ -81,13 +81,13 @@ describe('delegate.py fixed reasoning level for Muse Spark', () => {
 
   function implementArgs(extra = []) {
     return ['run', '--id', 'V1', '--task', 'muse implement', '--role', 'implement',
-      '--profile', 'muse', '--cwd', repoDir, '--card', cardPath,
+      '--profile', 'muse', '--allow-muse', '--cwd', repoDir, '--card', cardPath,
       '--out', outDir, '--confirmed', ...extra];
   }
 
   function reviewArgs(extra = []) {
     return ['run', '--id', 'V2', '--task', 'muse review', '--role', 'review',
-      '--profile', 'muse', '--author-family', 'deepseek',
+      '--profile', 'muse', '--allow-muse', '--author-family', 'deepseek',
       '--cwd', repoDir, '--card', reviewCardPath,
       '--out', outDir, '--confirmed', ...extra];
   }
@@ -165,7 +165,7 @@ spec.loader.exec_module(d)
     writeFileSync(hugeCard, '# Task VARIANT-BIG\n' + 'x'.repeat(140 * 1024) + '\n');
     const res = runDelegate([
       'run', '--id', 'V4', '--task', 'muse implement', '--role', 'implement',
-      '--profile', 'muse', '--cwd', repoDir, '--card', hugeCard,
+      '--profile', 'muse', '--allow-muse', '--cwd', repoDir, '--card', hugeCard,
       '--out', outDir, '--confirmed',
     ], baseEnv);
     assert.equal(res.status, 1, res.stderr);
@@ -280,7 +280,7 @@ spec.loader.exec_module(d)
     writeFileSync(hugeCard, '# Review VARIANT-BIG\n' + 'x'.repeat(140 * 1024) + '\n');
     const res = runDelegate([
       'run', '--id', 'V7', '--task', 'muse review', '--role', 'review',
-      '--profile', 'muse', '--author-family', 'deepseek',
+      '--profile', 'muse', '--allow-muse', '--author-family', 'deepseek',
       '--cwd', repoDir, '--card', hugeCard, '--out', outDir, '--confirmed',
     ], baseEnv);
     assert.equal(res.status, 1, res.stderr);

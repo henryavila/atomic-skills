@@ -901,7 +901,7 @@ core:
   delegate:
     name: delegate
     title: 'Delegate — External Executors, the Orchestrator Only Creates and Validates'
-    description: 'Delegate implementation, fixes and mechanical work to an external executor (DeepSeek V4.1 Flash via OpenCode by default; Codex and Antigravity for harder work and for review) while the orchestrating agent only writes the task card and validates the result with the host gate and a cross-family review. Confirms task, role, model and executor with the user before each batch and logs every run for later audit. Use whenever work could be done by an executor instead of the orchestrator''s own model.'
+    description: 'Delegate implementation, fixes and mechanical work to an external executor (DeepSeek V4.1 Flash via OpenCode for every card; Codex and Antigravity review, with a cheap reviewer of the orchestrator''s family as the reserve) while the orchestrating agent only writes the task card and validates the result with the host gate and a cross-family review. Confirms task, role, model and executor with the user before each batch and logs every run for later audit. Use whenever work could be done by an executor instead of the orchestrator''s own model.'
     purpose: 'Run work on external executors with a user-confirmed model choice, a host-run gate, a cross-family review and an append-only audit log, keeping the orchestrator usage to creating cards and validating results.'
     when_to_use:
       - 'Work that an external executor can do: implementing a card, fixing review findings, mechanical sweeps'

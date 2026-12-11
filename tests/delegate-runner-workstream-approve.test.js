@@ -161,6 +161,10 @@ describe('delegate.py workstream approve and the route it covers', () => {
       ['--message', 'm-unknown', '--route', 'flash', '--review-route', 'codex-review'],
       ['--message', message.id, '--route', 'nope', '--review-route', 'codex-review'],
       ['--message', message.id, '--route', 'flash', '--review-route', 'claude-review'],
+      ['--message', message.id, '--route', 'muse', '--review-route', 'codex-review'],
+      ['--message', message.id, '--route', 'flash', '--review-route', 'codex-review,muse-review'],
+      ['--message', message.id, '--route', 'flash', '--review-route', 'claude-review,claude-haiku-review',
+        '--allow-claude-review'],
     ]) {
       const refused = ws(['approve', ...args]);
       assert.equal(refused.status, 2, refused.stderr);
@@ -179,6 +183,7 @@ describe('delegate.py workstream approve and the route it covers', () => {
       route: ['flash'],
       review_route: ['codex-review'],
       allow_claude_review: false,
+      allow_muse: false,
       message: { id: message.id, sha256: sha },
     });
     const triaged = ofType('triaged');

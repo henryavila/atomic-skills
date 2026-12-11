@@ -14,7 +14,7 @@ from delegate_lib.availability import (
     agy_claude_model, cpu_count, oversubscription_warning,
 )
 from delegate_lib.config import (
-    FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, MUSE_MODEL, PAUSED,
+    CLAUDE_REVIEWS, FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, MUSE_MODEL, MUSE_PROFILES, PAUSED,
     TRAINS_ON_REQUESTS, model_variant,
 )
 from delegate_lib.core import (
@@ -255,6 +255,20 @@ def profile_level(name, model):
     return f" | level={model_variant(model, role)}"
 
 
+PROFILE_NOTES = (
+    (MUSE_PROFILES, "not by default: low measured quality; runs only with --allow-muse"),
+    (("agy-argon", "agy-argon-review"), "in no route: Antigravity no longer serves this model"),
+    (CLAUDE_REVIEWS, "cheap reviewer: only when every default reviewer is out of quota"),
+)
+
+
+def profile_notes(name, model):
+    """The warnings and the routing note that end the line of a profile."""
+    notes = [f"WARNING: trains on request data ({TRAINS_ON_REQUESTS[model]})"] if model in TRAINS_ON_REQUESTS else []
+    notes += [note for names, note in PROFILE_NOTES if name in names]
+    return "".join(f" | {note}" for note in notes)
+
+
 def cmd_profiles(a):
     host = getattr(a, "host", None)
     checks, host_error = ({}, None)
@@ -297,8 +311,7 @@ def cmd_profiles(a):
                 fix = remote_ready(checks, host, executor)
                 ready = "ready" if fix is None else f"not-ready ({fix})"
                 remote_state = f" | host={host} {ready}"
-        trains = (f" | WARNING: trains on request data ({TRAINS_ON_REQUESTS[model]})"
-                  if model in TRAINS_ON_REQUESTS else "")
+        trains = profile_notes(name, model)
         print(f"{name} | {executor} | {model} | {family} | {status}"
               f"{profile_level(name, model)}{trains}{remote_state}")
         cwd = str(Path.cwd())

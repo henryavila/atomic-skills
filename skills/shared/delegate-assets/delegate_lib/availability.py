@@ -2,9 +2,9 @@ import argparse, datetime as dt, json, os, re, subprocess, tempfile
 from pathlib import Path
 
 from delegate_lib.config import (
-    AGY_BUCKET_POOLS, AGY_POOLS, AGY_POOL_PREFIXES, AGY_QUOTA_TIMEOUT_S, CLAUDE_REVIEW,
-    DEFAULT_COOLDOWN_S, EXECUTOR_ROUTES, LIMIT_CLEARED_BY, LOG, MODELS, MONTHS,
-    OPEN_DESIGN_ROUTE, PEAK_EXECUTOR, RESET_AT_DATE_RE, RESET_AT_RE, RESET_IN_RE, RESET_ZONE_RE,
+    AGY_BUCKET_POOLS, AGY_POOLS, AGY_POOL_PREFIXES, AGY_QUOTA_TIMEOUT_S, CHEAP_REVIEWERS,
+    CLAUDE_REVIEW, CLAUDE_REVIEWS, DEFAULT_COOLDOWN_S, EXECUTOR_ROUTES, LIMIT_CLEARED_BY, LOG, MODELS,
+    MONTHS, MUSE_PROFILES, MUSE_WARNING, OPEN_DESIGN_ROUTE, RESET_AT_DATE_RE, RESET_AT_RE, RESET_IN_RE, RESET_ZONE_RE,
     REVIEW_ROUTES, RUN_OUTPUT_SUFFIXES,
 )
 from delegate_lib.core import (
@@ -341,8 +341,9 @@ def no_reviewer_reason(author_families, review_route, avail):
             codes.append("cooling")
             parts.append("reviewers of another family cooling: " + ", ".join(
                 f"{profile} until {until}" for profile, until in cooling))
-    claude = avail.get(CLAUDE_REVIEW)
-    if CLAUDE_REVIEW in route and claude and claude.get("found"):
+    named = next((p for p in route if p in CLAUDE_REVIEWS), None)
+    claude = avail.get(named) if named else None
+    if claude and claude.get("found"):
         state, detail = claude_login()
         reason = claude_login_problem(state, detail)
         if reason:
@@ -356,28 +357,35 @@ def no_reviewer_reason(author_families, review_route, avail):
     return "; ".join(codes), "; ".join(parts)
 
 
-def review_warning(profile, avail):
+def cheap_reviewer(orchestrator_family, risk):
+    """The cheap reviewer for this orchestrator and card risk, or None when its family has none."""
+    return CHEAP_REVIEWERS.get(orchestrator_family, {}).get(risk)
+
+
+def review_warning(profile, avail, cheap=None):
     """One line when the work of `profile` would have no reviewer now, else None."""
     family = MODELS[profile][2]
     reviewers = REVIEW_ROUTES[family]
     if any(usable(r, avail) for r in reviewers if MODELS[r][2] != family):
         return None
     _, reason = no_reviewer_reason(family, reviewers, avail)
-    fallback = ""
-    if usable(CLAUDE_REVIEW, avail):
+    fallback = "; no cheap reviewer for this orchestrator: the review waits as review_pending"
+    if cheap and MODELS[cheap][2] == family:
+        fallback = f"; {cheap} cannot review {family} work: the review waits as review_pending"
+    elif cheap and usable(cheap, avail):
         state, detail = claude_login()
         problem = claude_login_problem(state, detail)
         fallback = ("; " + claude_login_help(problem) if problem else
-                    f"; {CLAUDE_REVIEW} can review with the operator's yes (--allow-claude-review)")
+                    f"; the cheap reviewer {cheap} can review with the operator's yes "
+                    "(--allow-claude-review or --cheap-review-grant)")
+    elif cheap:
+        fallback = f"; the cheap reviewer {cheap} is not usable now either"
     return f"{profile}: {reason}{fallback}"
 
 
 def executor_route(role, open_design=False):
-    """The fixed route for a role; Muse goes first while DeepSeek is in peak hours."""
-    if open_design:
-        return list(OPEN_DESIGN_ROUTE)
-    fixed = list(EXECUTOR_ROUTES[role])
-    return [PEAK_EXECUTOR] + fixed if in_peak() else fixed
+    """The fixed route for a role. Flash leads at every hour; no route names Muse."""
+    return list(OPEN_DESIGN_ROUTE if open_design else EXECUTOR_ROUTES[role])
 
 
 def availability(now_dt=None):
@@ -418,17 +426,36 @@ def incompatible_profiles(avail):
     return names, avail[names[0]]["incompatible"]
 
 
+def reserve_payload(cheap, risk, orchestrator_family):
+    """The cheap reviewer and the profiles no route names, for `route --json`."""
+    return {"risk": risk, "orchestrator_family": orchestrator_family, "cheap_reviewer": cheap,
+            "not_by_default": {"profiles": list(MUSE_PROFILES), "warning": MUSE_WARNING}}
+
+
+def print_reserve(cheap, risk, orchestrator_family):
+    """The cheap reviewer line and the Muse warning of plain `route`."""
+    if cheap:
+        print(f"cheap reviewer ({risk} risk, {orchestrator_family} orchestrator): {cheap}, only when "
+              "every reviewer above is out of quota, one reviewer only, with the operator's yes")
+    else:
+        print(f"cheap reviewer: none for a {orchestrator_family} orchestrator; "
+              "a review with no reviewer waits as review_pending")
+    print(f"not by default: {MUSE_WARNING}")
+
+
 def cmd_route(a):
     avail = availability()
     peak = in_peak()
+    risk = "high" if a.open_design else a.risk
+    cheap = cheap_reviewer(a.orchestrator_family, risk)
     route = order_route(executor_route(a.role, a.open_design), avail)
     review_routes = {family: order_route(profiles, avail) for family, profiles in REVIEW_ROUTES.items()}
-    warnings = [w for w in (review_warning(p, avail) for p in route) if w]
+    warnings = [w for w in (review_warning(p, avail, cheap) for p in route) if w]
     load_warning = oversubscription_warning(len(get_active_slots()), cpu_count())
-    if warnings and avail[CLAUDE_REVIEW]["found"]:
-        # Claude is the way out of that warning, so say now whether it can run.
+    if warnings and cheap and avail[cheap]["found"]:
+        # The cheap reviewer is the way out of that warning, so say now whether it can run.
         state, detail = claude_login()
-        avail[CLAUDE_REVIEW]["login"] = detail if state == "ok" else state
+        avail[cheap]["login"] = detail if state == "ok" else state
         reason = claude_login_problem(state, detail)
         if reason:
             warnings.append(claude_login_help(reason))
@@ -436,6 +463,7 @@ def cmd_route(a):
     bad_names, bad_version = incompatible_profiles(avail)
     if a.json:
         payload = {"role": a.role, "route": route, "peak": peak, "review_routes": review_routes,
+                   **reserve_payload(cheap, risk, a.orchestrator_family),
                    "profiles": avail, "quota": quota, "warnings": warnings}
         if bad_names:
             payload["incompatible"] = {"profiles": bad_names, "opencode": bad_version,
@@ -448,9 +476,8 @@ def cmd_route(a):
     if bad_names:
         print(f"incompatible: {', '.join(bad_names)} (opencode {bad_version}) "
               f"— {incompatible_message(bad_version)}")
-    if peak and not a.open_design:
-        print(f"peak: {PEAK_EXECUTOR} first (DeepSeek peak hours)" if usable(PEAK_EXECUTOR, avail)
-              else f"peak: {PEAK_EXECUTOR} is not usable now (DeepSeek peak hours)")
+    if peak:
+        print("peak: DeepSeek peak hours, Flash costs double now; the route does not change")
     if quota:
         print("agy quota: " + ", ".join(
             f"{pool} {state['remaining'] * 100:.0f}%" + (f" until {state['until']}" if state["until"] else "")
@@ -458,6 +485,7 @@ def cmd_route(a):
     for profile in route:
         family = MODELS[profile][2]
         print(f"review route after {profile} ({family}): " + ",".join(review_routes[family]))
+    print_reserve(cheap, risk, a.orchestrator_family)
     groups: dict[tuple, list] = {}
     for name, state in avail.items():
         if state["cooling_until"]:
