@@ -44,6 +44,9 @@ from delegate_lib.availability import (
     quota_summary, usable, order_route, review_warning, executor_route,
     availability, cmd_route, cheap_reviewer,
 )
+from delegate_lib.watch import (
+    add_watch_parser,
+)
 from delegate_lib.cheap_grant import (
     add_cheap_review_parser, apply_cheap_review_grant,
 )
@@ -61,7 +64,7 @@ from delegate_lib.config import (
     MAX_REVIEW_INPUT_BYTES, REMOTE_BASE_DEFAULT, REMOTE_POLICY_ROOT, REMOTE_BASE_PLACEHOLDER, REMOTE_RESULT_PREFIX,
     MAX_ARG_BYTES, ARGV_PROMPT_EXECUTORS, FORBIDDEN_ARGV_FLAGS, ORPHAN_GRACE_S, ORPHAN_POLL_S,
     ORPHAN_POLL_WINDOW_S, ORPHAN_POLL_SLOW_S, ORPHAN_PS_TIMEOUT_S, PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER,
-    ORPHAN_SAMPLE, ORPHAN_SAMPLE_CHARS, DEFAULT_TIMEOUT_S, DEFAULT_IDLE_TIMEOUT_S, MIN_TIMEOUT_S,
+    ORPHAN_SAMPLE, ORPHAN_SAMPLE_CHARS, DEFAULT_TIMEOUT_S, DEFAULT_IDLE_TIMEOUT_S, DEFAULT_GATE_TIMEOUT_S, MIN_TIMEOUT_S,
     PROGRESS_POLL_S, RESUME_TAIL_LINES, CHECKPOINT_SUFFIX, STOP_REASONS, RUN_OUTPUT_SUFFIXES,
     ALIASES, REVIEW_PROFILES, FLASH_PROFILES, FAMILIES, FAMILIES_TEXT,
     REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE, EXECUTOR_ROUTES, OPEN_DESIGN_ROUTE,
@@ -88,7 +91,7 @@ from delegate_lib.findings import (
     computed_summary, reviewer_finding, parse_review,
 )
 from delegate_lib.fix_round import (
-    run_gate, observed_gate, runner_commit, fix_card_text, followup_card_text,
+    GateSpec, run_gate, observed_gate, runner_commit, fix_card_text, followup_card_text,
     major_verdicts, StepRequest, FixRoundRequest, FixReview, fix_round,
     _fix_round_start, _fix_route, _fix_commit, _fix_gate, _fix_review_setup,
     _run_fix_review,
@@ -283,7 +286,11 @@ def add_pipeline_parser(sub):
     pipe.add_argument("--diff-exclude", action="append", default=[], type=diff_exclude_arg, metavar="PATHSPEC",
                       help="leave this git pathspec out of every review diff of the pipeline (repeatable)")
     pipe.add_argument("--timeout", type=duration_arg, default=DEFAULT_TIMEOUT_S,
-                      help="cap on each executor run and on the gate, default 240m (seconds, or a number with a unit: 300, 300s, 90m, 2h)")
+                      help="cap on each executor run, default 240m; the gate has --gate-timeout (seconds, or a number with a unit: 300, 300s, 90m, 2h)")
+    pipe.add_argument("--gate-timeout", type=duration_arg, default=DEFAULT_GATE_TIMEOUT_S,
+                      help="cap on each host gate, default 90m; at the cap the gate and every process "
+                           "it started are killed and the record says gate_timed_out "
+                           "(seconds, or a number with a unit: 300, 300s, 90m, 2h)")
     pipe.add_argument("--review-timeout", type=duration_arg,
                       help="cap on each review run, default: --timeout (seconds, or a number with a unit: 300, 300s, 90m, 2h)")
     pipe.add_argument("--idle-timeout", type=duration_arg, default=DEFAULT_IDLE_TIMEOUT_S,
@@ -447,11 +454,11 @@ def normalize_timeout_args(a):
     if a.cmd not in ("run", "pipeline"):
         return
     # Whole seconds for the caps (the remote path passes them on a command line).
-    for name in ("timeout", "review_timeout", "wait"):
+    for name in ("timeout", "review_timeout", "gate_timeout", "wait"):
         value = getattr(a, name, None)
         if value is not None:
             setattr(a, name, int(-(-value // 1)))
-    for name in ("timeout", "review_timeout"):
+    for name in ("timeout", "review_timeout", "gate_timeout"):
         value = getattr(a, name, None)
         if value is not None and value < MIN_TIMEOUT_S and not a.allow_short_timeout:
             usage_error(
@@ -479,6 +486,7 @@ def main():
     add_remote_gc_parser(sub)
     add_workstream_parser(sub)
     add_cheap_review_parser(sub)
+    add_watch_parser(sub)
     install_signal_handlers()
     a = ap.parse_args()
     normalize_timeout_args(a)

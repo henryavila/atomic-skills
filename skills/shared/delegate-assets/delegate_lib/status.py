@@ -7,6 +7,9 @@ import signal
 import sys
 import time
 
+from delegate_lib.markers import (
+    active_gates,
+)
 from delegate_lib.access import (
     AccessRequest, access_policy,
 )
@@ -162,12 +165,24 @@ def print_orphan_warning(records):
               "see the `orphans` field of the run records")
 
 
+def print_gate_status(gate):
+    """One running host gate: its age and how long its log has not changed."""
+    log = (f" | log idle {gate['log_idle_s'] // 60}m ({gate['log_bytes']} bytes)"
+           if gate.get("log_idle_s") is not None else "")
+    lost = " | runner gone" if gate["runner_gone"] else ""
+    print(f"{gate['id']} | {gate['project']} | gate | {gate['age_s'] // 60}m{log}{lost}")
+    if lost:
+        print(f"warning: the runner of the gate of {gate['id']} died; its gate process "
+              f"(pid {gate['gate_pid']}) may still run. Check it with `ps -g {gate['gate_pid']}`.")
+
+
 def cmd_status(a):
     runs = active_runs()
+    gates = active_gates()
     cores = cpu_count()
     local_runs = sum(1 for run in runs if not run["remote"])
     if getattr(a, "json", False):
-        print(json.dumps({"paused": PAUSED.exists(), "active": runs,
+        print(json.dumps({"paused": PAUSED.exists(), "active": runs, "gates": gates,
                           "load": {"local_runs": local_runs, "cores": cores}},
                          ensure_ascii=False, indent=1))
         return
@@ -179,6 +194,8 @@ def cmd_status(a):
     now_dt = now()
     for run in runs:
         print_run_status(run)
+    for gate in gates:
+        print_gate_status(gate)
 
     if cores is not None and local_runs > cores:
         print(oversubscription_warning(local_runs, cores))

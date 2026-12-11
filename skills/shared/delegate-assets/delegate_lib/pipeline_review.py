@@ -4,6 +4,9 @@ import os
 import sys
 import time
 
+from delegate_lib.markers import (
+    PIPELINES, tracked,
+)
 from delegate_lib.availability import (
     availability,
 )
@@ -148,8 +151,9 @@ def pipeline_fix_round(st):
                   FixRoundRequest(task_id=st.task_id, task=st.task, cwd=st.cwd, out=st.out,
                                   attempt_root=st.attempt_root, card=st.a.card, route=st.route,
                                   executor_profile=st.executor_profile, gate=st.a.gate,
-                                  gate_timeout=st.a.timeout, review_route=st.review_route,
-                                  first=st.review, first_reviewer=st.reviewer_profile))
+                                  gate_timeout=st.a.gate_timeout, review_route=st.review_route,
+                                  first=st.review, first_reviewer=st.reviewer_profile,
+                                  project=st.project))
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         st.fix.update(state="paused" if isinstance(exc, PausedError) else "stopped",
                       error=exception_reason(exc))
@@ -270,7 +274,7 @@ def pipeline_record(st, c, head, summary_file):
         "at": now().isoformat(timespec="seconds"),
         "final": c["final"], "executor_profile": st.executor_profile,
         "reviewer_profile": st.reviewer_profile,
-        "gate_exit": st.gate_exit, "gate_timed_out": st.gate_timed_out,
+        "gate_exit": st.gate_exit, "gate_timed_out": st.gate_timed_out, "gate_timeout_s": st.a.gate_timeout,
         "gate_duration_s": st.gate_duration_s,
         "auto_committed": st.auto_committed, "findings": findings,
         "findings_left": c["findings_left"], "review_rounds": c["rounds"],
@@ -372,6 +376,17 @@ def cmd_pipeline(a):
     if st.ws:
         _start_run(st)
     c = None
+    with tracked(PIPELINES, st.project, st.task_id, cwd=st.cwd):
+        c = _run_and_record(st)
+    if c["outcome"] == "paused":
+        print("delegate: paused", file=sys.stderr)
+    # An open major after the fix round is never a success.
+    sys.exit(0 if c["outcome"] in ("reviewed", "fixed") else 3 if c["outcome"] == "paused" else 1)
+
+
+def _run_and_record(st):
+    """Run the pipeline's steps and write its verdict and record."""
+    c = None
     try:
         c = run_pipeline_steps(st)
         head = git(st.cwd, "rev-parse", "HEAD")
@@ -388,7 +403,4 @@ def cmd_pipeline(a):
         _write_outcome(st, c, head)
     finally:
         _end_run(st, c)
-    if c["outcome"] == "paused":
-        print("delegate: paused", file=sys.stderr)
-    # An open major after the fix round is never a success.
-    sys.exit(0 if c["outcome"] in ("reviewed", "fixed") else 3 if c["outcome"] == "paused" else 1)
+    return c

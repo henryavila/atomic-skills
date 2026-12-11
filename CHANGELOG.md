@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Delegate: the yes to the cheap reviewer can cover a whole session or batch** with `cheap-review allow`, recorded in the audit log and limited to 24 hours.
 - Argon is out of every route: Antigravity no longer serves it.
 
+### Added
+
+- **Delegate: the host gate has its own cap, `--gate-timeout`, default 90 minutes.** At the cap the gate and every process it started are stopped.
+- **Delegate: `status` shows a running gate** with its age and how long its log has not changed.
+- **Delegate: `watch` waits without a model** for the first event worth waking for: a pipeline ending, dying or stalling, a stuck gate, or a pull request's CI finishing.
+
 ## [2.6.1] - 2026-12-01
 
 ### Fixed

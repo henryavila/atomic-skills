@@ -9,7 +9,7 @@ from delegate_lib.availability import (
     availability, no_reviewer_reason, order_route,
 )
 from delegate_lib.config import (
-    CLAUDE_REVIEWS, DEFAULT_TIMEOUT_S, MODELS, NO_CAPACITY, OVER_MODEL_CAP,
+    CLAUDE_REVIEWS, DEFAULT_GATE_TIMEOUT_S, DEFAULT_TIMEOUT_S, MODELS, NO_CAPACITY, OVER_MODEL_CAP,
     REVIEW_RETRY,
 )
 from delegate_lib.core import (
@@ -222,8 +222,10 @@ def pending_fix(ctx):
                                   attempt_root=ctx.attempt_root, card=card,
                                   route=ctx.p.get("route") or [ctx.p["executor_profile"]],
                                   executor_profile=ctx.p["executor_profile"], gate=ctx.p["gate"],
-                                  gate_timeout=ctx.executor_timeout, review_route=ctx.route,
-                                  first=ctx.review, first_reviewer=ctx.reviewer_profile))
+                                  gate_timeout=ctx.p.get("gate_timeout", DEFAULT_GATE_TIMEOUT_S),
+                                  review_route=ctx.route,
+                                  first=ctx.review, first_reviewer=ctx.reviewer_profile,
+                                  project=ctx.project))
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         ctx.fix.update(state="paused" if isinstance(exc, PausedError) else "stopped",
                        error=exception_reason(exc))

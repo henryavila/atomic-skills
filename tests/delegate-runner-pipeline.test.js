@@ -1438,7 +1438,7 @@ except SystemExit as exc: assert exc.code == 1
   });
 
   it('R2 R04 gate timeout reports duration reason and log tail', () => {
-    const res = runDelegate(pipelineArgs(['--gate', 'echo SENTINEL_GATE_OUTPUT; sleep 5', '--timeout', '1']),
+    const res = runDelegate(pipelineArgs(['--gate', 'echo SENTINEL_GATE_OUTPUT; sleep 5', '--gate-timeout', '1']),
       steps([{ FAKE_COMMIT_FILE: 'feature' }]));
     assert.equal(res.status, 1, res.stderr);
     assert.match(summary(), /gate timed out/);

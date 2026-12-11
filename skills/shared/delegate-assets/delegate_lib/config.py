@@ -198,6 +198,10 @@ ORPHAN_SAMPLE_CHARS = 80
 # the longest stretch without any sign of progress.
 DEFAULT_TIMEOUT_S = 240 * 60
 DEFAULT_IDLE_TIMEOUT_S = 20 * 60
+# The host gate's own cap, apart from --timeout: a gate blocked on a child (a
+# `psql DROP DATABASE` waiting on a stuck checkpointer, on 2026-12-11) shows no
+# progress the idle limit could see, and waited out the 240-minute cap.
+DEFAULT_GATE_TIMEOUT_S = 90 * 60
 MIN_TIMEOUT_S = 60
 # How often the runner looks for progress (output size, HEAD, working tree).
 try:

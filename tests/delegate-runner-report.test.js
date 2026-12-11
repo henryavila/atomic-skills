@@ -667,6 +667,7 @@ spec.loader.exec_module(d)
           { id: 'T-FAR', project: 'far-proj', profile: 'flash', role: 'review', machine: 'ultron',
             repo: 'far-repo', milestone: null, remote: true, started: '2026-11-18T10:02:00+00:00', age_s: 180, idle_s: null, runner_gone: false },
         ],
+        gates: [],
         load: { local_runs: 2, cores: 8 },
       });
 
@@ -688,7 +689,7 @@ spec.loader.exec_module(d)
     const json = runDelegate(['status', '--json'], { ...baseEnv, DELEGATE_CPU_COUNT: '8' });
     assert.equal(json.status, 0, json.stderr);
     assert.deepEqual(JSON.parse(json.stdout),
-      { paused: true, active: [], load: { local_runs: 0, cores: 8 } });
+      { paused: true, active: [], gates: [], load: { local_runs: 0, cores: 8 } });
   });
 
   it('drops a remote active file that names no live runner without logging it twice', () => {

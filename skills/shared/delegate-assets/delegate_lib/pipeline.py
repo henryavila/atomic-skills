@@ -18,7 +18,7 @@ from delegate_lib.failures import (
     attempt_failure, check_claude_login,
 )
 from delegate_lib.fix_round import (
-    StepRequest, run_gate, runner_commit,
+    GateSpec, StepRequest, run_gate, runner_commit,
 )
 from delegate_lib.local_run import (
     execute_run,
@@ -323,13 +323,14 @@ def run_pipeline_gate(st):
     check_paused()
     gate_state: dict = {}
     try:
-        run_gate(st.a.gate, st.cwd, st.a.timeout, st.gate_log, gate_state)
+        run_gate(GateSpec(st.a.gate, st.cwd, st.a.gate_timeout, st.gate_log,
+                          marker=(st.project, st.task_id)), gate_state)
     finally:
         st.gate_ran, st.gate_exit = gate_state.get("ran", False), gate_state.get("exit")
         st.gate_timed_out = gate_state.get("timed_out", False)
         st.gate_duration_s = gate_state.get("duration_s", 0)
     if st.gate_timed_out:
-        st.error = "gate timed out"
+        st.error = f"gate timed out after {st.a.gate_timeout} s (--gate-timeout); its processes were killed"
     if st.gate_exit != 0:
         st.outcome = "gate_failed"
 
@@ -350,6 +351,7 @@ def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
         "timeout": st.a.review_timeout if st.a.review_timeout is not None else st.a.timeout,
         "idle_timeout": st.a.idle_timeout, "attempts": len(st.attempts),
         "gate": st.a.gate, "gate_exit": st.gate_exit, "auto_committed": st.auto_committed,
+        "gate_timeout": st.a.gate_timeout,
         # What the one fix round needs when the finished review has a major.
         "card": st.a.card, "route": st.route, "executor_timeout": st.a.timeout,
         "diff_exclude": st.a.diff_exclude,
