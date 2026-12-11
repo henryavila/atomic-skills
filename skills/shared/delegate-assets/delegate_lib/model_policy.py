@@ -4,8 +4,8 @@ from delegate_lib.availability import (
     agy_claude_model,
 )
 from delegate_lib.config import (
-    CLAUDE_REVIEW, FAMILIES_TEXT, FLASH_MODEL, FLASH_PROFILES, MODELS, MUSE_MODEL,
-    OPENCODE_FAMILIES, OPENCODE_MODELS,
+    CLAUDE_REVIEW, CLAUDE_REVIEWS, FAMILIES_TEXT, FLASH_MODEL, FLASH_PROFILES, MODELS, MUSE_MODEL,
+    MUSE_WARNING, OPENCODE_FAMILIES, OPENCODE_MODELS,
 )
 from delegate_lib.core import (
     usage_error,
@@ -78,5 +78,23 @@ def check_agy_claude(executor, model, role, author_family):
 
 
 def claude_last(route):
-    """The fallback reviewer goes after every other reviewer, wherever it was named."""
-    return [p for p in route if p != CLAUDE_REVIEW] + [p for p in route if p == CLAUDE_REVIEW]
+    """The cheap reviewer goes after every other reviewer, wherever it was named."""
+    return [p for p in route if p not in CLAUDE_REVIEWS] + [p for p in route if p in CLAUDE_REVIEWS]
+
+
+def check_one_cheap_reviewer(route):
+    """A review route names one cheap reviewer at most: never Sonnet and Haiku together."""
+    named = [p for p in dict.fromkeys(route) if p in CLAUDE_REVIEWS]
+    if len(named) > 1:
+        usage_error("a review route names one cheap reviewer at most, never two: "
+                    f"{', '.join(named)}; keep the one `route --risk` names")
+
+
+def check_muse(model, allow_muse):
+    """Muse runs only when the operator asked for it by name, and always after the warning."""
+    if model != MUSE_MODEL:
+        return
+    if not allow_muse:
+        usage_error(f"{MUSE_WARNING}. Run it only when the operator asked for Muse by name, "
+                    "after showing them this warning, and pass --allow-muse")
+    print(f"delegate: WARNING: {MUSE_WARNING}", file=sys.stderr)

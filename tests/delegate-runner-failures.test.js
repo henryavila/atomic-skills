@@ -350,9 +350,9 @@ spec.loader.exec_module(d)
   // Muse Spark is the second OpenCode model: the executor during DeepSeek peak
   // hours and a reviewer of DeepSeek work.
   for (const [label, args, expectedRole] of [
-    ['--role implement --profile muse', ['--role', 'implement', '--profile', 'muse'], 'implement'],
-    ['--role review --profile muse', ['--role', 'review', '--profile', 'muse'], 'review'],
-    ['--role review --profile muse-review', ['--role', 'review', '--profile', 'muse-review'], 'review'],
+    ['--role implement --profile muse', ['--role', 'implement', '--profile', 'muse', '--allow-muse'], 'implement'],
+    ['--role review --profile muse', ['--role', 'review', '--profile', 'muse', '--allow-muse'], 'review'],
+    ['--role review --profile muse-review', ['--role', 'review', '--profile', 'muse-review', '--allow-muse'], 'review'],
   ]) {
     it(`run ${label} launches OpenCode with the Muse Spark model`, () => {
       const res = runDelegate([
@@ -393,7 +393,7 @@ spec.loader.exec_module(d)
     it(`DELEGATE_OPENCODE_MODEL=${override} leaves the muse profile on its own model`, () => {
       const res = runDelegate([
         'run', '--id', 'T-ENV-MUSE-OK', '--task', 'environment model override',
-        '--role', 'implement', '--profile', 'muse',
+        '--role', 'implement', '--profile', 'muse', '--allow-muse',
         '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
       ], { ...baseEnv, DELEGATE_OPENCODE_MODEL: override });
       assert.equal(res.status, 0, res.stderr);
@@ -404,11 +404,11 @@ spec.loader.exec_module(d)
 
   // The reviewer is never of the family that wrote the code, in a standalone run too.
   for (const [label, args] of [
-    ['muse-review of meta work', ['--profile', 'muse-review', '--author-family', 'meta']],
-    ['muse of meta work', ['--profile', 'muse', '--author-family', 'meta']],
+    ['muse-review of meta work', ['--profile', 'muse-review', '--allow-muse', '--author-family', 'meta']],
+    ['muse of meta work', ['--profile', 'muse', '--allow-muse', '--author-family', 'meta']],
     ['flash-review of deepseek work', ['--profile', 'flash-review', '--author-family', 'deepseek']],
     ['raw opencode Muse of meta work',
-      ['--executor', 'opencode', '--model', 'opencode-go/muse-spark-1.3-contributor', '--author-family', 'meta']],
+      ['--executor', 'opencode', '--model', 'opencode-go/muse-spark-1.3-contributor', '--allow-muse', '--author-family', 'meta']],
     ['codex-review of openai work', ['--profile', 'codex-review', '--author-family', 'openai']],
   ]) {
     it(`run --role review refuses ${label} before launch`, () => {
@@ -430,7 +430,7 @@ spec.loader.exec_module(d)
     it(`run --role review refuses ${label} under a Muse DELEGATE_OPENCODE_MODEL`, () => {
       const res = runDelegate([
         'run', '--id', 'T-SAME-FAMILY-ENV', '--task', label, '--role', 'review',
-        '--executor', 'opencode', '--model', model, '--author-family', family,
+        '--executor', 'opencode', '--model', model, '--author-family', family, '--allow-muse',
         '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
       ], { ...baseEnv, DELEGATE_OPENCODE_MODEL: 'opencode-go/muse-spark-1.3-contributor' });
       assert.equal(res.status, 2, res.stderr);
@@ -442,7 +442,7 @@ spec.loader.exec_module(d)
   it('run --role review --profile muse-review accepts deepseek work', () => {
     const res = runDelegate([
       'run', '--id', 'T-MUSE-DEEPSEEK', '--task', 'muse reviews deepseek', '--role', 'review',
-      '--profile', 'muse-review', '--author-family', 'deepseek',
+      '--profile', 'muse-review', '--allow-muse', '--author-family', 'deepseek',
       '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
     ], baseEnv);
     assert.equal(res.status, 0, res.stderr);

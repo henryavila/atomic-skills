@@ -9,7 +9,7 @@ from delegate_lib.availability import (
     availability, no_reviewer_reason, order_route,
 )
 from delegate_lib.config import (
-    CLAUDE_REVIEW, DEFAULT_TIMEOUT_S, MODELS, NO_CAPACITY, OVER_MODEL_CAP,
+    CLAUDE_REVIEWS, DEFAULT_TIMEOUT_S, MODELS, NO_CAPACITY, OVER_MODEL_CAP,
     REVIEW_RETRY,
 )
 from delegate_lib.core import (
@@ -25,7 +25,7 @@ from delegate_lib.local_run import (
     execute_run,
 )
 from delegate_lib.model_policy import (
-    check_claude_review, claude_last,
+    check_claude_review, check_one_cheap_reviewer, claude_last,
 )
 from delegate_lib.pipeline import (
     VerdictInput, pipeline_verdict,
@@ -137,7 +137,8 @@ def pending_route(a, ctx):
     for profile in wanted:
         check_claude_review(MODELS[profile][0], "review", a.allow_claude_review,
                             ctx.executor_family, ctx.p["host"])
-    if CLAUDE_REVIEW in wanted:
+    check_one_cheap_reviewer(wanted)
+    if any(p in CLAUDE_REVIEWS for p in wanted):
         check_claude_login()
     return claude_last(order_route(
         list(dict.fromkeys(r for r in wanted if MODELS[r][2] != ctx.executor_family)), availability()))
@@ -162,6 +163,7 @@ def pending_run_step(ctx, request):
             diff_range=request.diff_range,
             attachments=request.attachments, access_mode=ctx.p["access"], host=ctx.p["host"],
             idle_timeout=ctx.p["idle_timeout"], allow_claude_review=ctx.a.allow_claude_review,
+            allow_muse=getattr(ctx.a, "allow_muse", False),
             author_family=request.author_family or ctx.executor_family,
             diff_exclude=ctx.p.get("diff_exclude") if role == "review" else None))
     except SlotTimeoutError as exc:
@@ -236,9 +238,9 @@ def pending_summary(ctx, c):
         lines.append(f"- still pending: {first_reviewer_back(ctx.executor_family, ctx.p['review_route'], availability())}")
     if ctx.error:
         lines.append(f"- stopped at review: {ctx.error}")
-    if ctx.reviewer_profile == CLAUDE_REVIEW:
-        lines.append(f"- reviewed by the fallback reviewer {CLAUDE_REVIEW} "
-                     f"({MODELS[CLAUDE_REVIEW][1]}), allowed by the operator")
+    if ctx.reviewer_profile in CLAUDE_REVIEWS:
+        lines.append(f"- reviewed by the fallback reviewer {ctx.reviewer_profile} "
+                     f"({MODELS[ctx.reviewer_profile][1]}), allowed by the operator")
     for rec in ctx.attempts:
         paths = " | ".join(f"{key}: {rec[key]}" for key in ("stdout", "stderr", "last_message")
                            if rec.get(key) and Path(rec[key]).is_file())
@@ -296,8 +298,10 @@ def pending_record(ctx, c, summary_file):
         rec["diff_excluded"] = ctx.p["diff_exclude"]
     if ctx.pending_file.exists():
         rec["pending"] = str(ctx.pending_file)
-    if ctx.reviewer_profile == CLAUDE_REVIEW:
+    if ctx.reviewer_profile in CLAUDE_REVIEWS:
         rec["fallback_reviewer"] = True
+        if getattr(ctx.a, "cheap_review_grant", None):
+            rec["cheap_review_grant"] = ctx.a.cheap_review_grant
     if ctx.p["host"]:
         rec["host"] = ctx.p["host"]
     return rec

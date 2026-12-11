@@ -788,7 +788,7 @@ spec.loader.exec_module(d)
           '--review-card', reviewCardPath,
           '--review-route', reviewRoute,
           '--out', outDir,
-          '--confirmed',
+          '--confirmed', ...(/muse/.test(route + reviewRoute) ? ['--allow-muse'] : []),
         ],
         { ...baseEnv, FAKE_SEQ_DIR: seqDir },
       );
@@ -819,7 +819,7 @@ spec.loader.exec_module(d)
         'pipeline', '--id', 'T-PIPE-MUSE-REVIEW', '--task', 'muse reviews flash',
         '--role', 'implement', '--cwd', repoDir, '--card', cardPath,
         '--route', 'flash', '--gate', 'true', '--review-card', reviewCardPath,
-        '--review-route', 'muse,codex-review', '--out', outDir, '--confirmed',
+        '--review-route', 'muse,codex-review', '--out', outDir, '--confirmed', '--allow-muse',
       ],
       { ...baseEnv, FAKE_SEQ_DIR: seqDir },
     );
@@ -851,7 +851,7 @@ spec.loader.exec_module(d)
   function musePipelineArgs() {
     return ['pipeline', '--id', 'R1', '--task', 'second pass', '--role', 'implement',
       '--cwd', repoDir, '--card', cardPath, '--route', 'flash', '--gate', 'true',
-      '--review-card', reviewCardPath, '--review-route', 'muse', '--out', outDir, '--confirmed'];
+      '--review-card', reviewCardPath, '--review-route', 'muse', '--out', outDir, '--confirmed', '--allow-muse'];
   }
   function promptRules(rules) {
     return JSON.stringify(rules);
@@ -988,8 +988,8 @@ spec.loader.exec_module(d)
     assert.match(summary(), /^- second review pass: 2 finding\(s\) added, 0 left out as repeated$/m);
   });
 
-  // DG-5: the fixed deepseek route starts with codex-review and ends with
-  // muse-review, after a measured diff where Muse missed a race six times.
+  // DG-5: the fixed deepseek route starts with codex-review. Since 2026-12-11
+  // no route names Muse; it runs only when the operator asks for it.
   function defaultDeepseekReviewRoute() {
     const res = runDelegate(['route', '--role', 'implement', '--json'], baseEnv);
     assert.equal(res.status, 0, res.stderr);
@@ -1013,7 +1013,7 @@ spec.loader.exec_module(d)
       executor: 'codex', model: 'gpt-6.1-sol', completed, started: completed, duration_s: 1,
       failure: 'provider_limit' }) + '\n');
     const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]);
-    const res = runDelegate(pipelineArgs(['--review-route', 'codex-review,muse-review']), env);
+    const res = runDelegate(pipelineArgs(['--review-route', 'codex-review,muse-review', '--allow-muse']), env);
     assert.equal(res.status, 0, res.stderr);
     const pipeRec = readLogRecords(atomicHome).at(-1);
     assert.equal(pipeRec.outcome, 'reviewed');

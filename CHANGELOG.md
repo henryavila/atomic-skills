@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Delegate: Flash implements every card, at any hour.** Peak hours no longer put Muse first, and open-design cards also start with Flash.
+- **Delegate: Codex and Antigravity (Gemini, then Sonnet) are the default reviewers.** When all of them are out of quota, one cheap reviewer of the orchestrator's family takes the review: Sonnet for a high-risk card, Haiku otherwise (`route --risk`), never both.
+- **Delegate: Muse is never used unless asked for.** A Muse run needs `--allow-muse` and always prints a warning about its low measured quality and Meta's training on the data.
+- **Delegate: the yes to the cheap reviewer can cover a whole session or batch** with `cheap-review allow`, recorded in the audit log and limited to 24 hours.
+- Argon is out of every route: Antigravity no longer serves it.
+
 ## [2.6.1] - 2026-12-01
 
 ### Fixed

@@ -8,7 +8,7 @@ from delegate_lib.availability import (
     availability,
 )
 from delegate_lib.config import (
-    CLAUDE_REVIEW, MODELS, NO_CAPACITY, OVER_MODEL_CAP, REVIEW_METHODS, REVIEW_RETRY,
+    CLAUDE_REVIEWS, MODELS, NO_CAPACITY, OVER_MODEL_CAP, REVIEW_METHODS, REVIEW_RETRY,
 )
 from delegate_lib.core import (
     append, git, local_machine, now, tree_snapshot,
@@ -194,7 +194,7 @@ def trim_pipeline_lines(st, lines, head_count, fix_lines):
     decisive = [i for i, rec in enumerate(st.attempts)
                 if rec is st.executor_rec or rec is st.review_rec]
     prefix = (head_count + bool(st.error) + bool(st.pending_file) + bool(st.reordered)
-              + bool(st.skipped_cooling) + (st.reviewer_profile == CLAUDE_REVIEW)
+              + bool(st.skipped_cooling) + (st.reviewer_profile in CLAUDE_REVIEWS)
               + bool(st.executor_error_after_commit))
     tail = 2 + len(fix_lines)
     keep = set(range(prefix)) | {prefix + i for i in decisive} | set(range(len(lines) - tail, len(lines)))
@@ -229,9 +229,9 @@ def pipeline_summary(st, c, head):
     if st.skipped_cooling:
         lines.append("- skipped cooling: " + ", ".join(
             f"{entry['profile']} until {entry['until']}" for entry in st.skipped_cooling))
-    if st.reviewer_profile == CLAUDE_REVIEW:
-        lines.append(f"- reviewed by the fallback reviewer {CLAUDE_REVIEW} "
-                     f"({MODELS[CLAUDE_REVIEW][1]}), allowed by the operator")
+    if st.reviewer_profile in CLAUDE_REVIEWS:
+        lines.append(f"- reviewed by the fallback reviewer {st.reviewer_profile} "
+                     f"({MODELS[st.reviewer_profile][1]}), allowed by the operator")
     if st.executor_error_after_commit:
         lines.append("- executor exited with an error after committing; the tree was clean, "
                      "so the gate and the review ran. Read its stderr before trusting the result.")
@@ -292,8 +292,10 @@ def pipeline_record(st, c, head, summary_file):
         rec["diff_excluded"] = st.a.diff_exclude
     if st.pending_file:
         rec["pending"] = str(st.pending_file)
-    if st.reviewer_profile == CLAUDE_REVIEW:
+    if st.reviewer_profile in CLAUDE_REVIEWS:
         rec["fallback_reviewer"] = True
+        if getattr(st.a, "cheap_review_grant", None):
+            rec["cheap_review_grant"] = st.a.cheap_review_grant
     if st.reordered:
         rec["reordered"] = st.reordered
     if st.skipped_cooling:

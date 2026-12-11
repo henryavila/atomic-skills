@@ -291,7 +291,7 @@ spec.loader.exec_module(d)
     }
   });
 
-  it('profiles lists exactly the thirteen supported profiles in order and marks executors absent from PATH as missing when DELEGATE_NO_FALLBACK_PATHS=1', () => {
+  it('profiles lists exactly the fourteen supported profiles in order and marks executors absent from PATH as missing when DELEGATE_NO_FALLBACK_PATHS=1', () => {
     const partialDir = join(root, 'partial');
     const { binDir: partialBin } = makeFakeBin(partialDir, ['opencode', 'agy']);
     const res = runDelegate(['profiles'], {
@@ -303,23 +303,24 @@ spec.loader.exec_module(d)
 
     assert.equal(res.status, 0, res.stderr);
     const lines = res.stdout.trim().split('\n');
-    assert.equal(lines.length, 36);
+    assert.equal(lines.length, 38);
     assert.deepEqual(lines.filter((line) => !line.startsWith('  ')), [
       'flash | opencode | opencode-go/deepseek-v4.1-flash | deepseek | found',
       'flash-review | opencode | opencode-go/deepseek-v4.1-flash | deepseek | found',
-      'muse | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=high | WARNING: trains on request data (Meta)',
-      'muse-review | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=xhigh | WARNING: trains on request data (Meta)',
+      'muse | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=high | WARNING: trains on request data (Meta) | not by default: low measured quality; runs only with --allow-muse',
+      'muse-review | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=xhigh | WARNING: trains on request data (Meta) | not by default: low measured quality; runs only with --allow-muse',
       'codex | codex | gpt-6.1-sol | openai | missing',
       'codex-review | codex | gpt-6.1-sol | openai | missing',
       'agy | agy | gemini-4-hydrogen-high | gemini | found',
       'agy-review | agy | gemini-4-hydrogen-xhigh | gemini | found',
-      'agy-argon | agy | gemini-4-argon-high | gemini | found',
-      'agy-argon-review | agy | gemini-4-argon-high | gemini | found',
+      'agy-argon | agy | gemini-4-argon-high | gemini | found | in no route: Antigravity no longer serves this model',
+      'agy-argon-review | agy | gemini-4-argon-high | gemini | found | in no route: Antigravity no longer serves this model',
       'agy-sonnet-review | agy | claude-sonnet-5-5-medium | anthropic | found',
       'agy-opus-review | agy | claude-opus-5-5-medium | anthropic | found',
-      'claude-review | claude | claude-sonnet-5-5 | anthropic | missing',
+      'claude-review | claude | claude-sonnet-5-5 | anthropic | missing | cheap reviewer: only when every default reviewer is out of quota',
+      'claude-haiku-review | claude | claude-haiku-5-5 | anthropic | missing | cheap reviewer: only when every default reviewer is out of quota',
     ]);
-    assert.equal(lines.filter((line) => line.startsWith('  ')).length, 23);
+    assert.equal(lines.filter((line) => line.startsWith('  ')).length, 24);
     assert.match(res.stdout, /network=yes \| git_write=yes/);
     assert.match(res.stdout, /network=yes \| git_write=no/);
     assert.match(res.stdout, /limits=/);
@@ -331,7 +332,9 @@ spec.loader.exec_module(d)
     const lines = res.stdout.trim().split('\n').filter((line) => !line.startsWith('  '));
     const warned = lines.filter((line) => line.includes('WARNING'));
     assert.deepEqual(warned.map((line) => line.split(' | ')[0]), ['muse', 'muse-review']);
-    for (const line of warned) assert.match(line, / \| WARNING: trains on request data \(Meta\)$/);
+    for (const line of warned) {
+      assert.match(line, / \| WARNING: trains on request data \(Meta\) \| not by default: low measured quality; runs only with --allow-muse$/);
+    }
   });
 
   it('profiles shows the Flash model and marks OpenCode entries refused when DELEGATE_OPENCODE_MODEL names another model', () => {
@@ -343,7 +346,7 @@ spec.loader.exec_module(d)
 
     assert.equal(res.status, 0, res.stderr);
     const lines = res.stdout.trim().split('\n');
-    assert.equal(lines.length, 36);
+    assert.equal(lines.length, 38);
     assert.ok(
       lines.includes('flash | opencode | opencode-go/deepseek-v4.1-flash | deepseek | refused'),
       res.stdout,
@@ -352,8 +355,8 @@ spec.loader.exec_module(d)
       lines.includes('flash-review | opencode | opencode-go/deepseek-v4.1-flash | deepseek | refused'),
       res.stdout,
     );
-    assert.ok(lines.includes('muse | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=high | WARNING: trains on request data (Meta)'), res.stdout);
-    assert.ok(lines.includes('muse-review | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=xhigh | WARNING: trains on request data (Meta)'), res.stdout);
+    assert.ok(lines.includes('muse | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=high | WARNING: trains on request data (Meta) | not by default: low measured quality; runs only with --allow-muse'), res.stdout);
+    assert.ok(lines.includes('muse-review | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=xhigh | WARNING: trains on request data (Meta) | not by default: low measured quality; runs only with --allow-muse'), res.stdout);
     assert.doesNotMatch(res.stdout, /hy4/);
   });
 
@@ -375,7 +378,7 @@ spec.loader.exec_module(d)
 
     assert.equal(res.status, 0, res.stderr);
     const lines = res.stdout.trim().split('\n');
-    assert.equal(lines.length, 36);
+    assert.equal(lines.length, 38);
     assert.ok(lines.includes('codex | codex | gpt-6.1-sol | openai | found'));
     assert.ok(lines.includes('codex-review | codex | gpt-6.1-sol | openai | found'));
   });

@@ -13,7 +13,7 @@ from delegate_lib.checkpoint import (
     CheckpointSpec, write_checkpoint,
 )
 from delegate_lib.config import (
-    AGY_GIT_GLOBAL_LIMIT, ATTRIBUTION, CLAUDE_REVIEW, RUNNING, model_variant, review_method,
+    AGY_GIT_GLOBAL_LIMIT, ATTRIBUTION, CLAUDE_REVIEWS, RUNNING, model_variant, review_method,
 )
 from delegate_lib.core import (
     append, git, local_machine, now, set_attribution,
@@ -348,7 +348,7 @@ def execute_run(task_id, task, role, options=None, **fields):
 
 def cmd_run(a):
     refuse_outside_workstream(a.role, a.cwd)
-    if (a.profile == CLAUDE_REVIEW and a.role == "review" and a.allow_claude_review and not a.host
+    if (a.profile in CLAUDE_REVIEWS and a.role == "review" and a.allow_claude_review and not a.host
             and a.author_family not in (None, "anthropic")):
         check_claude_login()
     set_attribution(a.cwd, a.milestone)
@@ -359,7 +359,8 @@ def cmd_run(a):
         wait_s=getattr(a, "wait", 3600), attempt=a.attempt,
         confirmed=a.confirmed, allow_peak=a.allow_peak, diff_range=a.diff_range, attachments=a.attach,
         access_mode=a.access, host=a.host, idle_timeout=a.idle_timeout, resume=a.resume,
-        allow_claude_review=a.allow_claude_review, author_family=a.author_family,
+        allow_claude_review=a.allow_claude_review, allow_muse=a.allow_muse,
+        author_family=a.author_family,
         diff_exclude=a.diff_exclude,
     )
     print(json.dumps(rec, ensure_ascii=False, indent=1))

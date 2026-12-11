@@ -66,15 +66,24 @@ describe('delegate.py route and availability', () => {
 
   it('with no log every profile is usable and the routes are the fixed ones', () => {
     const out = route();
-    assert.deepEqual(out.route, ['flash', 'codex', 'agy-argon']);
+    assert.deepEqual(out.route, ['flash', 'codex', 'agy']);
     assert.deepEqual(out.review_routes, {
-      deepseek: ['codex-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review', 'muse-review'],
-      meta: ['codex-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review', 'flash-review'],
-      openai: ['flash-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review'],
-      gemini: ['codex-review', 'flash-review', 'agy-sonnet-review'],
+      deepseek: ['codex-review', 'agy-review', 'agy-sonnet-review'],
+      meta: ['codex-review', 'agy-review', 'agy-sonnet-review'],
+      openai: ['agy-review', 'agy-sonnet-review'],
+      gemini: ['codex-review', 'agy-sonnet-review'],
     });
-    assert.equal(out.review_routes.deepseek[0], 'codex-review');
-    assert.equal(out.review_routes.deepseek.at(-1), 'muse-review');
+    // No default route names Muse, Argon or a cheap reviewer.
+    for (const profiles of [out.route, ...Object.values(out.review_routes)]) {
+      for (const banned of ['muse', 'muse-review', 'agy-argon', 'agy-argon-review', 'claude-review',
+        'claude-haiku-review', 'flash-review']) {
+        assert.ok(!profiles.includes(banned), `${banned} in ${profiles}`);
+      }
+    }
+    assert.equal(out.cheap_reviewer, 'claude-haiku-review');
+    assert.equal(out.risk, 'normal');
+    assert.deepEqual(out.not_by_default.profiles, ['muse', 'muse-review']);
+    assert.match(out.not_by_default.warning, /Meta trains on the prompts/);
     assert.deepEqual(out.warnings, []);
     assert.equal(out.peak, false);
     for (const name of ['flash', 'flash-review', 'muse', 'muse-review', 'codex', 'codex-review', 'agy', 'agy-review']) {
@@ -84,24 +93,18 @@ describe('delegate.py route and availability', () => {
     assert.equal(out.profiles.codex.slots_free, 1);
   });
 
-  it('off-peak the executor route has no muse and the JSON says so', () => {
-    const out = route([], { DELEGATE_PEAK_WINDOWS: '01:00-04:00,06:00-10:00', DELEGATE_NOW: '2026-11-27T12:00:00Z' });
-    assert.deepEqual(out.route, ['flash', 'codex', 'agy-argon']);
-    assert.equal(out.peak, false);
-  });
-
-  it('in DeepSeek peak hours muse goes first, on weekdays only and never for open design', () => {
+  it('Flash leads every role at every hour: peak hours change no route', () => {
     const peakEnv = { DELEGATE_PEAK_WINDOWS: '01:00-04:00,06:00-10:00', DELEGATE_NOW: '2026-11-27T08:00:00Z' };
     const friday = route([], peakEnv);
-    assert.deepEqual(friday.route, ['muse', 'flash', 'codex', 'agy-argon']);
+    assert.deepEqual(friday.route, ['flash', 'codex', 'agy']);
     assert.equal(friday.peak, true);
-    assert.deepEqual(route(['--open-design'], peakEnv).route, ['codex', 'agy-argon', 'agy']);
+    assert.deepEqual(route(['--open-design'], peakEnv).route, ['flash', 'codex', 'agy']);
     for (const role of ['mechanical', 'test', 'fix']) {
       const res = runDelegate(['route', '--role', role, '--json'], { ...baseEnv, ...peakEnv });
-      assert.deepEqual(JSON.parse(res.stdout).route, ['muse', 'flash', 'codex', 'agy-argon'], role);
+      assert.deepEqual(JSON.parse(res.stdout).route, ['flash', 'codex', 'agy'], role);
     }
     const saturday = route([], { ...peakEnv, DELEGATE_NOW: '2026-11-28T08:00:00Z' });
-    assert.deepEqual(saturday.route, ['flash', 'codex', 'agy-argon']);
+    assert.deepEqual(saturday.route, ['flash', 'codex', 'agy']);
     assert.equal(saturday.peak, false);
     // Sunday 22:00 in GMT-3 is Monday 01:00 UTC: the first peak of the week.
     assert.equal(route([], { ...peakEnv, DELEGATE_NOW: '2026-11-30T01:00:00Z' }).peak, true);
@@ -109,43 +112,47 @@ describe('delegate.py route and availability', () => {
     assert.equal(route([], { ...peakEnv, DELEGATE_NOW: '2026-11-27T10:00:00Z' }).peak, false);
   });
 
-  it('the plain output names the peak route only while in peak', () => {
+  it('the plain output says peak changes nothing, names the cheap reviewer and warns about Muse', () => {
     const peakEnv = { ...baseEnv, DELEGATE_PEAK_WINDOWS: '01:00-04:00,06:00-10:00' };
     const inPeak = runDelegate(['route', '--role', 'implement'], { ...peakEnv, DELEGATE_NOW: '2026-11-27T08:00:00Z' });
     assert.equal(inPeak.status, 0, inPeak.stderr);
     const lines = inPeak.stdout.split('\n');
-    assert.equal(lines[0], 'route: muse,flash,codex,agy-argon');
-    assert.equal(lines[1], 'peak: muse first (DeepSeek peak hours)');
-    assert.match(inPeak.stdout, /^review route after muse \(meta\): codex-review,agy-sonnet-review,agy-argon-review,agy-review,flash-review$/m);
+    assert.equal(lines[0], 'route: flash,codex,agy');
+    assert.equal(lines[1], 'peak: DeepSeek peak hours, Flash costs double now; the route does not change');
+    assert.match(inPeak.stdout, /^review route after flash \(deepseek\): codex-review,agy-review,agy-sonnet-review$/m);
+    assert.match(inPeak.stdout, /^cheap reviewer \(normal risk, anthropic orchestrator\): claude-haiku-review, only when every reviewer above is out of quota, one reviewer only/m);
+    assert.match(inPeak.stdout, /^not by default: Muse Spark \(muse, muse-review\) is never used by default: its measured quality is low .* and Meta trains on the prompts and answers sent to it$/m);
+    assert.doesNotMatch(inPeak.stdout, /after muse/);
     const offPeak = runDelegate(['route', '--role', 'implement'], { ...peakEnv, DELEGATE_NOW: '2026-11-27T12:00:00Z' });
-    assert.doesNotMatch(offPeak.stdout, /muse first|after muse/);
-    assert.match(offPeak.stdout, /^review route after flash \(deepseek\): codex-review,agy-sonnet-review,agy-argon-review,agy-review,muse-review$/m);
+    assert.doesNotMatch(offPeak.stdout, /^peak:/m);
   });
 
-  it('a muse under a provider limit goes last in the peak route and in the deepseek review route', () => {
+  it('a muse under a provider limit changes no route, since no route names it', () => {
     writeLog([run('opencode', 'opencode-go/muse-spark-1.3-contributor', '2026-11-27T07:30:00+00:00', 'provider_limit', 'rate limit')]);
     const out = route([], { DELEGATE_PEAK_WINDOWS: '01:00-04:00,06:00-10:00', DELEGATE_NOW: '2026-11-27T08:00:00Z' });
-    assert.deepEqual(out.route, ['flash', 'codex', 'agy-argon', 'muse']);
-    assert.equal(out.review_routes.deepseek[0], 'codex-review');
-    assert.equal(out.review_routes.deepseek.at(-1), 'muse-review');
-    assert.equal(out.profiles.flash.cooling_until, null);
-    const text = runDelegate(['route', '--role', 'implement'],
-      { ...baseEnv, DELEGATE_PEAK_WINDOWS: '01:00-04:00,06:00-10:00', DELEGATE_NOW: '2026-11-27T08:00:00Z' });
-    const lines = text.stdout.split('\n');
-    assert.equal(lines[0], 'route: flash,codex,agy-argon,muse');
-    assert.equal(lines[1], 'peak: muse is not usable now (DeepSeek peak hours)');
-    const missing = runDelegate(['route', '--role', 'implement'], { ...baseEnv, PATH: '/usr/bin:/bin',
-      DELEGATE_PEAK_WINDOWS: '01:00-04:00,06:00-10:00', DELEGATE_NOW: '2026-11-27T08:00:00Z' });
-    assert.match(missing.stdout, /^peak: muse is not usable now \(DeepSeek peak hours\)$/m);
-    const open = runDelegate(['route', '--role', 'implement', '--open-design'],
-      { ...baseEnv, DELEGATE_PEAK_WINDOWS: '01:00-04:00,06:00-10:00', DELEGATE_NOW: '2026-11-27T08:00:00Z' });
-    assert.doesNotMatch(open.stdout, /^peak:/m);
+    assert.deepEqual(out.route, ['flash', 'codex', 'agy']);
+    assert.deepEqual(out.review_routes.deepseek, ['codex-review', 'agy-review', 'agy-sonnet-review']);
+    assert.notEqual(out.profiles.muse.cooling_until, null);
+  });
+
+  it('the risk of the card picks the cheap reviewer: Sonnet for high risk, Haiku otherwise', () => {
+    assert.equal(route(['--risk', 'high']).cheap_reviewer, 'claude-review');
+    assert.equal(route(['--risk', 'normal']).cheap_reviewer, 'claude-haiku-review');
+    const open = route(['--open-design']);
+    assert.equal(open.risk, 'high');
+    assert.equal(open.cheap_reviewer, 'claude-review');
+    // Another orchestrator family has no cheap reviewer: the review waits.
+    const codex = route(['--orchestrator-family', 'openai']);
+    assert.equal(codex.cheap_reviewer, null);
+    const text = runDelegate(['route', '--role', 'implement', '--orchestrator-family', 'gemini'], baseEnv);
+    assert.equal(text.status, 0, text.stderr);
+    assert.match(text.stdout, /^cheap reviewer: none for a gemini orchestrator; a review with no reviewer waits as review_pending$/m);
   });
 
   it('--open-design and the mechanical role use their own fixed routes', () => {
-    assert.deepEqual(route(['--open-design']).route, ['codex', 'agy-argon', 'agy']);
+    assert.deepEqual(route(['--open-design']).route, ['flash', 'codex', 'agy']);
     const res = runDelegate(['route', '--role', 'mechanical', '--json'], baseEnv);
-    assert.deepEqual(JSON.parse(res.stdout).route, ['flash', 'codex', 'agy-argon']);
+    assert.deepEqual(JSON.parse(res.stdout).route, ['flash', 'codex', 'agy']);
     const review = runDelegate(['route', '--role', 'review'], baseEnv);
     assert.notEqual(review.status, 0);
   });
@@ -157,15 +164,15 @@ describe('delegate.py route and availability', () => {
     assert.equal(out.profiles['codex-review'].cooling_until, '2026-11-20T17:51:00+00:00');
     assert.equal(out.profiles.codex.cooling_until, '2026-11-20T17:51:00+00:00');
     assert.equal(out.profiles.codex.reset_source, 'provider');
-    assert.deepEqual(out.route, ['flash', 'agy-argon', 'codex']);
-    assert.deepEqual(out.review_routes.deepseek, ['agy-sonnet-review', 'agy-argon-review', 'agy-review', 'muse-review', 'codex-review']);
-    assert.deepEqual(out.review_routes.gemini, ['flash-review', 'agy-sonnet-review', 'codex-review']);
+    assert.deepEqual(out.route, ['flash', 'agy', 'codex']);
+    assert.deepEqual(out.review_routes.deepseek, ['agy-review', 'agy-sonnet-review', 'codex-review']);
+    assert.deepEqual(out.review_routes.gemini, ['agy-sonnet-review', 'codex-review']);
     assert.deepEqual(out.warnings, []);
     // The printed order puts the limited codex-review last.
     const text = runDelegate(['route', '--role', 'implement'], baseEnv);
     assert.equal(text.status, 0, text.stderr);
     assert.match(text.stdout,
-      /^review route after flash \(deepseek\): agy-sonnet-review,agy-argon-review,agy-review,muse-review,codex-review$/m);
+      /^review route after flash \(deepseek\): agy-review,agy-sonnet-review,codex-review$/m);
   });
 
   it('honours the machine time zone and rolls a past clock time to the next day', () => {
@@ -185,7 +192,7 @@ describe('delegate.py route and availability', () => {
     assert.equal(out.profiles['agy-review'].cooling_until, '2026-11-25T01:24:20+00:00');
     assert.equal(out.profiles.agy.cooling_until, '2026-11-25T01:24:20+00:00');
     assert.equal(out.profiles['agy-argon-review'].cooling_until, null);
-    assert.deepEqual(out.review_routes.openai, ['flash-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review']);
+    assert.deepEqual(out.review_routes.openai, ['agy-sonnet-review', 'agy-review']);
   });
 
   it('falls back to the default cooldown, which the environment can change', () => {
@@ -227,17 +234,19 @@ describe('delegate.py route and availability', () => {
       run('agy', AGY_REVIEW, '2026-11-20T14:10:00+00:00', 'provider_limit', 'Resets in 100h0m0s.'),
       run('agy', 'claude-sonnet-5-5-medium', '2026-11-20T14:10:00+00:00', 'provider_limit', 'Resets in 100h0m0s.'),
       run('agy', 'gemini-4-argon-high', '2026-11-20T14:10:00+00:00', 'provider_limit', 'Resets in 100h0m0s.'),
-      run('opencode', 'opencode-go/muse-spark-1.3-contributor', '2026-11-20T14:50:00+00:00', 'provider_limit', 'rate limit'),
     ]);
     const out = route();
-    assert.equal(out.warnings.length, 1);
+    assert.ok(out.warnings.length >= 1);
     assert.match(out.warnings[0],
       /^flash: reviewers of another family cooling: codex-review until 2026-11-20T17:51:00\+00:00/);
-    assert.match(out.warnings[0], /muse-review until 2026-11-20T15:50:00\+00:00/);
+    assert.match(out.warnings[0], /agy-sonnet-review until /);
+    assert.doesNotMatch(out.warnings[0], /muse/);
+    // The way out is the cheap reviewer, with the operator's yes; never Muse.
+    assert.match(out.warnings[0], /the cheap reviewer claude-haiku-review can review with the operator's yes/);
     const text = runDelegate(['route', '--role', 'implement'], baseEnv);
     assert.equal(text.status, 0, text.stderr);
-    assert.match(text.stdout, /^route: flash,codex,agy-argon$/m);
-    assert.match(text.stdout, /^review route after flash \(deepseek\): codex-review,agy-sonnet-review,agy-argon-review,agy-review,muse-review$/m);
+    assert.match(text.stdout, /^route: flash,codex,agy$/m);
+    assert.match(text.stdout, /^review route after flash \(deepseek\): codex-review,agy-review,agy-sonnet-review$/m);
     assert.match(text.stdout, /^cooling: codex, codex-review until 2026-11-20T17:51:00\+00:00 \(provider\)$/m);
     assert.match(text.stdout,
       /^warning: flash: reviewers of another family cooling: codex-review until 2026-11-20T17:51:00\+00:00/m);
@@ -247,15 +256,15 @@ describe('delegate.py route and availability', () => {
     const text = runDelegate(['route', '--role', 'implement'], { ...baseEnv, PATH: '/usr/bin:/bin' });
     assert.equal(text.status, 0, text.stderr);
     assert.match(text.stdout,
-      /^warning: flash: reviewers of another family not installed: codex, agy, opencode$/m);
+      /^warning: flash: reviewers of another family not installed: codex, agy; the cheap reviewer claude-haiku-review is not usable now either$/m);
   });
 
   it('a missing CLI moves its profiles to the end and is named', () => {
     const fakes = makeFakeBin(join(root, 'partial'), ['opencode', 'agy']);
     const out = route([], { PATH: `${fakes.binDir}:/usr/bin:/bin` });
     assert.equal(out.profiles.codex.found, false);
-    assert.deepEqual(out.review_routes.deepseek, ['agy-sonnet-review', 'agy-argon-review', 'agy-review', 'muse-review', 'codex-review']);
-    assert.deepEqual(out.route, ['flash', 'agy-argon', 'codex']);
+    assert.deepEqual(out.review_routes.deepseek, ['agy-review', 'agy-sonnet-review', 'codex-review']);
+    assert.deepEqual(out.route, ['flash', 'agy', 'codex']);
   });
 
   it('ignores broken log lines and unknown models', () => {
@@ -271,17 +280,16 @@ describe('delegate.py route and availability', () => {
     assert.equal(out.profiles.flash.incompatible, '1.19.6');
     assert.equal(out.profiles['muse-review'].incompatible, '1.19.6');
     assert.equal(out.profiles.codex.incompatible, null);
-    assert.deepEqual(out.route, ['codex', 'agy-argon', 'flash']);
-    assert.deepEqual(out.review_routes.deepseek,
-      ['codex-review', 'agy-sonnet-review', 'agy-argon-review', 'agy-review', 'muse-review']);
+    assert.deepEqual(out.route, ['codex', 'agy', 'flash']);
+    assert.deepEqual(out.review_routes.deepseek, ['codex-review', 'agy-review', 'agy-sonnet-review']);
     const peak = route([], {
       ...v1, DELEGATE_PEAK_WINDOWS: '01:00-04:00,06:00-10:00', DELEGATE_NOW: '2026-11-27T08:00:00Z',
     });
-    assert.deepEqual(peak.route, ['codex', 'agy-argon', 'muse', 'flash']);
+    assert.deepEqual(peak.route, ['codex', 'agy', 'flash']);
 
     const text = runDelegate(['route', '--role', 'implement'], v1);
     assert.equal(text.status, 0, text.stderr);
-    assert.equal(text.stdout.split('\n')[0], 'route: codex,agy-argon,flash');
+    assert.equal(text.stdout.split('\n')[0], 'route: codex,agy,flash');
     assert.match(text.stdout, /^incompatible: .* \(opencode 1\.19\.6\) — opencode 1\.19\.6 is not supported: the runner needs the V2 CLI \(npm package @opencode\/cli, opencode 2\.x\); install it with "npm install -g @opencode\/cli" \(the opencode-ai package is the V1 CLI\)$/m);
 
     const profiles = runDelegate(['profiles'], { ...v1, DELEGATE_NO_FALLBACK_PATHS: '1' });
@@ -293,12 +301,12 @@ describe('delegate.py route and availability', () => {
   it('accepts opencode v2.3.2 and marks an unreadable version as unknown', () => {
     const v2 = route([], { ...baseEnv, FAKE_OPENCODE_VERSION: 'opencode v2.3.2' });
     assert.equal(v2.profiles.flash.incompatible, null);
-    assert.deepEqual(v2.route, ['flash', 'codex', 'agy-argon']);
+    assert.deepEqual(v2.route, ['flash', 'codex', 'agy']);
 
     for (const env of [{ FAKE_OPENCODE_VERSION: 'not a version' }, { FAKE_VERSION_EXIT: '1' }]) {
       const out = route([], { ...baseEnv, ...env });
       assert.equal(out.profiles.flash.incompatible, 'unknown', JSON.stringify(env));
-      assert.deepEqual(out.route, ['codex', 'agy-argon', 'flash']);
+      assert.deepEqual(out.route, ['codex', 'agy', 'flash']);
       assert.match(runDelegate(['route', '--role', 'implement'], { ...baseEnv, ...env }).stdout,
         /^incompatible: .* \(opencode unknown\) — opencode unknown is not supported/m);
     }

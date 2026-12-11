@@ -9,10 +9,10 @@ from delegate_lib.availability import (
     availability, no_reviewer_reason, order_route, run_output_paths, usable,
 )
 from delegate_lib.config import (
-    ATTRIBUTION, CLAUDE_REVIEW, HOME, MODELS, PENDING,
+    ATTRIBUTION, CLAUDE_REVIEWS, HOME, MODELS, MUSE_PROFILES, MUSE_WARNING, PENDING,
 )
 from delegate_lib.core import (
-    git, local_machine, now, set_attribution, tree_snapshot,
+    git, local_machine, now, set_attribution, tree_snapshot, usage_error,
 )
 from delegate_lib.failures import (
     attempt_failure, check_claude_login,
@@ -24,7 +24,7 @@ from delegate_lib.local_run import (
     execute_run,
 )
 from delegate_lib.model_policy import (
-    check_agy_claude, check_claude_review, check_model_allowed, claude_last,
+    check_agy_claude, check_claude_review, check_model_allowed, check_one_cheap_reviewer, claude_last,
 )
 from delegate_lib.prompts import (
     read_attachment, read_severity_rubric,
@@ -134,6 +134,11 @@ def pipeline_route_pair(a):
 
 def check_pipeline_routes(a, role, route, review_route):
     """Refuse a profile in either route before outputs, slots or runs."""
+    check_one_cheap_reviewer(review_route)
+    muse = [p for p in route + review_route if p in MUSE_PROFILES]
+    if muse and not getattr(a, "allow_muse", False):
+        usage_error(f"{MUSE_WARNING}. The route names {', '.join(muse)}: run it only when the "
+                    "operator asked for Muse by name, after showing them this warning, and pass --allow-muse")
     for profile in route:
         check_model_allowed(role, *MODELS[profile][:2], profile)
         check_claude_review(MODELS[profile][0], role, a.allow_claude_review, None)
@@ -144,7 +149,7 @@ def check_pipeline_routes(a, role, route, review_route):
         check_claude_review(MODELS[profile][0], "review", a.allow_claude_review,
                             MODELS[route[0]][2], a.host)
         check_agy_claude(*MODELS[profile][:2], "review", MODELS[route[0]][2])
-    if CLAUDE_REVIEW in review_route:
+    if any(p in CLAUDE_REVIEWS for p in review_route):
         check_claude_login()
 
 
@@ -155,9 +160,9 @@ def order_pipeline_routes(route, review_route):
     avail = availability()
     given = route + review_route
     route, review_route = order_route(route, avail), claude_last(order_route(review_route, avail))
-    reordered = ([p for p in given if not usable(p, avail) and p != CLAUDE_REVIEW]
-                 if [p for p in route + review_route if p != CLAUDE_REVIEW]
-                 != [p for p in given if p != CLAUDE_REVIEW] else [])
+    reordered = ([p for p in given if not usable(p, avail) and p not in CLAUDE_REVIEWS]
+                 if [p for p in route + review_route if p not in CLAUDE_REVIEWS]
+                 != [p for p in given if p not in CLAUDE_REVIEWS] else [])
     return route, review_route, given, reordered
 
 
@@ -218,7 +223,8 @@ def pipeline_attempt(st, request):
             wait_s=st.a.wait, confirmed=True, attempt=1, pipeline_step=step_number,
             diff_range=request.diff_range, attachments=request.attachments,
             access_mode=st.a.access, host=st.a.host, idle_timeout=st.a.idle_timeout,
-            allow_claude_review=st.a.allow_claude_review, author_family=author_family,
+            allow_claude_review=st.a.allow_claude_review,
+            allow_muse=getattr(st.a, "allow_muse", False), author_family=author_family,
             diff_exclude=st.a.diff_exclude if run_role == "review" else None,
             review_method=request.review_method,
         ))

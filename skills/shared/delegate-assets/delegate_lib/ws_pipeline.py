@@ -175,6 +175,7 @@ def prepare_workstream_pipeline(a):
                 next_text)
     a.confirmed = True
     a.allow_claude_review = bool(approval.get("allow_claude_review"))
+    a.allow_muse = bool(approval.get("allow_muse"))
     _fill_from_item(a, item, home, ws_id, info.get("milestone"))
     _expect_card(a.card, a.review_card)
     _ensure_worktree(home, item, definition.get("integration_ref"))
