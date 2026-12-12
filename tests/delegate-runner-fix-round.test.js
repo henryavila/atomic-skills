@@ -33,7 +33,7 @@ const REVIEW_CHECKS = execFileSync(PYTHON3, ['-c', 'import sys; sys.path.insert(
   + 'from delegate_lib.config import REVIEW_CHECKS; sys.stdout.write(REVIEW_CHECKS)',
   join(REPO_ROOT, 'skills/shared/delegate-assets')], { encoding: 'utf8' });
 
-const CLEAN = 'Read feature.txt and ran the tests; nothing wrong.\nFINDINGS 0\n';
+const CLEAN = 'RAN | node --test x.test.js | exit 0\nRead feature.txt and ran the tests; nothing wrong.\nFINDINGS 0\n';
 const MAJOR_LINE = 'F01 | feature.txt:1 | origin=diff | dup=none | card=none | kind=behaviour | reach=normal | proof=shown | the flag is ignored | ran the cli: no effect';
 const MEDIUM_LINE = 'F02 | feature.txt:2 | origin=diff | dup=none | card=none | kind=upkeep | reach=- | proof=shown | a duplicated helper | feature.txt:2';
 const MINOR_LINE = 'F03 | feature.txt:3 | origin=diff | dup=none | card=none | kind=style | reach=- | proof=shown | a vague name | feature.txt:3';
@@ -126,7 +126,33 @@ describe('delegate.py fix round and pipeline verdict', () => {
       assert.equal(pipeRec().final, 'clean');
       assert.equal(pipeRec().review_rounds, 1);
       assert.equal(gateCount(), 1);
-      assert.match(summary(), /^# Pipeline F1: fix round case — reviewed\n- final: clean/);
+      assert.match(summary(), /^# Pipeline F1: fix round case — reviewed\n- final: clean: the review found nothing$/m);
+    });
+
+    it('ends reviewed_without_execution when the review says RAN none', () => {
+      const answer = 'RAN none | no shell\nFINDINGS 0\n';
+      const res = runDelegate(pipelineArgs(), steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, review(answer)]));
+      assert.equal(res.status, 0, res.stderr);
+      const rec = pipeRec();
+      assert.equal(rec.outcome, 'reviewed');
+      assert.equal(rec.final, 'reviewed_without_execution');
+      assert.match(summary(), /^- final: reviewed without execution: the reviewer ran no command, so finding nothing is not evidence$/m);
+      const [verdict] = verdicts();
+      assert.equal(verdict.final, 'reviewed_without_execution');
+      assert.equal(verdict.delivered, 'partial');
+    });
+
+    it('ends reviewed_without_execution when the review has no RAN line at all', () => {
+      const answer = 'I read the diff and found nothing.\nFINDINGS 0\n';
+      const res = runDelegate(pipelineArgs(), steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, review(answer)]));
+      assert.equal(res.status, 0, res.stderr);
+      const rec = pipeRec();
+      assert.equal(rec.outcome, 'reviewed');
+      assert.equal(rec.final, 'reviewed_without_execution');
+      assert.match(summary(), /^- final: reviewed without execution: the reviewer ran no command, so finding nothing is not evidence$/m);
+      const [verdict] = verdicts();
+      assert.equal(verdict.final, 'reviewed_without_execution');
+      assert.equal(verdict.delivered, 'partial');
     });
 
     it('opens no fix round for mediums and minors, and records them for the cleanup card', () => {
@@ -191,6 +217,21 @@ describe('delegate.py fix round and pipeline verdict', () => {
       assert.deepEqual(rec.fix_round.verdicts, { F01: 'fixed' });
       assert.deepEqual(rec.open_majors, []);
       assert.equal(summary().trimEnd().split('\n').at(-1), 'TOTAL major=0 medium=1 minor=0');
+    });
+
+    it('ends reviewed_without_execution with the fix-round wording when the follow-up review ran no command', () => {
+      const firstAnswer = `RAN | node --test feature.test.js | exit 0\n${MAJOR_LINE}\nFINDINGS 1\n`;
+      const res = runDelegate(pipelineArgs(), steps([
+        { FAKE_COMMIT_FILE: 'feature.txt' }, review(firstAnswer), { FAKE_COMMIT_FILE: 'fix.txt' }, review(FIXED)]));
+      assert.equal(res.status, 0, res.stderr);
+      const rec = pipeRec();
+      assert.equal(rec.outcome, 'fixed');
+      assert.equal(rec.final, 'reviewed_without_execution');
+      assert.deepEqual(rec.open_majors, []);
+      assert.match(summary(), /^- final: reviewed without execution: the fix round closed every major, but a reviewer ran no command$/m);
+      const [verdict] = verdicts();
+      assert.equal(verdict.final, 'reviewed_without_execution');
+      assert.equal(verdict.delivered, 'partial');
     });
 
     it('gives the follow-up review the checks section immediately before the rubric', () => {
