@@ -284,7 +284,8 @@ def add_pipeline_parser(sub):
                            "route puts the cheap reviewer first)")
     pipe.add_argument("--risk", choices=RISKS, default="normal",
                       help="high: open design, concurrency, security, a migration, data, or a "
-                           "diff above 300 lines; picks the stronger cheap reviewer")
+                           "diff above 300 lines; recorded on the pipeline record (the review "
+                           "route does not change)")
     pipe.add_argument("--workstream", help="run a card of this workstream: the item fills "
                                            "--id, --task, --role, --cwd, --card, --route, "
                                            "--gate, --review-card and --review-route")
