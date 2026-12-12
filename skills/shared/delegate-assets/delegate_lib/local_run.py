@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -101,9 +102,18 @@ def _acquire_and_wait(run):
                     run.started = now().isoformat(timespec="microseconds")
                     run.t0 = time.monotonic()
                     run.wait_duration_s = run.t0 - run.queued_at
-                    child_env = child_environment(executor, os.environ, setup.policy["env"], cwd)
+                    # A policy that names a scratch directory (the Claude
+                    # reviewer) runs the child there: the sandbox always lets
+                    # a command write its working directory and $TMPDIR, so
+                    # the runner makes that directory and lets PWD name it.
+                    launch_cwd = setup.policy.get("launch_cwd") or cwd
+                    scratch = setup.policy.get("scratch")
+                    if scratch:
+                        Path(scratch).mkdir(parents=True, exist_ok=True)
+                    child_env = child_environment(executor, os.environ, setup.policy["env"],
+                                                 launch_cwd)
                     run.p = subprocess.Popen(
-                        run.argv, cwd=cwd, stdout=so, stderr=se,
+                        run.argv, cwd=launch_cwd, stdout=so, stderr=se,
                         stdin=run.si if run.si is not None else subprocess.DEVNULL,
                         start_new_session=True, env=child_env,
                     )
@@ -186,6 +196,11 @@ def _cleanup_local_run(run):
                     run.git_global.unlink(missing_ok=True)
                 except OSError:
                     pass
+            scratch = run.setup.policy.get("scratch")
+            if scratch:
+                # The run's `.claude/` folder and anything the sandbox let it
+                # write live here; nothing outside it survives the run.
+                shutil.rmtree(scratch, ignore_errors=True)
 
 
 def _checkpoint_stopped_run(role, run):
