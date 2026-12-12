@@ -113,11 +113,13 @@ if git_global_file:
 
 cwd_tmpdir_file = os.environ.get("FAKE_CWD_TMPDIR_FILE")
 if cwd_tmpdir_file:
-    # What the executor sees as its working directory and TMPDIR, for the
-    # tests that check a scratch directory is both and is gone after the run.
+    # What the executor sees as its working directory, TMPDIR and
+    # CLAUDE_CODE_TMPDIR, for the tests that check a scratch directory is
+    # where Claude Code builds the sandbox's TMPDIR and is gone after the run.
     pathlib.Path(cwd_tmpdir_file).write_text(json.dumps({
         "cwd": os.getcwd(),
         "tmpdir": os.environ.get("TMPDIR"),
+        "claude_code_tmpdir": os.environ.get("CLAUDE_CODE_TMPDIR"),
     }))
 
 pwd_seen = os.environ.get("FAKE_PWD_OUTPUT")

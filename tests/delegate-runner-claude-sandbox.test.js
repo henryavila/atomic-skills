@@ -100,8 +100,17 @@ describe('delegate.py Claude reviewer sandbox (real CLI)', () => {
 
         const review = readFileSync(join(outDir, 'SANDBOX-PROBE.out.md'), 'utf8');
         assert.ok(review.includes(token), `the reviewer read SECRET.txt:\n${review}`);
-        assert.ok(review.includes('claude-scratch'),
-          `the reviewer saw its scratch TMPDIR:\n${review}`);
+        // Claude Code sets the sandbox's TMPDIR to <CLAUDE_CODE_TMPDIR>/claude-<uid>;
+        // the runner sets CLAUDE_CODE_TMPDIR to the run's scratch directory, so
+        // the printed path must start there and not fall back to /tmp.
+        const scratchPrefix = `${realpathSync(outDir)}/claude-scratch-`;
+        const printedTmpdir = review.split('\n')
+          .map((line) => line.trim())
+          .find((line) => line.startsWith(scratchPrefix));
+        assert.ok(printedTmpdir,
+          `the printed TMPDIR starts with the scratch path (${scratchPrefix}*), not /tmp:\n${review}`);
+        assert.match(printedTmpdir.slice(scratchPrefix.length), /^[^/\s]+\/claude-\d+$/,
+          `the printed TMPDIR is <scratch>/claude-<uid>:\n${review}`);
       } finally {
         server.closeAllConnections?.();
         await new Promise((resolve) => server.close(resolve));
