@@ -306,6 +306,32 @@ describe('delegate.py pending reviews', () => {
     }
   });
 
+  it('review-pending keeps the scope rules of the pending task for its fix round', () => {
+    mkdirSync(join(repoDir, 'src'), { recursive: true });
+    mkdirSync(join(repoDir, 'docs'), { recursive: true });
+    const major = 'F01 | a.js:1 | origin=diff | dup=none | card=none | kind=behaviour | '
+      + 'reach=normal | proof=shown | the flag is ignored | ran the cli: no effect\nFINDINGS 1\n';
+    const left = runDelegate(
+      pipelineArgs(['--files', 'src/*', '--files', 'docs/*', '--forbidden-path', 'docs/*']),
+      steps([{ FAKE_COMMIT_FILE: 'src/a.js' }, LIMIT, LIMIT]));
+    assert.equal(left.status, 1, left.stderr);
+    const pending = JSON.parse(readFileSync(pendingFile(), 'utf8'));
+    assert.deepEqual(pending.files, ['src/*', 'docs/*']);
+    assert.deepEqual(pending.forbidden_path, ['docs/*']);
+
+    const res = runDelegate(['review-pending', '--id', 'P1', '--confirmed'],
+      steps([{ FAKE_STDOUT: major, FAKE_LAST_MESSAGE: major },
+        { FAKE_COMMIT_FILE: 'docs/b.md' }]));
+    assert.equal(res.status, 1, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.outcome, 'scope_violation');
+    assert.equal(rec.fix_round.state, 'scope_violation');
+    assert.deepEqual(rec.scope.forbidden, ['docs/b.md']);
+    assert.equal(existsSync(join(outDir, 'P1.fix-gate.log')), false);
+    assert.match(summary(), /^- final: not delivered \(scope_violation\)$/m);
+    assert.match(summary(), /^- scope: forbidden files changed: docs\/b\.md$/m);
+  });
+
   it('review-pending needs --confirmed and a known id', () => {
     leavePending();
     let res = runDelegate(['review-pending', '--id', 'P1'], baseEnv);

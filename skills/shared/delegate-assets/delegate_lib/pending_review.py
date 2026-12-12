@@ -43,6 +43,9 @@ from delegate_lib.review_summary import (
     conclude, final_lines, fix_record, fix_step_lines, review_findings,
     review_pipeline_fields, reviewer_ran_line, reviews_summary,
 )
+from delegate_lib.scope import (
+    scope_violations,
+)
 from delegate_lib.severity_data import (
     COUNTED,
 )
@@ -230,7 +233,9 @@ def pending_fix(ctx):
                                   gate_timeout=ctx.p.get("gate_timeout", DEFAULT_GATE_TIMEOUT_S),
                                   review_route=ctx.route,
                                   first=ctx.review, first_reviewer=ctx.reviewer_profile,
-                                  project=ctx.project))
+                                  project=ctx.project, base=ctx.base,
+                                  files=ctx.p.get("files") or [],
+                                  forbidden_path=ctx.p.get("forbidden_path") or []))
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         ctx.fix.update(state="paused" if isinstance(exc, PausedError) else "stopped",
                        error=exception_reason(exc))
@@ -305,6 +310,12 @@ def pending_record(ctx, c, summary_file):
         rec["deviation"] = c["deviation"]
     if ctx.p.get("diff_exclude"):
         rec["diff_excluded"] = ctx.p["diff_exclude"]
+    if ctx.p.get("files") or ctx.p.get("forbidden_path"):
+        seen = scope_violations(ctx.cwd, ctx.base, ctx.p.get("files") or [],
+                                ctx.p.get("forbidden_path") or [])
+        rec["scope"] = {"files": list(ctx.p.get("files") or []),
+                        "forbidden_paths": list(ctx.p.get("forbidden_path") or []),
+                        "outside": seen["outside"], "forbidden": seen["forbidden"]}
     if ctx.pending_file.exists():
         rec["pending"] = str(ctx.pending_file)
     if ctx.reviewer_profile in CLAUDE_REVIEWS:

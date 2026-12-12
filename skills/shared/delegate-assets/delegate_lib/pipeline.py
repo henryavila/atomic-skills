@@ -375,6 +375,8 @@ def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
         # What the one fix round needs when the finished review has a major.
         "card": st.a.card, "route": st.route, "executor_timeout": st.a.timeout,
         "diff_exclude": st.a.diff_exclude,
+        # The card's file rules, so the resumed fix round checks them too.
+        "files": list(st.a.files), "forbidden_path": list(st.a.forbidden_path),
         "created": now().isoformat(timespec="seconds"),
     }, ensure_ascii=False, indent=1))
     return pending_file
