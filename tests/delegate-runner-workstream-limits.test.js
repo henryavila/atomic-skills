@@ -200,6 +200,8 @@ describe('delegate.py workstream limits: files, max_parallel and the bound sessi
       steps([{ FAKE_COMMIT_FILE: 'src/a/feature.txt' }, {}]));
     assert.equal(delivered.status, 0, delivered.stderr);
     assert.equal(outcomesOf('C-first').at(-1).outcome, 'reviewed');
+    assert.deepEqual(outcomesOf('C-first').at(-1).scope,
+      { files: ['src/a/*'], forbidden_paths: [], outside: [], forbidden: [] });
     assert.equal(statusJson().items.find((item) => item.id === 'C-first').state, 'ci');
 
     const next = nextJson();
