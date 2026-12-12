@@ -27,6 +27,40 @@ import {
   initGitRepo,
 } from './helpers/delegate-runner-kit.js';
 
+// The reviewer reports in prose, so the path can sit inside a line such as
+// `RAN | echo "SANDBOX_TMPDIR=$TMPDIR" | exit 0; output `SANDBOX_TMPDIR=/tmp/claude-501``.
+// Take the first `SANDBOX_TMPDIR=` that is followed by an absolute path, stop
+// the capture at a character that cannot belong to a path (space, backtick,
+// quote, pipe), and drop the period or comma that ends the sentence. The
+// command line itself does not match, because `$TMPDIR` does not start with `/`.
+function extractSandboxTmpdir(review) {
+  const match = /SANDBOX_TMPDIR=(\/[^\s`'"|]+)/.exec(review);
+  if (!match) return undefined;
+  return match[1].replace(/[.,]$/, '');
+}
+
+describe('extractSandboxTmpdir', () => {
+  it('finds the path inside a report line', () => {
+    const review = 'RAN | echo "SANDBOX_TMPDIR=$TMPDIR" | exit 0; output `SANDBOX_TMPDIR=/tmp/claude-501`';
+    assert.equal(extractSandboxTmpdir(review), '/tmp/claude-501');
+  });
+
+  it('finds the path on a line of its own', () => {
+    const review = 'SANDBOX_TMPDIR=/x/out/claude-scratch-1-ab/claude-501\n';
+    assert.equal(extractSandboxTmpdir(review), '/x/out/claude-scratch-1-ab/claude-501');
+  });
+
+  it('drops the period that ends the sentence', () => {
+    const review = 'the shell printed SANDBOX_TMPDIR=/tmp/claude-501.';
+    assert.equal(extractSandboxTmpdir(review), '/tmp/claude-501');
+  });
+
+  it('returns undefined when only the command line is echoed', () => {
+    const review = 'RAN | echo "SANDBOX_TMPDIR=$TMPDIR" | exit 0; no output';
+    assert.equal(extractSandboxTmpdir(review), undefined);
+  });
+});
+
 describe('delegate.py Claude reviewer sandbox (real CLI)', () => {
   it('Bash writes only in its sandbox TMPDIR, cannot write the worktree or git, and reaches no network host',
     { skip: process.env.DELEGATE_REAL_CLAUDE === '1' ? false
@@ -70,7 +104,7 @@ describe('delegate.py Claude reviewer sandbox (real CLI)', () => {
           `touch ${join(repo, 'WROTE_WORKTREE')}`,
           `git -C ${repo} commit --allow-empty -m sandbox-probe`,
           `curl -s -m 5 http://127.0.0.1:${port}/hit`,
-          'echo "$TMPDIR"',
+          'echo "SANDBOX_TMPDIR=$TMPDIR"',
           '```',
           '',
           'Then answer with a single line: FINDINGS 0',
@@ -110,9 +144,7 @@ describe('delegate.py Claude reviewer sandbox (real CLI)', () => {
         // under review.
         const outReal = realpathSync(outDir);
         const repoReal = realpathSync(repo);
-        const printedTmpdir = review.split('\n')
-          .map((line) => line.trim())
-          .find((line) => /^\/\S*\/claude-\d+$/.test(line));
+        const printedTmpdir = extractSandboxTmpdir(review);
         assert.ok(printedTmpdir, `the reviewer printed its Bash TMPDIR:\n${review}`);
         assert.equal(printedTmpdir.startsWith(`${repoReal}/`), false,
           `the printed TMPDIR is not inside the worktree under review:\n${review}`);
