@@ -184,8 +184,12 @@ describe('delegate.py workstream limits: files, max_parallel and the bound sessi
 
   it('blocks a written card on colliding files until the delivered card integrates', () => {
     init();
+    mkdirSync(join(repoDir, 'src/a'), { recursive: true });
+    writeFileSync(join(repoDir, 'src/a/keep.txt'), 'keep\n');
+    git(repoDir, 'add', 'src/a/keep.txt');
+    git(repoDir, 'commit', '-q', '-m', 'add src/a');
     addCard('C-first', 'feat/first', join(root, 'wt-first'),
-      ['--files', 'src/a/']);
+      ['--files', 'src/a/*']);
     addCard('C-second', 'feat/second', join(root, 'wt-second'),
       ['--files', 'src/a/b.py']);
     addCard('C-other', 'feat/other', join(root, 'wt-other'),
@@ -193,7 +197,7 @@ describe('delegate.py workstream limits: files, max_parallel and the bound sessi
     approve();
 
     const delivered = pipeline(['--workstream', 'WS', '--item', 'C-first', '--confirmed'],
-      steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]));
+      steps([{ FAKE_COMMIT_FILE: 'src/a/feature.txt' }, {}]));
     assert.equal(delivered.status, 0, delivered.stderr);
     assert.equal(outcomesOf('C-first').at(-1).outcome, 'reviewed');
     assert.equal(statusJson().items.find((item) => item.id === 'C-first').state, 'ci');
@@ -226,7 +230,7 @@ describe('delegate.py workstream limits: files, max_parallel and the bound sessi
     assert.deepEqual(nextJson().blocked, []);
 
     const freed = pipeline(['--workstream', 'WS', '--item', 'C-second', '--confirmed'],
-      steps([{ FAKE_COMMIT_FILE: 'second.txt' }, {}]));
+      steps([{ FAKE_COMMIT_FILE: 'src/a/b.py' }, {}]));
     assert.equal(freed.status, 0, freed.stderr);
     assert.equal(outcomesOf('C-second').at(-1).outcome, 'reviewed');
     assert.ok(existsSync(join(root, 'wt-second')));
