@@ -75,7 +75,9 @@ def answers_summary(answers, dup_not_merged=None):
     for key, default in (("origin", "diff"), ("dup", "none"), ("card", "none")):
         if key in answers and answers[key] != default:
             if key == "card":
-                bits.append(f'card="{answers[key]}"')
+                text = answers[key]
+                # A quote kept with its marks is shown as the reviewer wrote it.
+                bits.append(f"card={text}" if text[:1] in QUOTE_MARKS else f'card="{text}"')
             elif key == "dup" and dup_not_merged:
                 bits.append(f"dup={answers[key]} (not merged: {dup_not_merged})")
             else:
@@ -98,14 +100,20 @@ def read_answers(parts):
         key, value = match.group(1), match.group(2).strip()
         i += 1
         if key == "card":
-            # The bare word is an answer, not a quote: take it as it is.
-            if value != AGAINST_SOURCE:
+            closer = QUOTE_MARKS.get(value[:1])
+            if closer and len(value) > 1:
                 # A quote may hold a "|": it runs to its closing mark.
-                closer = QUOTE_MARKS.get(value[:1])
-                while (closer and not (len(value) > 1 and value.endswith(closer))
+                while (not (len(value) > 1 and value.endswith(closer))
                        and i < len(parts) and not ANSWER_RE.match(parts[i])):
                     value += " | " + parts[i]
                     i += 1
+                text = card_answer(value)
+                # A quoted text is a quote whatever it says: when its words are
+                # a reserved answer, the marks are kept so it is never read as
+                # the bare word. An empty quote is no card at all.
+                value = (value if text in ("none", AGAINST_SOURCE) and value[1:-1].strip()
+                         else text)
+            else:
                 value = card_answer(value)
         answers[key] = value
     return location, answers, parts[i] if i < len(parts) else ""
@@ -128,8 +136,10 @@ def finding_dup_circular(findings, first, i):
     return False
 
 
-def finding_dup_reason(findings, first, i):
-    """Why this finding's dup merges nothing, or None when it does merge."""
+def finding_dup_reason(findings, first, i, no_command=False):
+    """Why this finding's dup merges nothing, or None when it does merge. The
+    finding the dup points to is classified with the same `no_command` as this
+    one, so its cached severity follows the same proof rule."""
     dup = finding_dup_target(findings, i)
     if dup is None:
         return None
@@ -139,7 +149,7 @@ def finding_dup_reason(findings, first, i):
         return "no such finding"
     if finding_dup_circular(findings, first, i):
         return "circular"
-    if classify_finding(findings, first, first[dup]) == "merged":
+    if classify_finding(findings, first, first[dup], no_command) == "merged":
         return f"{dup} is merged itself"
     return None
 
@@ -148,7 +158,8 @@ def classify_finding(findings, first, i, no_command=False):
     """Set the severity and problems of one finding, and return the severity.
     With `no_command`, a finding that answered `proof=shown` is classified as
     if it answered `proof=none`, its answers kept as the reviewer wrote them,
-    and it records that the review reported no command."""
+    and it records that the review reported no command. A finding classified
+    on the way (the target of a dup) gets the same rule."""
     finding = findings[i]
     if "severity" in finding:
         return finding["severity"]
@@ -158,7 +169,7 @@ def classify_finding(findings, first, i, no_command=False):
     severity_answers = dict(answers, proof="none") if no_proof else answers
     dup = finding_dup_target(findings, i)
     if not problems and dup is not None:
-        reason = finding_dup_reason(findings, first, i)
+        reason = finding_dup_reason(findings, first, i, no_command)
         if reason:
             severity_answers = dict(severity_answers, dup="none")
             finding["dup_not_merged"] = reason
