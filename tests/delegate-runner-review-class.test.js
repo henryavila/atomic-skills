@@ -17,7 +17,9 @@ import {
   readLogRecords,
 } from './helpers/delegate-runner-kit.js';
 
-const SHELL_REVIEWERS = ['codex-review', 'claude-review', 'claude-haiku-review'];
+// Only Codex reviews with a shell: the Claude Code profiles have the read-only
+// tools (no shell), and an Antigravity reviewer may run only read-only git.
+const SHELL_REVIEWERS = ['codex-review'];
 
 describe('delegate.py review classes', () => {
   let root;
@@ -125,8 +127,22 @@ describe('delegate.py review classes', () => {
     const pipeRec = recs.at(-1);
     assert.equal(pipeRec.outcome, 'no_reviewer');
     assert.equal(pipeRec.error,
-      'review class fidelity: no reviewer with a shell in the review route '
-      + '(codex-review, claude-review, claude-haiku-review)');
+      'review class fidelity: no reviewer with a shell in the review route (codex-review)');
+    assert.deepEqual(pipeRec.skipped_review_class, ['agy-review', 'agy-sonnet-review']);
+  });
+
+  it('a fidelity review never accepts a Claude reviewer, which has no shell', () => {
+    const res = runDelegate(
+      pipelineArgs(['--review-class', 'fidelity', '--review-route', 'claude-review',
+        '--allow-claude-review']),
+      steps([{ FAKE_COMMIT_FILE: 'feature.txt' }]),
+    );
+    assert.equal(res.status, 1, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    assert.equal(reviewRuns(recs).length, 0);
+    const pipeRec = recs.at(-1);
+    assert.equal(pipeRec.outcome, 'no_reviewer');
+    assert.deepEqual(pipeRec.skipped_review_class, ['claude-review']);
   });
 
   it('a pipeline without --review-class logs logic and normal and reviews as today', () => {
@@ -149,6 +165,14 @@ describe('delegate.py review classes', () => {
         assert.ok(SHELL_REVIEWERS.includes(profile), `${profile} in ${profiles}`);
       }
     }
+  });
+
+  it('route --review-class fidelity warns when an executor has no reviewer with a shell', () => {
+    const out = route(['--review-class', 'fidelity']);
+    const warning = out.warnings.find((line) => line.startsWith('codex: '));
+    assert.ok(warning, JSON.stringify(out.warnings));
+    assert.match(warning, /no reviewer with a shell/);
+    assert.doesNotMatch(warning, /the cheap reviewer .* can review/);
   });
 
   it('route --review-class mechanical starts every review route with the cheap reviewer', () => {

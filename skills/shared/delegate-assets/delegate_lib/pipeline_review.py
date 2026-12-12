@@ -67,6 +67,7 @@ def run_pipeline_review(st):
     # family filter the review cannot run at all.
     candidates = [p for p in st.review_route if MODELS[p][2] != executor_family]
     if review_class == "fidelity" and not any(p in SHELL_REVIEWERS for p in candidates):
+        st.skipped_review_class = [p for p in candidates if p not in SHELL_REVIEWERS]
         st.error = fidelity_no_reviewer_error()
         st.outcome = "no_reviewer"
         return
