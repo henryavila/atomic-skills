@@ -49,9 +49,14 @@ def _claude_access(context):
     #   sandbox.network.allowedDomains and sandbox.network.strictAllowlist.
     # - Network is blocked by default inside the sandbox.
     # - The sandbox always lets a command write the process's working
-    #   directory and $TMPDIR, and that cannot be removed. So the child starts
-    #   in a per-run scratch directory that is also its TMPDIR, and the
-    #   worktree is added for reading with `--add-dir`.
+    #   directory and its TMPDIR, and that cannot be removed. Claude Code sets
+    #   the sandbox's TMPDIR to <CLAUDE_CODE_TMPDIR>/claude-<uid>, falling back
+    #   to /tmp when CLAUDE_CODE_TMPDIR is not set. The runner therefore sets
+    #   CLAUDE_CODE_TMPDIR (and TMPDIR) to a per-run scratch directory, so the
+    #   sandbox writes only under that scratch and never to /tmp. The policy
+    #   env lands after child_environment removes the inherited CLAUDE*
+    #   variables, so the scratch reaches the child. The child starts in the
+    #   scratch and the worktree is added for reading with `--add-dir`.
     # - Under `--permission-mode dontAsk` a command that looks like a write is
     #   denied by the permission layer even with autoAllowBashIfSandboxed,
     #   unless a `permissions.allow` rule allows `Bash`.
@@ -80,13 +85,13 @@ def _claude_access(context):
         if path != context.cwd:
             argv += ["--add-dir", path]
     argv += ["--settings", json.dumps(settings, separators=(",", ":"))]
-    return {"argv": argv, "env": {"TMPDIR": scratch}, "scratch": scratch,
-            "launch_cwd": scratch, "access": {
+    return {"argv": argv, "env": {"TMPDIR": scratch, "CLAUDE_CODE_TMPDIR": scratch},
+            "scratch": scratch, "launch_cwd": scratch, "access": {
         "mode": "strict" if context.strict else "policy", "network": False, "git_write": False,
         "extra_read": context.extra_read, "limits": [
             "claude runs Bash inside Claude Code's sandbox: it writes only in its scratch "
-            "directory (TMPDIR), reaches no network host and cannot write the worktree or "
-            "the git directory",
+            "directory (the sandbox's TMPDIR is <scratch>/claude-<uid>), reaches no network "
+            "host and cannot write the worktree or the git directory",
             "the Read, Grep and Glob tools run outside the sandbox and cannot write; "
             "review_wrote still checks the tree"]}}
 
