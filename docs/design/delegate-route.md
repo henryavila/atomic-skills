@@ -137,11 +137,12 @@ review goes to Claude, and the operator confirms it each time.
 - Access is narrower than the other reviewers: `claude --safe-mode -p` with
   `--tools Read,Grep,Glob,Bash --permission-mode dontAsk --no-session-persistence
   --disable-slash-commands` and a `--settings` sandbox document. A shell runs only
-  inside Claude Code's own sandbox: it writes only in a per-run scratch directory
-  that is its `TMPDIR`, reaches no network host and cannot write the worktree or the
-  git directory, so it can run the tests of the diff. The diff still arrives in the
-  prompt (`requires_review_diff`, as for Antigravity). It runs only on this machine,
-  never on a remote host. `--allow-dangerously-skip-permissions` joined
+  inside Claude Code's own sandbox: the runner sets `CLAUDE_CODE_TMPDIR` to a per-run
+  scratch directory, so the sandbox's `TMPDIR` is `<scratch>/claude-<uid>` and everything
+  the shell writes stays inside that scratch; it reaches no network host and cannot write
+  the worktree or the git directory, so it can run the tests of the diff. The diff still
+  arrives in the prompt (`requires_review_diff`, as for Antigravity). It runs only on
+  this machine, never on a remote host. `--allow-dangerously-skip-permissions` joined
   `FORBIDDEN_ARGV_FLAGS`. The `review_wrote` check stays the guarantee.
 - A Claude session limit ends with exit code 0 and the message on stdout, so
   `classify_failure` has a Claude case that reads stdout. An exhausted balance (`402
