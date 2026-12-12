@@ -28,10 +28,15 @@ from delegate_lib.ws_store import (
 
 FILL_OPTIONS = ("id", "task", "role", "cwd", "card", "route", "gate",
                 "review_card", "review_route")
+# The item fills these on the command line too, so giving one explicitly would
+# be silently lost. `--forbidden-path` stays out: a workstream item has no
+# forbidden list, so an explicit one is kept.
+ITEM_OPTIONS = (*FILL_OPTIONS, "files")
 
 
 def _given_fill_options(a):
-    return [flag_name(dest) for dest in FILL_OPTIONS if getattr(a, dest, None) is not None]
+    return [flag_name(dest) for dest in ITEM_OPTIONS
+            if getattr(a, dest, None) not in (None, [])]
 
 
 def _refuse(message, next_text) -> NoReturn:
