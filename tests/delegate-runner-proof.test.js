@@ -28,8 +28,8 @@ const QUOTE = 'the runner refuses the review before launching';
 const RAN = 'RAN | node --test a.test.js | exit 1';
 const RAN_NONE = 'RAN none | no shell';
 
-function finding(card = 'none', proof = 'shown') {
-  return `F01 | a.js:3 | origin=diff | dup=none | card=${card} | kind=behaviour | reach=normal `
+function finding(card = 'none', proof = 'shown', id = 'F01') {
+  return `${id} | a.js:3 | origin=diff | dup=none | card=${card} | kind=behaviour | reach=normal `
     + `| proof=${proof} | the parser drops the last line | a.js:3`;
 }
 
@@ -42,6 +42,13 @@ describe('delegate severity proof', () => {
       const quote = parseReview(`${finding(`"${QUOTE}"`)}\n${RAN}\nFINDINGS 1\n`);
       assert.equal(quote.findings[0].severity, 'major');
       assert.equal(quote.findings[0].answers.card, QUOTE);
+    });
+
+    it('reads a quote whose words are against-source as a quote', () => {
+      const review = parseReview(`${finding('"against-source"')}\n${RAN}\nFINDINGS 1\n`);
+      assert.equal(review.findings[0].severity, 'major');
+      assert.equal(review.findings[0].answers.card, '"against-source"', 'the quote is kept as written');
+      assert.match(review.summary_lines[0], / \| card="against-source" /);
     });
   });
 
@@ -66,6 +73,21 @@ describe('delegate severity proof', () => {
       assert.equal(review.findings[0].severity, 'medium');
       assert.equal(review.findings[0].answers.proof, 'shown');
       assert.deepEqual(review.findings[0].problems, ['proof=shown but the review reported no command']);
+    });
+
+    it('applies the same rule to a finding a dup points to, whatever order classifies it', () => {
+      const review = parseReview([
+        'F01 | a.js:3 | origin=diff | dup=F02 | card=none | kind=doc-loose | reach=- '
+          + '| proof=none | the doc is vague | a.js:3',
+        finding('none', 'shown', 'F02'),
+        RAN_NONE,
+        'FINDINGS 2',
+      ].join('\n'));
+      const target = review.findings.find((f) => f.id === 'F02');
+      assert.equal(target.severity, 'medium');
+      assert.equal(target.answers.proof, 'shown', 'the reviewer\'s words are kept');
+      assert.deepEqual(target.problems, ['proof=shown but the review reported no command']);
+      assert.deepEqual(review.counts, { major: 0, medium: 1, minor: 0, pre_existing: 0, merged: 1, unclassified: 0 });
     });
   });
 
