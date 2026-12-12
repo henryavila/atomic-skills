@@ -55,6 +55,18 @@ def fidelity_no_reviewer_error():
             f"({', '.join(SHELL_REVIEWERS)})")
 
 
+def review_class_route(route, review_class):
+    """The review route after the filter of the class, in the route's order.
+
+    A fidelity review screens work against an approved design, so only a
+    reviewer that can run the checks stays. `logic` and `mechanical` take the
+    route as it was given.
+    """
+    if review_class == "fidelity":
+        return [p for p in route if p in SHELL_REVIEWERS]
+    return list(route)
+
+
 def run_pipeline_review(st):
     """Try the review route until one reviewer reads the work; leave it pending."""
     st.step = "review"
@@ -68,9 +80,11 @@ def run_pipeline_review(st):
     # A fidelity review screens work against an approved design, so only a
     # reviewer that can run the checks may take it. With none left after the
     # family filter the review cannot run at all.
-    candidates = [p for p in st.review_route if MODELS[p][2] != executor_family]
-    if review_class == "fidelity" and not any(p in SHELL_REVIEWERS for p in candidates):
-        st.skipped_review_class = [p for p in candidates if p not in SHELL_REVIEWERS]
+    class_route = review_class_route(st.review_route, review_class)
+    candidates = [p for p in class_route if MODELS[p][2] != executor_family]
+    if review_class == "fidelity" and not candidates:
+        st.skipped_review_class = [p for p in st.review_route
+                                   if MODELS[p][2] != executor_family and p not in class_route]
         st.error = fidelity_no_reviewer_error()
         st.outcome = "no_reviewer"
         return
@@ -80,7 +94,7 @@ def run_pipeline_review(st):
         if MODELS[profile][2] == executor_family:
             skipped_reviewers.append(profile)
             continue
-        if review_class == "fidelity" and profile not in SHELL_REVIEWERS:
+        if profile not in class_route:
             st.skipped_review_class.append(profile)
             continue
         until = cooling_until(profile)
@@ -174,7 +188,9 @@ def pipeline_fix_round(st):
                   FixRoundRequest(task_id=st.task_id, task=st.task, cwd=st.cwd, out=st.out,
                                   attempt_root=st.attempt_root, card=st.a.card, route=st.route,
                                   executor_profile=st.executor_profile, gate=st.a.gate,
-                                  gate_timeout=st.a.gate_timeout, review_route=st.review_route,
+                                  gate_timeout=st.a.gate_timeout,
+                                  review_route=review_class_route(
+                                      st.review_route, getattr(st.a, "review_class", "logic")),
                                   first=st.review, first_reviewer=st.reviewer_profile,
                                   project=st.project, base=st.base_commit,
                                   files=st.a.files, forbidden_path=st.a.forbidden_path))

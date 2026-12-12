@@ -486,8 +486,13 @@ def cmd_route(a):
     warnings = [w for w in (review_warning(p, avail, cheap, review_routes, a.review_class)
                             for p in route) if w]
     load_warning = oversubscription_warning(len(get_active_slots()), cpu_count())
-    if warnings and cheap and a.review_class != "fidelity" and avail[cheap]["found"]:
-        # The cheap reviewer is the way out of that warning, so say now whether it can run.
+    # The cheap reviewer is the way out of a warning, and a mechanical review
+    # starts every route with it: say now whether it can run, warning or not.
+    cheap_in_routes = bool(cheap) and any(
+        cheap in profiles for profiles in review_routes.values())
+    login_wanted = ((bool(warnings) and a.review_class != "fidelity")
+                    or (a.review_class == "mechanical" and cheap_in_routes))
+    if login_wanted and cheap and avail[cheap]["found"]:
         state, detail = claude_login()
         avail[cheap]["login"] = detail if state == "ok" else state
         reason = claude_login_problem(state, detail)

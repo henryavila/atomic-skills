@@ -440,7 +440,7 @@ print(json.dumps(d.child_environment("codex", env, {"PWD": "/policy", "OLDPWD": 
       env({ FAKE_AUTH_STATUS: '{"loggedIn": false}' }));
     assert.equal(refused.status, 0, refused.stderr);
     assert.match(refused.stdout,
-      /^warning: claude-haiku-review cannot run: this machine has no Claude Code login, or it expired\.$/m);
+      /^warning: claude-review cannot run: this machine has no Claude Code login, or it expired\.$/m);
     assertLoginHelp(refused.stdout);
     const out = JSON.parse(runDelegate(
       ['route', '--role', 'implement', '--review-class', 'mechanical', '--json'],
