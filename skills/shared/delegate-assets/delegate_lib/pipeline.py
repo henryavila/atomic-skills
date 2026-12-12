@@ -95,6 +95,7 @@ class PipelineState:
     attempts: list = dataclasses.field(default_factory=list)
     skipped_cooling: list = dataclasses.field(default_factory=list)
     skipped_cooling_review: list = dataclasses.field(default_factory=list)
+    skipped_review_class: list = dataclasses.field(default_factory=list)
     outcome: object = None
     error: str = ""
     step: str = "executor"
@@ -346,6 +347,8 @@ def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
         "base": st.base_commit, "head": gated_head,
         "executor_profile": st.executor_profile, "executor_family": executor_family,
         "review_route": st.given[len(st.given) - len(st.review_route):],
+        "review_class": getattr(st.a, "review_class", "logic"),
+        "risk": getattr(st.a, "risk", "normal"),
         "review_card": str(review_card_copy),
         "attachments": [st.a.card, *st.a.review_attach],
         "out": str(st.out), "access": st.a.access, "host": st.a.host,

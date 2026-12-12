@@ -97,6 +97,15 @@ CLAUDE_REVIEWS = (CLAUDE_REVIEW, CLAUDE_HAIKU_REVIEW)
 CHEAP_REVIEWERS = {"anthropic": {"high": CLAUDE_REVIEW, "normal": CLAUDE_HAIKU_REVIEW}}
 CHEAP_REVIEW_LARGE_DIFF_LINES = 300
 RISKS = ("normal", "high")
+# What kind of review a card needs. A fidelity review screens work against an
+# approved design (a screen against a design, a document against its source), so
+# the reviewer must run the checks: only a profile whose policy gives it a shell
+# can take it. Codex and Claude Code reviewers have one; an Antigravity reviewer
+# may run only read-only git commands, and an OpenCode reviewer is not in the
+# reserve a fidelity card may use. `logic` is today's behaviour, `mechanical` a
+# logic review whose route puts the cheap reviewer first.
+REVIEW_CLASSES = ("fidelity", "logic", "mechanical")
+SHELL_REVIEWERS = ("codex-review", CLAUDE_REVIEW, CLAUDE_HAIKU_REVIEW)
 # A grant from `cheap-review allow` lasts this long unless --hours says less.
 CHEAP_REVIEW_GRANTS = HOME / "delegate" / "cheap-review"
 CHEAP_REVIEW_GRANT_DEFAULT_H = 12

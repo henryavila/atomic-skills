@@ -59,6 +59,7 @@ from delegate_lib.config import (
     PAUSED, PENDING, NO_CAPACITY, DEFAULT_PEAK_WINDOWS, CODEX_MODEL,
     FLASH_MODEL, MUSE_MODEL, OPENCODE_MODELS, OPENCODE_FAMILIES, TRAINS_ON_REQUESTS,
     OPENCODE_MODEL, LIMIT_RE, AGY_DENIED_RE, CLAUDE_MODEL, CLAUDE_REVIEW, CLAUDE_REVIEWS, RISKS,
+    REVIEW_CLASSES,
     CLAUDE_LIMIT_RE, RESET_ZONE_RE, MODELS, AGY_POOLS, AGY_POOL_PREFIXES,
     AGY_BUCKET_POOLS, AGY_QUOTA_TIMEOUT_S, AGY_OPUS_MAX_INPUT_BYTES, OVER_MODEL_CAP, EXECUTOR_FLAGS,
     MAX_REVIEW_INPUT_BYTES, REMOTE_BASE_DEFAULT, REMOTE_POLICY_ROOT, REMOTE_BASE_PLACEHOLDER, REMOTE_RESULT_PREFIX,
@@ -276,6 +277,14 @@ def add_pipeline_parser(sub):
     pipe.add_argument("--gate")
     pipe.add_argument("--review-card")
     pipe.add_argument("--review-route")
+    pipe.add_argument("--review-class", choices=REVIEW_CLASSES, default="logic",
+                      help="what kind of review the card needs: fidelity (a screen against an "
+                           "approved design or a document against its source: only a reviewer with "
+                           "a shell reviews it), logic (default), mechanical (a logic review whose "
+                           "route puts the cheap reviewer first)")
+    pipe.add_argument("--risk", choices=RISKS, default="normal",
+                      help="high: open design, concurrency, security, a migration, data, or a "
+                           "diff above 300 lines; picks the stronger cheap reviewer")
     pipe.add_argument("--workstream", help="run a card of this workstream: the item fills "
                                            "--id, --task, --role, --cwd, --card, --route, "
                                            "--gate, --review-card and --review-route")
@@ -394,6 +403,11 @@ def add_route_parser(sub):
     p_route.add_argument("--risk", choices=RISKS, default="normal",
                          help="high: open design, concurrency, security, a migration, data, or a "
                               "diff above 300 lines; picks the stronger cheap reviewer")
+    p_route.add_argument("--review-class", choices=REVIEW_CLASSES, default="logic",
+                         help="what kind of review the card needs: fidelity (a screen against an "
+                              "approved design or a document against its source: only a reviewer "
+                              "with a shell reviews it), logic (default), mechanical (a logic review "
+                              "whose route puts the cheap reviewer first)")
     p_route.add_argument("--orchestrator-family", choices=FAMILIES, default="anthropic",
                          help="family of the model orchestrating this session, default anthropic; "
                               "it decides the cheap reviewer")

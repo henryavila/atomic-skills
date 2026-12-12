@@ -118,7 +118,8 @@ describe('delegate.py route and availability', () => {
     assert.equal(inPeak.status, 0, inPeak.stderr);
     const lines = inPeak.stdout.split('\n');
     assert.equal(lines[0], 'route: flash,codex,agy');
-    assert.equal(lines[1], 'peak: DeepSeek peak hours, Flash costs double now; the route does not change');
+    assert.equal(lines[1], 'review class: logic');
+    assert.equal(lines[2], 'peak: DeepSeek peak hours, Flash costs double now; the route does not change');
     assert.match(inPeak.stdout, /^review route after flash \(deepseek\): codex-review,agy-review,agy-sonnet-review$/m);
     assert.match(inPeak.stdout, /^cheap reviewer \(normal risk, anthropic orchestrator\): claude-haiku-review, only when every reviewer above is out of quota, one reviewer only/m);
     assert.match(inPeak.stdout, /^not by default: Muse Spark \(muse, muse-review\) is never used by default: its measured quality is low .* and Meta trains on the prompts and answers sent to it$/m);

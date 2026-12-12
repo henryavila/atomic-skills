@@ -10,7 +10,7 @@ from delegate_lib.availability import (
 )
 from delegate_lib.config import (
     CLAUDE_REVIEWS, DEFAULT_GATE_TIMEOUT_S, DEFAULT_TIMEOUT_S, MODELS, NO_CAPACITY, OVER_MODEL_CAP,
-    REVIEW_RETRY,
+    REVIEW_RETRY, SHELL_REVIEWERS,
 )
 from delegate_lib.core import (
     append, git, now, set_attribution, tree_snapshot, usage_error,
@@ -29,6 +29,9 @@ from delegate_lib.model_policy import (
 )
 from delegate_lib.pipeline import (
     VerdictInput, pipeline_verdict,
+)
+from delegate_lib.pipeline_review import (
+    fidelity_no_reviewer_error,
 )
 from delegate_lib.prompts import (
     read_severity_rubric,
@@ -140,8 +143,10 @@ def pending_route(a, ctx):
     check_one_cheap_reviewer(wanted)
     if any(p in CLAUDE_REVIEWS for p in wanted):
         check_claude_login()
-    return claude_last(order_route(
-        list(dict.fromkeys(r for r in wanted if MODELS[r][2] != ctx.executor_family)), availability()))
+    candidates = list(dict.fromkeys(r for r in wanted if MODELS[r][2] != ctx.executor_family))
+    if ctx.p.get("review_class", "logic") == "fidelity":
+        candidates = [r for r in candidates if r in SHELL_REVIEWERS]
+    return claude_last(order_route(candidates, availability()))
 
 
 def pending_run_step(ctx, request):
@@ -286,6 +291,8 @@ def pending_record(ctx, c, summary_file):
         "head": git(ctx.cwd, "rev-parse", "HEAD") or ctx.head,
         "failed_step": failed_step,
         "error": ctx.error, "attempts": ctx.attempts, "summary": str(summary_file),
+        "review_class": ctx.p.get("review_class", "logic"),
+        "risk": ctx.p.get("risk"),
     }
     if ctx.review:
         rec.update(review_pipeline_fields(ctx.review))
@@ -316,7 +323,10 @@ def cmd_review_pending(a):
     pending_file, p = load_pending_review(a)
     ctx = pending_context(a, pending_file, p)
     ctx.route = pending_route(a, ctx)
-    run_pending_route(ctx)
+    if p.get("review_class", "logic") == "fidelity" and not ctx.route:
+        ctx.outcome, ctx.error = "no_reviewer", fidelity_no_reviewer_error()
+    else:
+        run_pending_route(ctx)
     pending_fix(ctx)
     c = conclude(ctx.outcome, ctx.review, ctx.fix)
     summary_file = pending_summary(ctx, c)

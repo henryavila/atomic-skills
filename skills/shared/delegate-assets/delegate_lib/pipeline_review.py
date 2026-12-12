@@ -12,6 +12,7 @@ from delegate_lib.availability import (
 )
 from delegate_lib.config import (
     CLAUDE_REVIEWS, MODELS, NO_CAPACITY, OVER_MODEL_CAP, REVIEW_METHODS, REVIEW_RETRY,
+    SHELL_REVIEWERS,
 )
 from delegate_lib.core import (
     append, git, local_machine, now, tree_snapshot,
@@ -45,6 +46,12 @@ from delegate_lib.ws_render import write_status_file
 from delegate_lib.ws_store import append_run, write_event
 
 
+def fidelity_no_reviewer_error():
+    """Why a fidelity review cannot run: its route holds no reviewer with a shell."""
+    return ("review class fidelity: no reviewer with a shell in the review route "
+            f"({', '.join(SHELL_REVIEWERS)})")
+
+
 def run_pipeline_review(st):
     """Try the review route until one reviewer reads the work; leave it pending."""
     st.step = "review"
@@ -54,11 +61,23 @@ def run_pipeline_review(st):
     review_card_copy.write_text(Path(st.a.review_card).read_text().replace(
         "{{DIFF_RANGE}}", f"{st.base_commit}...HEAD"))
     executor_family = MODELS[st.executor_profile][2]
+    review_class = getattr(st.a, "review_class", "logic")
+    # A fidelity review screens work against an approved design, so only a
+    # reviewer that can run the checks may take it. With none left after the
+    # family filter the review cannot run at all.
+    candidates = [p for p in st.review_route if MODELS[p][2] != executor_family]
+    if review_class == "fidelity" and not any(p in SHELL_REVIEWERS for p in candidates):
+        st.error = fidelity_no_reviewer_error()
+        st.outcome = "no_reviewer"
+        return
     skipped_reviewers = []
     for profile in st.review_route:
         check_paused()
         if MODELS[profile][2] == executor_family:
             skipped_reviewers.append(profile)
+            continue
+        if review_class == "fidelity" and profile not in SHELL_REVIEWERS:
+            st.skipped_review_class.append(profile)
             continue
         until = cooling_until(profile)
         if until:
@@ -282,6 +301,8 @@ def pipeline_record(st, c, head, summary_file):
         "duration_s": round(time.monotonic() - st.t0), "base": st.base_commit, "head": head,
         "failed_step": failed_step,
         "error": st.error, "attempts": st.attempts, "summary": str(summary_file),
+        "review_class": getattr(st.a, "review_class", "logic"),
+        "risk": getattr(st.a, "risk", "normal"),
     }
     if st.review:
         rec.update(review_pipeline_fields(st.review))
@@ -304,6 +325,8 @@ def pipeline_record(st, c, head, summary_file):
         rec["reordered"] = st.reordered
     if st.skipped_cooling:
         rec["skipped_cooling"] = st.skipped_cooling
+    if st.skipped_review_class:
+        rec["skipped_review_class"] = st.skipped_review_class
     if st.executor_error_after_commit:
         rec["executor_error_after_commit"] = True
     if st.a.host:
