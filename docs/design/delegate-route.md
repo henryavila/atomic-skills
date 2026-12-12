@@ -135,10 +135,13 @@ review goes to Claude, and the operator confirms it each time.
   Antigravity reviewer goes first. The run and pipeline records carry
   `fallback_reviewer: true`, and the run record `author_family`.
 - Access is narrower than the other reviewers: `claude --safe-mode -p` with
-  `--tools Read,Grep,Glob --permission-mode dontAsk --no-session-persistence
-  --disable-slash-commands`. No shell, no git command, no network, so the runner puts the
-  diff in the prompt (`requires_review_diff`, as for Antigravity). It runs only on this
-  machine, never on a remote host. `--allow-dangerously-skip-permissions` joined
+  `--tools Read,Grep,Glob,Bash --permission-mode dontAsk --no-session-persistence
+  --disable-slash-commands` and a `--settings` sandbox document. A shell runs only
+  inside Claude Code's own sandbox: it writes only in a per-run scratch directory
+  that is its `TMPDIR`, reaches no network host and cannot write the worktree or the
+  git directory, so it can run the tests of the diff. The diff still arrives in the
+  prompt (`requires_review_diff`, as for Antigravity). It runs only on this machine,
+  never on a remote host. `--allow-dangerously-skip-permissions` joined
   `FORBIDDEN_ARGV_FLAGS`. The `review_wrote` check stays the guarantee.
 - A Claude session limit ends with exit code 0 and the message on stdout, so
   `classify_failure` has a Claude case that reads stdout. An exhausted balance (`402
