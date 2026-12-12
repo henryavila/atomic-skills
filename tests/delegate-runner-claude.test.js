@@ -435,6 +435,24 @@ print(json.dumps(d.child_environment("codex", env, {"PWD": "/policy", "OLDPWD": 
     assert.doesNotMatch(out.warnings[0], /can review with the operator's yes/);
     assert.match(out.warnings[0], /auth login --claudeai/);
   });
+  it('route --review-class mechanical still says when the cheap reviewer cannot log in', () => {
+    const refused = runDelegate(['route', '--role', 'implement', '--review-class', 'mechanical'],
+      env({ FAKE_AUTH_STATUS: '{"loggedIn": false}' }));
+    assert.equal(refused.status, 0, refused.stderr);
+    assert.match(refused.stdout,
+      /^warning: claude-haiku-review cannot run: this machine has no Claude Code login, or it expired\.$/m);
+    assertLoginHelp(refused.stdout);
+    const out = JSON.parse(runDelegate(
+      ['route', '--role', 'implement', '--review-class', 'mechanical', '--json'],
+      env({ FAKE_AUTH_STATUS: '{"loggedIn": false}' })).stdout);
+    assert.equal(out.profiles['claude-haiku-review'].login, 'missing');
+
+    const ok = runDelegate(['route', '--role', 'implement', '--review-class', 'mechanical'], env());
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.doesNotMatch(ok.stdout, /auth login --claudeai/);
+    assert.doesNotMatch(ok.stdout, /cannot run:/);
+  });
+
   it('claude-haiku-review runs the Claude CLI on the Haiku model, under the same rules', () => {
     const range = commitFeature();
     let res = runDelegate(['run', '--id', 'H1', '--task', 'haiku review', '--role', 'review',

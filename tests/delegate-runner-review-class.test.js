@@ -185,6 +185,24 @@ describe('delegate.py review classes', () => {
     }
   });
 
+  it('a fidelity fix round keeps only the reviewers with a shell', () => {
+    const MAJOR = {
+      FAKE_STDOUT: 'R01 | major | feature.txt:1 | bug | test | fix it\nTOTAL major=1 medium=0 minor=0\n',
+      FAKE_LAST_MESSAGE: 'R01 | major | feature.txt:1 | bug | test | fix it\nTOTAL major=1 medium=0 minor=0\n',
+    };
+    const res = runDelegate(
+      pipelineArgs(['--review-class', 'fidelity', '--review-route', 'codex-review,agy-sonnet-review']),
+      steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, MAJOR, { FAKE_COMMIT_FILE: 'fix.txt' }, LIMIT]),
+    );
+    assert.equal(res.status, 1, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    assert.deepEqual(reviewRuns(recs).map((rec) => rec.executor),
+      ['codex', 'codex'], 'the follow-up review never takes a reviewer without a shell');
+    const pipeRec = recs.at(-1);
+    assert.equal(pipeRec.fix_round.state, 'not_reviewed');
+    assert.equal(pipeRec.reviewer_profile, 'codex-review');
+  });
+
   it('review-pending applies the fidelity filter and does not launch the skipped reviewer', () => {
     const left = runDelegate(
       pipelineArgs(['--review-class', 'fidelity', '--review-route', 'agy-review,codex-review']),
