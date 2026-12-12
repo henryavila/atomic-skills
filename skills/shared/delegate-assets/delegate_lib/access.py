@@ -21,6 +21,29 @@ REVIEW_SHELL_DENY = (
     "git remote*", "git fetch*", "git pull*", "git clean*", "git gc*",
     "curl*", "wget*", "ssh*", "scp*", "rsync*", "nc *",
 )
+REVIEW_LIMITS = (
+    "OpenCode has no sandbox: the reviewer's shell rules deny git write "
+    "commands and the usual network commands, but a shell can still write "
+    "or reach the network another way",
+    "review_wrote still checks the tree",
+)
+
+
+def _opencode_permission_rules(context):
+    """The role rules both OpenCode policies start from.
+
+    OpenCode applies the last matching rule, so the shell allow comes before
+    the review denies that follow it.
+    """
+    rules = [
+        {"action": "external_directory", "resource": "*", "effect": "deny"},
+        {"action": "read", "resource": "*", "effect": "allow"},
+        {"action": "shell", "resource": "*", "effect": "allow"},
+    ]
+    if context.review:
+        rules += [{"action": "shell", "resource": pattern, "effect": "deny"}
+                  for pattern in REVIEW_SHELL_DENY]
+    return rules
 
 
 @dataclasses.dataclass
@@ -144,14 +167,7 @@ def _strict_opencode_access(context):
     # Same role rules as the default, minus web access and every grant
     # outside the worktree. No approval bypass: the explicit permission
     # rules and the private server remain in place.
-    rules = [
-        {"action": "external_directory", "resource": "*", "effect": "deny"},
-        {"action": "read", "resource": "*", "effect": "allow"},
-        {"action": "shell", "resource": "*", "effect": "allow"},
-    ]
-    if context.review:
-        rules += [{"action": "shell", "resource": pattern, "effect": "deny"}
-                  for pattern in REVIEW_SHELL_DENY]
+    rules = _opencode_permission_rules(context)
     rules += [
         {"action": "webfetch", "resource": "*", "effect": "deny"},
         {"action": "websearch", "resource": "*", "effect": "deny"},
@@ -167,12 +183,7 @@ def _strict_opencode_access(context):
                               "effect": "deny"})
     env = {"OPENCODE_CONFIG_CONTENT": json.dumps({"permissions": rules})}
     if context.review:
-        limits = [
-            "OpenCode has no sandbox: the reviewer's shell rules deny git "
-            "write commands and the usual network commands, but a shell can "
-            "still write or reach the network another way",
-            "review_wrote still checks the tree",
-        ]
+        limits = list(REVIEW_LIMITS)
     else:
         limits = [
             "OpenCode has no sandbox: shell runs with the host user's "
@@ -265,14 +276,7 @@ def _policy_opencode_access(context):
     #   {action, resource, effect} rules, documented at
     #   https://opencode.ai/docs/permissions. path rules are supported.
     # It has no sandbox or network switch; shell keeps host authority.
-    rules = [
-        {"action": "external_directory", "resource": "*", "effect": "deny"},
-        {"action": "read", "resource": "*", "effect": "allow"},
-        {"action": "shell", "resource": "*", "effect": "allow"},
-    ]
-    if context.review:
-        rules += [{"action": "shell", "resource": pattern, "effect": "deny"}
-                  for pattern in REVIEW_SHELL_DENY]
+    rules = _opencode_permission_rules(context)
     rules.append({"action": "webfetch", "resource": "*", "effect": "allow"})
     if context.review:
         # OpenCode applies the last matching rule, so this deny after the
@@ -311,11 +315,7 @@ def _policy_opencode_access(context):
                               "effect": "deny"})
     env = {"OPENCODE_CONFIG_CONTENT": json.dumps({"permissions": rules})}
     if context.review:
-        limits.append("OpenCode has no sandbox: the reviewer's shell rules "
-                      "deny git write commands and the usual network "
-                      "commands, but a shell can still write or reach the "
-                      "network another way")
-        limits.append("review_wrote still checks the tree")
+        limits.extend(REVIEW_LIMITS)
     else:
         limits.append("OpenCode has no sandbox: shell runs with the host "
                       "user's filesystem and network authority")
