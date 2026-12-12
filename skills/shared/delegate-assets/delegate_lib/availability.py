@@ -5,7 +5,7 @@ from delegate_lib.config import (
     AGY_BUCKET_POOLS, AGY_POOLS, AGY_POOL_PREFIXES, AGY_QUOTA_TIMEOUT_S, CHEAP_REVIEWERS,
     CLAUDE_REVIEW, CLAUDE_REVIEWS, DEFAULT_COOLDOWN_S, EXECUTOR_ROUTES, LIMIT_CLEARED_BY, LOG, MODELS,
     MONTHS, MUSE_PROFILES, MUSE_WARNING, OPEN_DESIGN_ROUTE, RESET_AT_DATE_RE, RESET_AT_RE, RESET_IN_RE, RESET_ZONE_RE,
-    REVIEW_ROUTES, RUN_OUTPUT_SUFFIXES,
+    REVIEW_ROUTES, RUN_OUTPUT_SUFFIXES, SHELL_REVIEWERS,
 )
 from delegate_lib.core import (
     find_optional, in_peak, now,
@@ -362,13 +362,23 @@ def cheap_reviewer(orchestrator_family, risk):
     return CHEAP_REVIEWERS.get(orchestrator_family, {}).get(risk)
 
 
-def review_warning(profile, avail, cheap=None):
-    """One line when the work of `profile` would have no reviewer now, else None."""
+def review_warning(profile, avail, cheap=None, review_routes=None, review_class="logic"):
+    """One line when the work of `profile` would have no reviewer now, else None.
+
+    `review_routes` is the route `route` prints, after the filter or reorder of
+    the review class. A fidelity review takes only a reviewer with a shell, so
+    its empty route reports that instead of the quota fallback.
+    """
     family = MODELS[profile][2]
-    reviewers = REVIEW_ROUTES[family]
+    reviewers = (REVIEW_ROUTES if review_routes is None else review_routes)[family]
     if any(usable(r, avail) for r in reviewers if MODELS[r][2] != family):
         return None
     _, reason = no_reviewer_reason(family, reviewers, avail)
+    if review_class == "fidelity":
+        if not reviewers:
+            reason = "no reviewer with a shell in the review route"
+        return (f"{profile}: {reason}; a fidelity review takes only a reviewer with a "
+                f"shell ({', '.join(SHELL_REVIEWERS)})")
     fallback = "; no cheap reviewer for this orchestrator: the review waits as review_pending"
     if cheap and MODELS[cheap][2] == family:
         fallback = f"; {cheap} cannot review {family} work: the review waits as review_pending"
@@ -432,9 +442,12 @@ def reserve_payload(cheap, risk, orchestrator_family):
             "not_by_default": {"profiles": list(MUSE_PROFILES), "warning": MUSE_WARNING}}
 
 
-def print_reserve(cheap, risk, orchestrator_family):
+def print_reserve(cheap, risk, orchestrator_family, review_class="logic"):
     """The cheap reviewer line and the Muse warning of plain `route`."""
-    if cheap:
+    if cheap and review_class == "fidelity":
+        print(f"cheap reviewer ({risk} risk, {orchestrator_family} orchestrator): {cheap}, "
+              "but a fidelity review takes only a reviewer with a shell")
+    elif cheap:
         print(f"cheap reviewer ({risk} risk, {orchestrator_family} orchestrator): {cheap}, only when "
               "every reviewer above is out of quota, one reviewer only, with the operator's yes")
     else:
@@ -443,17 +456,43 @@ def print_reserve(cheap, risk, orchestrator_family):
     print(f"not by default: {MUSE_WARNING}")
 
 
+def review_class_routes(review_routes, review_class, cheap):
+    """The review routes `route` prints, after the filter or reorder of the class.
+
+    A fidelity review needs a reviewer that can run the checks, so only the
+    profiles with a shell stay. A mechanical review is a logic review whose
+    route starts with the cheap reviewer, when there is one: mechanical work
+    does not spend Codex quota first.
+    """
+    routes = {}
+    for family, profiles in review_routes.items():
+        selected = ([p for p in profiles if p in SHELL_REVIEWERS]
+                    if review_class == "fidelity" else list(profiles))
+        if review_class == "mechanical" and cheap:
+            selected = [cheap] + [p for p in selected if p != cheap]
+        routes[family] = selected
+    return routes
+
+
 def cmd_route(a):
     avail = availability()
     peak = in_peak()
-    risk = "high" if a.open_design else a.risk
+    risk = "high" if a.open_design or a.review_class == "fidelity" else a.risk
     cheap = cheap_reviewer(a.orchestrator_family, risk)
     route = order_route(executor_route(a.role, a.open_design), avail)
-    review_routes = {family: order_route(profiles, avail) for family, profiles in REVIEW_ROUTES.items()}
-    warnings = [w for w in (review_warning(p, avail, cheap) for p in route) if w]
+    review_routes = review_class_routes(
+        {family: order_route(profiles, avail) for family, profiles in REVIEW_ROUTES.items()},
+        a.review_class, cheap)
+    warnings = [w for w in (review_warning(p, avail, cheap, review_routes, a.review_class)
+                            for p in route) if w]
     load_warning = oversubscription_warning(len(get_active_slots()), cpu_count())
-    if warnings and cheap and avail[cheap]["found"]:
-        # The cheap reviewer is the way out of that warning, so say now whether it can run.
+    # The cheap reviewer is the way out of a warning, and a mechanical review
+    # starts every route with it: say now whether it can run, warning or not.
+    cheap_in_routes = bool(cheap) and any(
+        cheap in profiles for profiles in review_routes.values())
+    login_wanted = ((bool(warnings) and a.review_class != "fidelity")
+                    or (a.review_class == "mechanical" and cheap_in_routes))
+    if login_wanted and cheap and avail[cheap]["found"]:
         state, detail = claude_login()
         avail[cheap]["login"] = detail if state == "ok" else state
         reason = claude_login_problem(state, detail)
@@ -463,6 +502,7 @@ def cmd_route(a):
     bad_names, bad_version = incompatible_profiles(avail)
     if a.json:
         payload = {"role": a.role, "route": route, "peak": peak, "review_routes": review_routes,
+                   "review_class": a.review_class,
                    **reserve_payload(cheap, risk, a.orchestrator_family),
                    "profiles": avail, "quota": quota, "warnings": warnings}
         if bad_names:
@@ -471,6 +511,7 @@ def cmd_route(a):
         print(json.dumps(payload, indent=2))
         return
     print("route: " + ",".join(route))
+    print(f"review class: {a.review_class}")
     if load_warning:
         print(load_warning)
     if bad_names:
@@ -485,7 +526,7 @@ def cmd_route(a):
     for profile in route:
         family = MODELS[profile][2]
         print(f"review route after {profile} ({family}): " + ",".join(review_routes[family]))
-    print_reserve(cheap, risk, a.orchestrator_family)
+    print_reserve(cheap, risk, a.orchestrator_family, a.review_class)
     groups: dict[tuple, list] = {}
     for name, state in avail.items():
         if state["cooling_until"]:
