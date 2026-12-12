@@ -52,6 +52,18 @@ describe('delegate severity proof', () => {
     });
   });
 
+  describe('a quoted card that begins with a pipe', () => {
+    it('is read as one quote and the finding is classified from its answers', () => {
+      const quote = `| ${QUOTE}`;
+      const review = parseReview(`${finding(`"${quote}"`)}\n${RAN}\nFINDINGS 1\n`);
+      assert.equal(review.findings[0].severity, 'major');
+      assert.equal(review.findings[0].answers.card, quote, 'the quote is read to its closing mark');
+      assert.equal(review.findings[0].answers.kind, 'behaviour', 'the answers after the quote are still read');
+      assert.equal(review.findings[0].problems, undefined);
+      assert.match(review.summary_lines[0], / \| card="\| the runner refuses the review before launching" /);
+    });
+  });
+
   describe('proof=shown needs a command that was run', () => {
     it('keeps a proved major when the review reports a command', () => {
       const review = parseReview(`${finding()}\n${RAN}\nFINDINGS 1\n`);
