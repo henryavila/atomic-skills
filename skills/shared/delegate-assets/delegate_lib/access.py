@@ -9,6 +9,20 @@ from delegate_lib.core import (
 )
 
 
+# A review's shell rules deny the commands that write git state or open a
+# network connection. OpenCode applies the last matching rule, so the shell
+# allow comes first and these denies follow it. A shell can still write or
+# reach the network another way; `review_wrote` remains the second barrier.
+REVIEW_SHELL_DENY = (
+    "git commit*", "git push*", "git add*", "git rm*", "git mv*", "git reset*",
+    "git checkout*", "git switch*", "git restore*", "git merge*", "git rebase*",
+    "git cherry-pick*", "git revert*", "git am*", "git apply*", "git stash*",
+    "git tag*", "git branch*", "git worktree*", "git update-ref*", "git config*",
+    "git remote*", "git fetch*", "git pull*", "git clean*", "git gc*",
+    "curl*", "wget*", "ssh*", "scp*", "rsync*", "nc *",
+)
+
+
 @dataclasses.dataclass
 class AccessRequest:
     """The inputs of one access policy: who runs, where, and what it may reach."""
@@ -134,6 +148,11 @@ def _strict_opencode_access(context):
         {"action": "external_directory", "resource": "*", "effect": "deny"},
         {"action": "read", "resource": "*", "effect": "allow"},
         {"action": "shell", "resource": "*", "effect": "allow"},
+    ]
+    if context.review:
+        rules += [{"action": "shell", "resource": pattern, "effect": "deny"}
+                  for pattern in REVIEW_SHELL_DENY]
+    rules += [
         {"action": "webfetch", "resource": "*", "effect": "deny"},
         {"action": "websearch", "resource": "*", "effect": "deny"},
         {"action": "edit", "resource": "*", "effect": "deny"},
@@ -147,21 +166,26 @@ def _strict_opencode_access(context):
                 rules.append({"action": "edit", "resource": f"{path}/*",
                               "effect": "deny"})
     env = {"OPENCODE_CONFIG_CONTENT": json.dumps({"permissions": rules})}
-    limits = [
-        "OpenCode has no sandbox: shell runs with the host user's "
-        "filesystem and network authority",
-        "strict: webfetch and websearch are denied and only the "
-        "worktree is editable; shell can still reach the network "
-        "and write elsewhere",
-    ]
     if context.review:
-        limits.append("reviewer can still write through the shell; "
-                      "only the edit tool is denied")
+        limits = [
+            "OpenCode has no sandbox: the reviewer's shell rules deny git "
+            "write commands and the usual network commands, but a shell can "
+            "still write or reach the network another way",
+            "review_wrote still checks the tree",
+        ]
     else:
-        limits.append("edit tool is limited to the worktree; shell can "
-                      "still write elsewhere")
+        limits = [
+            "OpenCode has no sandbox: shell runs with the host user's "
+            "filesystem and network authority",
+            "strict: webfetch and websearch are denied and only the "
+            "worktree is editable; shell can still reach the network "
+            "and write elsewhere",
+            "edit tool is limited to the worktree; shell can still write "
+            "elsewhere",
+        ]
     return {"argv": [], "env": env, "access": {
-        "mode": "strict", "network": True, "git_write": True,
+        "mode": "strict", "network": not context.review,
+        "git_write": not context.review,
         "extra_read": [], "limits": limits}}
 
 
@@ -245,11 +269,20 @@ def _policy_opencode_access(context):
         {"action": "external_directory", "resource": "*", "effect": "deny"},
         {"action": "read", "resource": "*", "effect": "allow"},
         {"action": "shell", "resource": "*", "effect": "allow"},
-        {"action": "webfetch", "resource": "*", "effect": "allow"},
-        # Web Search under "allow" asks for input that a headless run cannot
-        # give; OpenCode v2.3.2 then exits 1 ("Cancelled a request for input
-        # this run cannot answer: Web Search") even when the work is done.
-        # Under "deny" the tool is refused and the run ends with exit 0.
+    ]
+    if context.review:
+        rules += [{"action": "shell", "resource": pattern, "effect": "deny"}
+                  for pattern in REVIEW_SHELL_DENY]
+    rules.append({"action": "webfetch", "resource": "*", "effect": "allow"})
+    if context.review:
+        # OpenCode applies the last matching rule, so this deny after the
+        # allow above is what denies the web fetch tool for a reviewer.
+        rules.append({"action": "webfetch", "resource": "*", "effect": "deny"})
+    # Web Search under "allow" asks for input that a headless run cannot
+    # give; OpenCode v2.3.2 then exits 1 ("Cancelled a request for input
+    # this run cannot answer: Web Search") even when the work is done.
+    # Under "deny" the tool is refused and the run ends with exit 0.
+    rules += [
         {"action": "websearch", "resource": "*", "effect": "deny"},
         {"action": "edit", "resource": "*", "effect": "deny"},
     ]
@@ -277,18 +310,20 @@ def _policy_opencode_access(context):
                 rules.append({"action": "edit", "resource": f"{path}/*",
                               "effect": "deny"})
     env = {"OPENCODE_CONFIG_CONTENT": json.dumps({"permissions": rules})}
-    limits.append("OpenCode has no sandbox: shell runs with the host user's "
-                  "filesystem and network authority")
     if context.review:
-        # Reviewers need shell for read-only git and tests, but shell keeps
-        # host write authority even though the edit tool is denied.
-        limits.append("reviewer can still write through the shell; "
-                      "only the edit tool is denied")
+        limits.append("OpenCode has no sandbox: the reviewer's shell rules "
+                      "deny git write commands and the usual network "
+                      "commands, but a shell can still write or reach the "
+                      "network another way")
+        limits.append("review_wrote still checks the tree")
     else:
+        limits.append("OpenCode has no sandbox: shell runs with the host "
+                      "user's filesystem and network authority")
         limits.append("edit tool is limited to the worktree and git common "
                       "directory; shell can still write elsewhere")
     return {"argv": [], "env": env, "access": {
-        "mode": "policy", "network": True, "git_write": True,
+        "mode": "policy", "network": not context.review,
+        "git_write": not context.review,
         "extra_read": context.extra_read, "limits": limits}}
 
 
@@ -300,7 +335,7 @@ def _policy_agy_access(context):
     # settings.json schema: permissions {allow, ask, deny}, toolPermission,
     # allowNonWorkspaceAccess. Permission rules use command(<prefix>) for
     # commands, e.g. "command(git status)".
-    allow = ["read_url(*)", "read_file(" + context.cwd + ")"]
+    allow = ["read_file(" + context.cwd + ")"]
     allow += [f"read_file({path})" for path in context.extra_read if path != context.cwd]
     deny = []
     limits = []
@@ -313,6 +348,7 @@ def _policy_agy_access(context):
         limits.append("agy keeps the worktree read-write on its sandbox mount; "
                       "write_file is denied and review_wrote still checks the tree")
     else:
+        allow = ["read_url(*)"] + allow
         allow += [f"write_file({context.cwd})", "command(git)"]
         if context.common:
             allow.append(f"write_file({context.common})")
@@ -325,7 +361,8 @@ def _policy_agy_access(context):
     }
     argv += ["--sandbox", "--settings", json.dumps(settings, separators=(",", ":"))]
     return {"argv": argv, "env": {}, "access": {
-        "mode": "policy", "network": True, "git_write": not context.review,
+        "mode": "policy", "network": not context.review,
+        "git_write": not context.review,
         "extra_read": context.extra_read, "limits": limits}}
 
 
