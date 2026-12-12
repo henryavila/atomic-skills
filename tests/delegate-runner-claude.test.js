@@ -120,6 +120,12 @@ describe('delegate.py Claude fallback reviewer', () => {
     assert.ok(index > 0, 'the Claude argv carries --settings');
     return JSON.parse(argv[index + 1]);
   }
+  // The one directory the sandboxed Bash may write, as the fake child received
+  // it; the tests compare it with the child's own TMPDIR so the two cannot
+  // drift apart.
+  function sandboxAllowWrite() {
+    return claudeSettings(JSON.parse(readFileSync(argvFile, 'utf8'))).sandbox.filesystem.allowWrite;
+  }
   // Every run gets its own scratch directory; replace it so two runs compare.
   function withScratchPlaceholder(argv) {
     const index = argv.indexOf('--settings');
@@ -262,6 +268,8 @@ spec.loader.exec_module(d)
     const seen = JSON.parse(readFileSync(seenFile, 'utf8'));
     assert.equal(seen.cwd, seen.tmpdir, 'the child working directory is its TMPDIR');
     assert.equal(seen.claude_code_tmpdir, seen.tmpdir, 'CLAUDE_CODE_TMPDIR is the same scratch path');
+    assert.deepEqual(sandboxAllowWrite(), [seen.tmpdir],
+      'the sandbox allowWrite is the child TMPDIR');
     assert.match(seen.cwd, /claude-scratch-/);
     assert.equal(dirname(seen.cwd), realpathSync(outDir), 'the scratch directory lives under --out');
     assert.notEqual(seen.cwd, realpathSync(repoDir), 'the child does not start in the worktree');
@@ -278,6 +286,8 @@ spec.loader.exec_module(d)
     const seen = JSON.parse(readFileSync(seenFile, 'utf8'));
     assert.match(seen.claude_code_tmpdir, /claude-scratch-/);
     assert.equal(seen.claude_code_tmpdir, seen.tmpdir, 'the child gets the scratch, never the runner environment value');
+    assert.deepEqual(sandboxAllowWrite(), [seen.tmpdir],
+      'the sandbox allowWrite is the scratch, not the runner environment value');
     assert.notEqual(seen.claude_code_tmpdir, '/somewhere/else');
   });
 
