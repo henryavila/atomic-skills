@@ -244,7 +244,7 @@ spec.loader.exec_module(d)
     assert.equal(rec.access.network, false);
     assert.equal(rec.access.git_write, false);
     assert.deepEqual(rec.access.limits, [
-      "claude runs Bash inside Claude Code's sandbox: it writes only in its scratch directory (the sandbox's TMPDIR is <scratch>/claude-<uid>), reaches no network host and cannot write the worktree or the git directory",
+      "claude runs Bash inside Claude Code's sandbox: it writes only its TMPDIR (<scratch>/claude-<uid> for a scratch of at most 33 characters, otherwise /tmp/claude-<uid>) and the scratch, reaches no network host and cannot write the worktree or the git directory",
       'the Read, Grep and Glob tools run outside the sandbox and cannot write; review_wrote still checks the tree',
     ]);
     assert.deepEqual(rec.access.extra_read, [realpathSync(join(repoDir, '.git')),

@@ -49,14 +49,19 @@ def _claude_access(context):
     #   sandbox.network.allowedDomains and sandbox.network.strictAllowlist.
     # - Network is blocked by default inside the sandbox.
     # - The sandbox always lets a command write the process's working
-    #   directory and its TMPDIR, and that cannot be removed. Claude Code sets
-    #   the sandbox's TMPDIR to <CLAUDE_CODE_TMPDIR>/claude-<uid>, falling back
-    #   to /tmp when CLAUDE_CODE_TMPDIR is not set. The runner therefore sets
-    #   CLAUDE_CODE_TMPDIR (and TMPDIR) to a per-run scratch directory, so the
-    #   sandbox writes only under that scratch and never to /tmp. The policy
-    #   env lands after child_environment removes the inherited CLAUDE*
-    #   variables, so the scratch reaches the child. The child starts in the
-    #   scratch and the worktree is added for reading with `--add-dir`.
+    #   directory and its TMPDIR, and that cannot be removed. Claude Code
+    #   keeps its own files under CLAUDE_CODE_TMPDIR (<dir>/claude-<uid>/,
+    #   <dir>/claude-host-<uid>/). The TMPDIR the sandboxed Bash sees is
+    #   <dir>/claude-<uid> only when <dir> is at most 33 characters long; from
+    #   34 characters on it is /tmp/claude-<uid> (measured on 2.1.340: 33 ->
+    #   <dir>/claude-<uid>, 34, 36, 42, 46, 50, 62, 72, 81 ->
+    #   /tmp/claude-<uid>). Either way the shell can write only there and in
+    #   the scratch. The runner therefore sets CLAUDE_CODE_TMPDIR (and TMPDIR)
+    #   to a per-run scratch directory, so Claude Code's own files stay in
+    #   that scratch and are removed with it. The policy env lands after
+    #   child_environment removes the inherited CLAUDE* variables, so the
+    #   scratch reaches the child. The child starts in the scratch and the
+    #   worktree is added for reading with `--add-dir`.
     # - Under `--permission-mode dontAsk` a command that looks like a write is
     #   denied by the permission layer even with autoAllowBashIfSandboxed,
     #   unless a `permissions.allow` rule allows `Bash`.
@@ -89,9 +94,10 @@ def _claude_access(context):
             "scratch": scratch, "launch_cwd": scratch, "access": {
         "mode": "strict" if context.strict else "policy", "network": False, "git_write": False,
         "extra_read": context.extra_read, "limits": [
-            "claude runs Bash inside Claude Code's sandbox: it writes only in its scratch "
-            "directory (the sandbox's TMPDIR is <scratch>/claude-<uid>), reaches no network "
-            "host and cannot write the worktree or the git directory",
+            "claude runs Bash inside Claude Code's sandbox: it writes only its TMPDIR "
+            "(<scratch>/claude-<uid> for a scratch of at most 33 characters, otherwise "
+            "/tmp/claude-<uid>) and the scratch, reaches no network host and cannot write "
+            "the worktree or the git directory",
             "the Read, Grep and Glob tools run outside the sandbox and cannot write; "
             "review_wrote still checks the tree"]}}
 
