@@ -111,6 +111,15 @@ if git_global_file:
         "list": listed.stdout,
     }))
 
+cwd_tmpdir_file = os.environ.get("FAKE_CWD_TMPDIR_FILE")
+if cwd_tmpdir_file:
+    # What the executor sees as its working directory and TMPDIR, for the
+    # tests that check a scratch directory is both and is gone after the run.
+    pathlib.Path(cwd_tmpdir_file).write_text(json.dumps({
+        "cwd": os.getcwd(),
+        "tmpdir": os.environ.get("TMPDIR"),
+    }))
+
 pwd_seen = os.environ.get("FAKE_PWD_OUTPUT")
 if pwd_seen:
     # What the executor believes its working directory is: the inherited PWD

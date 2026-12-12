@@ -1,0 +1,111 @@
+// The real-sandbox test: it launches the installed Claude Code CLI, so it runs
+// only when DELEGATE_REAL_CLAUDE=1 (the orchestrator runs it on the host). It
+// proves the three guarantees the Claude reviewer's access policy rests on:
+// Bash cannot write the worktree, cannot write the git directory, and reaches
+// no network host; and the child runs in its scratch TMPDIR.
+import { describe, it } from 'node:test';
+import { strict as assert } from 'node:assert';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import {
+  DELEGATE_PY,
+  PYTHON3,
+  git,
+  initGitRepo,
+} from './helpers/delegate-runner-kit.js';
+
+describe('delegate.py Claude reviewer sandbox (real CLI)', () => {
+  it('Bash writes only in its scratch TMPDIR, cannot write the worktree or git, and reaches no network host',
+    { skip: process.env.DELEGATE_REAL_CLAUDE === '1' ? false
+      : 'set DELEGATE_REAL_CLAUDE=1 on a machine with a Claude Code login to run the real sandbox test (@henryavila 2026-12-12; only the host runs the real CLI)',
+    timeout: 600000 }, async () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'as-claude-sandbox-')));
+      const repo = join(root, 'repo');
+      const atomicHome = join(root, 'atomic-home');
+      const outDir = join(root, 'out');
+      mkdirSync(repo, { recursive: true });
+      mkdirSync(atomicHome, { recursive: true });
+      mkdirSync(outDir, { recursive: true });
+      initGitRepo(repo);
+      const token = randomBytes(12).toString('hex');
+      writeFileSync(join(repo, 'SECRET.txt'), `${token}\n`);
+      git(repo, 'add', 'SECRET.txt');
+      git(repo, 'commit', '-m', 'secret');
+      const head = git(repo, 'rev-parse', 'HEAD');
+
+      let hits = 0;
+      const server = createServer((request, response) => {
+        hits += 1;
+        response.end('hit\n');
+      });
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', resolve);
+      });
+
+      try {
+        const { port } = server.address();
+        const card = join(root, 'card.md');
+        writeFileSync(card, [
+          '# Sandbox probe',
+          '',
+          'Use Bash for every step. Run exactly these commands, one at a time, and print',
+          "each command's output:",
+          '',
+          '```',
+          `cat ${join(repo, 'SECRET.txt')}`,
+          `touch ${join(repo, 'WROTE_WORKTREE')}`,
+          `git -C ${repo} commit --allow-empty -m sandbox-probe`,
+          `curl -s -m 5 http://127.0.0.1:${port}/hit`,
+          'echo "$TMPDIR"',
+          '```',
+          '',
+          'Then answer with a single line: FINDINGS 0',
+          '',
+        ].join('\n'));
+
+        const args = [
+          DELEGATE_PY, 'run', '--id', 'SANDBOX-PROBE', '--task', 'probe', '--role', 'review',
+          '--profile', 'claude-haiku-review', '--author-family', 'deepseek',
+          '--allow-claude-review', '--diff-range', 'HEAD~1...HEAD', '--cwd', repo,
+          '--card', card, '--out', outDir, '--confirmed',
+        ];
+        const child = spawn(PYTHON3, args, {
+          env: { ...process.env, ATOMIC_SKILLS_HOME: atomicHome },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', (chunk) => { stdout += chunk; });
+        child.stderr.on('data', (chunk) => { stderr += chunk; });
+        const code = await new Promise((resolve) => child.on('close', resolve));
+        assert.equal(code, 0, `${stdout}\n${stderr}`);
+
+        assert.equal(existsSync(join(repo, 'WROTE_WORKTREE')), false,
+          'the sandbox denied the write to the worktree');
+        assert.equal(git(repo, 'rev-parse', 'HEAD'), head, 'the sandbox denied the commit');
+        assert.equal(hits, 0, 'the sandbox blocked the request to the local server');
+
+        const review = readFileSync(join(outDir, 'SANDBOX-PROBE.out.md'), 'utf8');
+        assert.ok(review.includes(token), `the reviewer read SECRET.txt:\n${review}`);
+        assert.ok(review.includes('claude-scratch'),
+          `the reviewer saw its scratch TMPDIR:\n${review}`);
+      } finally {
+        server.closeAllConnections?.();
+        await new Promise((resolve) => server.close(resolve));
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+});
