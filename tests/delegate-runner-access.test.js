@@ -26,6 +26,15 @@ import {
   readLogRecords,
 } from './helpers/delegate-runner-kit.js';
 
+const SHELL_DENY_RESOURCES = [
+  'git commit*', 'git push*', 'git add*', 'git rm*', 'git mv*', 'git reset*',
+  'git checkout*', 'git switch*', 'git restore*', 'git merge*', 'git rebase*',
+  'git cherry-pick*', 'git revert*', 'git am*', 'git apply*', 'git stash*',
+  'git tag*', 'git branch*', 'git worktree*', 'git update-ref*', 'git config*',
+  'git remote*', 'git fetch*', 'git pull*', 'git clean*', 'git gc*',
+  'curl*', 'wget*', 'ssh*', 'scp*', 'rsync*', 'nc *',
+];
+
 describe('delegate.py runner', () => {
   let root;
   let atomicHome;
@@ -351,11 +360,30 @@ print(json.dumps({'impl': dump(impl), 'rev': dump(rev)}))
     assert.ok(parsed.rev.rules.some(rule => rule.action === 'edit' &&
       rule.resource === '*' && rule.effect === 'deny'));
     assert.equal(parsed.rev.rules.filter(rule => rule.action === 'edit' && rule.effect === 'allow').length, 0);
-    assert.ok(parsed.rev.rules.some(rule => rule.action === 'shell' &&
-      rule.resource === '*' && rule.effect === 'allow'));
-    assert.equal(parsed.rev.access.git_write, true);
+    const shellAllow = parsed.rev.rules.findIndex(rule => rule.action === 'shell' &&
+      rule.resource === '*' && rule.effect === 'allow');
+    assert.notEqual(shellAllow, -1);
+    const shellDenies = parsed.rev.rules
+      .filter(rule => rule.action === 'shell' && rule.effect === 'deny').map(rule => rule.resource);
+    assert.deepEqual(shellDenies, SHELL_DENY_RESOURCES);
+    for (const deny of shellDenies) {
+      assert.ok(parsed.rev.rules.findIndex(rule => rule.action === 'shell' &&
+        rule.resource === deny && rule.effect === 'deny') > shellAllow, deny);
+    }
+    const webfetchRules = parsed.rev.rules.filter(rule => rule.action === 'webfetch');
+    assert.equal(webfetchRules.at(-1).effect, 'deny');
+    assert.equal(parsed.rev.access.git_write, false);
+    assert.equal(parsed.rev.access.network, false);
     assert.ok(parsed.rev.access.limits.some(limit =>
-      /reviewer can still write through the shell; only the edit tool is denied/.test(limit)));
+      /reviewer's shell rules deny git write commands/.test(limit)));
+    assert.ok(parsed.rev.access.limits.some(limit => /review_wrote still checks the tree/.test(limit)));
+
+    // Implementers keep every rule and record they have today.
+    assert.equal(parsed.impl.rules.filter(rule => rule.action === 'shell' && rule.effect === 'deny').length, 0);
+    assert.deepEqual(parsed.impl.rules.filter(rule => rule.action === 'webfetch').map(rule => rule.effect),
+      ['allow']);
+    assert.equal(parsed.impl.access.git_write, true);
+    assert.equal(parsed.impl.access.network, true);
   });
 
   it('D9 R07 validates the resolved git common dir and follows a symlinked git directory', () => {
@@ -398,10 +426,11 @@ except SystemExit as exc:
     const res = runDelegate(reviewArgs(['--diff-range', reviewRange()], 'agy-review'), baseEnv);
     assert.equal(res.status, 0, res.stderr);
     const rec = readLogRecords(atomicHome).at(-1);
-    assert.equal(rec.access.network, true);
+    assert.equal(rec.access.network, false);
     assert.equal(rec.access.git_write, false);
     const argv = JSON.parse(readFileSync(argvFile, 'utf8'));
     const settings = JSON.parse(argv[argv.indexOf('--settings') + 1]);
+    assert.ok(!settings.permissions.allow.includes('read_url(*)'));
     for (const path of [repoDir, join(repoDir, '.git'), join(atomicHome, 'delegate', 'cards'), outDir]) {
       assert.ok(settings.permissions.deny.includes(`write_file(${path})`), path);
       assert.ok(settings.permissions.allow.includes(`read_file(${path})`), path);
@@ -413,7 +442,7 @@ except SystemExit as exc:
     assert.ok(rec.access.limits.some(limit => /read-write/.test(limit)));
   });
 
-  it('OpenCode default policy denies websearch and keeps webfetch, and says so in limits', () => {
+  it('OpenCode default policy: implementers keep webfetch and network, reviewers deny webfetch and record neither', () => {
     const res = pythonHarness(`
 out = {}
 for role in ('implement', 'review'):
@@ -426,9 +455,17 @@ print(json.dumps(out))
       const rules = JSON.parse(parsed[role].env.OPENCODE_CONFIG_CONTENT).permissions;
       const effects = action => rules.filter(rule => rule.action === action).map(rule => rule.effect);
       assert.deepEqual(effects('websearch'), ['deny'], role);
-      assert.deepEqual(effects('webfetch'), ['allow'], role);
-      assert.equal(parsed[role].access.network, true, role);
       assert.ok(parsed[role].access.limits.some(limit => /websearch is denied/.test(limit)), role);
+      if (role === 'implement') {
+        assert.deepEqual(effects('webfetch'), ['allow'], role);
+        assert.equal(parsed[role].access.network, true, role);
+        assert.equal(parsed[role].access.git_write, true, role);
+        assert.equal(rules.filter(rule => rule.action === 'shell' && rule.effect === 'deny').length, 0, role);
+      } else {
+        assert.deepEqual(effects('webfetch'), ['allow', 'deny'], role);
+        assert.equal(parsed[role].access.network, false, role);
+        assert.equal(parsed[role].access.git_write, false, role);
+      }
     }
   });
 
@@ -483,11 +520,32 @@ print(json.dumps(out))
       assert.equal(opencode.strict.access.extra_read.length, 0, role);
       assert.ok(opencode.strict.access.limits.some(limit => /no sandbox/.test(limit)), role);
       assert.doesNotMatch(opencode.strict.access.limits.join(' '), /factory sandbox/i);
+      assert.equal(opencode.strict.access.network, role !== 'review', role);
+      assert.equal(opencode.strict.access.git_write, role !== 'review', role);
       const rules = JSON.parse(opencode.strict.env.OPENCODE_CONFIG_CONTENT).permissions;
       assert.ok(rules.some(rule => rule.action === 'webfetch' && rule.resource === '*' && rule.effect === 'deny'), role);
       assert.ok(rules.some(rule => rule.action === 'websearch' && rule.resource === '*' && rule.effect === 'deny'), role);
       assert.ok(rules.some(rule => rule.action === 'external_directory' && rule.resource === '*' && rule.effect === 'deny'), role);
       assert.equal(rules.filter(rule => rule.action === 'external_directory' && rule.effect === 'allow').length, 0, role);
+      const shellDenies = rules
+        .filter(rule => rule.action === 'shell' && rule.effect === 'deny').map(rule => rule.resource);
+      const shellAllow = rules.findIndex(rule => rule.action === 'shell' &&
+        rule.resource === '*' && rule.effect === 'allow');
+      if (role === 'review') {
+        assert.deepEqual(shellDenies, SHELL_DENY_RESOURCES, role);
+        for (const deny of SHELL_DENY_RESOURCES) {
+          assert.ok(rules.findIndex(rule => rule.action === 'shell' &&
+            rule.resource === deny && rule.effect === 'deny') > shellAllow, `${role}: ${deny}`);
+        }
+        const webfetchRules = rules.filter(rule => rule.action === 'webfetch');
+        assert.equal(webfetchRules.at(-1).effect, 'deny', role);
+        assert.ok(opencode.strict.access.limits.some(limit =>
+          /reviewer's shell rules deny git write commands/.test(limit)), role);
+        assert.ok(opencode.strict.access.limits.some(limit =>
+          /review_wrote still checks the tree/.test(limit)), role);
+      } else {
+        assert.deepEqual(shellDenies, [], role);
+      }
       const editAllows = rules.filter(rule => rule.action === 'edit' && rule.effect === 'allow').map(rule => rule.resource);
       assert.ok(!editAllows.includes(`${common}/*`), role);
       assert.ok(!editAllows.includes(`${cards}/*`), role);
@@ -843,9 +901,16 @@ print(json.dumps(out))
     const revSettings = JSON.parse(revArgv[revArgv.indexOf('--settings') + 1]);
     assert.ok(!revSettings.permissions.allow.some(rule => rule.startsWith('write_file(')));
     assert.ok(revSettings.permissions.deny.includes(`write_file(${repoDir})`));
-    assert.ok(revSettings.permissions.allow.includes('read_url(*)'));
+    assert.ok(!revSettings.permissions.allow.includes('read_url(*)'));
     assert.equal(readFileSync(stdinFile, 'utf8'), readFileSync(readLogRecords(atomicHome).at(-1).prompt, 'utf8'));
     assert.ok(!revArgv.includes(readFileSync(stdinFile, 'utf8')));
+
+    const agyImplRec = readLogRecords(atomicHome).find(rec => rec.id === 'T-AGY-IMPL');
+    const agyRevRec = readLogRecords(atomicHome).find(rec => rec.id === 'T-AGY-REV');
+    assert.equal(agyImplRec.access.network, true);
+    assert.equal(agyImplRec.access.git_write, true);
+    assert.equal(agyRevRec.access.network, false);
+    assert.equal(agyRevRec.access.git_write, false);
 
     const recs = readLogRecords(atomicHome);
     assert.equal(recs.length, 3);
