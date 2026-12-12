@@ -57,7 +57,8 @@ def pipeline_verdict(v):
     task_id, c, gate_host, reviewer, fix, host = v.task_id, v.c, v.gate_host, v.reviewer, v.fix, v.host
     final = c["final"]
     delivered = ("yes" if final == "clean" or (final == "delivered_with_findings" and not c["open_majors"])
-                 else "partial" if final in ("delivered_with_findings", "not_reviewed") else "no")
+                 else "partial" if final in ("delivered_with_findings", "reviewed_without_execution",
+                                             "not_reviewed") else "no")
     rec = {"kind": "verdict", "id": task_id, "at": now().isoformat(timespec="seconds"),
            "written_by": "pipeline", "gate_host": gate_host, "delivered": delivered,
            "review_by": reviewer, "review_rounds": c["rounds"],
