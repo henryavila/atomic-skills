@@ -58,8 +58,8 @@ Four roles, whatever model orchestrates the session:
 | `agy-argon-review` | Antigravity, `gemini-4-argon-high` (`gemini`), Argon quota | in no route: Antigravity no longer serves this model |
 | `agy-sonnet-review` | Antigravity, `claude-sonnet-5-5-medium` (`anthropic`), Claude and GPT quota | default reviewer of `flash`, `codex` or Gemini work; never implements |
 | `agy-opus-review` | Antigravity, `claude-opus-5-5-medium` (`anthropic`), Claude and GPT quota | validation of a small item, named on purpose; prompt up to 40 KB; never implements |
-| `claude-review` | Claude Code, `claude-sonnet-5-5` (`anthropic`; override: `DELEGATE_CLAUDE_MODEL`), sandboxed shell: scratch writes only, no network | cheap reviewer for a high-risk card, Claude orchestrator, after the operator's yes |
-| `claude-haiku-review` | Claude Code, `claude-haiku-5-5` (`anthropic`; override: `DELEGATE_CLAUDE_HAIKU_MODEL`), sandboxed shell: scratch writes only, no network | cheap reviewer for a normal-risk card, Claude orchestrator, after the operator's yes |
+| `claude-review` | Claude Code, `claude-sonnet-5-5` (`anthropic`; override: `DELEGATE_CLAUDE_MODEL`), sandboxed shell: writes only its `TMPDIR` (`<scratch>/claude-<uid>`, or `/tmp/claude-<uid>` when the scratch path is over 33 characters) and the scratch, no network | cheap reviewer for a high-risk card, Claude orchestrator, after the operator's yes |
+| `claude-haiku-review` | Claude Code, `claude-haiku-5-5` (`anthropic`; override: `DELEGATE_CLAUDE_HAIKU_MODEL`), sandboxed shell: writes only its `TMPDIR` (`<scratch>/claude-<uid>`, or `/tmp/claude-<uid>` when the scratch path is over 33 characters) and the scratch, no network | cheap reviewer for a normal-risk card, Claude orchestrator, after the operator's yes |
 
 ### Routing by role
 
