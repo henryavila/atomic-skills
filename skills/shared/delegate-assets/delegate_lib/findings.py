@@ -101,8 +101,9 @@ def read_answers(parts):
         i += 1
         if key == "card":
             closer = QUOTE_MARKS.get(value[:1])
-            if closer and len(value) > 1:
-                # A quote may hold a "|": it runs to its closing mark.
+            if closer:
+                # A quote may hold a "|": it runs to its closing mark. The first
+                # part may be the opening mark alone.
                 while (not (len(value) > 1 and value.endswith(closer))
                        and i < len(parts) and not ANSWER_RE.match(parts[i])):
                     value += " | " + parts[i]
