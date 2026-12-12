@@ -103,7 +103,13 @@ def fix_card_text(task_id, task, majors):
              "`git stash`, `reset --hard`, `checkout --` or `clean`.",
              "", "## Major findings", ""]
     lines += [f"- {line}" for line in majors]
-    lines += ["", "## How to work", "",
+    lines += ["", "## Reproduce first", "",
+              "Before you change code for a finding, reproduce it: run the command its proof gives, or write "
+              "the test that shows the defect, and see it fail. If a finding does not reproduce, do not change "
+              "code for it, and write in your report one line `NOT REPRODUCED <id> | <the command you ran> | "
+              "<its output>`. The follow-up review then sees that finding unaddressed and leaves it open for "
+              "the operator.",
+              "", "## How to work", "",
               "For a change of behaviour, write the failing test first, then the code. Run the tests of the "
               "area you touch while you work and the project's full suite once at the end.",
               "",

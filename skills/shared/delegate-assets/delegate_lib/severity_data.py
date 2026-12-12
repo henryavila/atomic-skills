@@ -20,6 +20,7 @@ RAN_LINE_RE = re.compile(r"^\W*RAN[\s`*_]*(none)?[\s`*_]*\|(.*)$")
 # and compares. To tune the rubric, change both.
 ANOTHER_FINDING = "another finding"  # dup: the id of another finding of the review
 A_QUOTE = "a quote"                  # card: a quote of the requirement not delivered
+AGAINST_SOURCE = "against-source"    # card: the card contradicts the source it names
 
 
 class SeverityRow(TypedDict, total=False):
@@ -41,7 +42,7 @@ SEVERITY_RUBRIC: SeverityRubric = {
     "answers": {
         "origin": ("diff", "base"),
         "dup": ("none", ANOTHER_FINDING),
-        "card": ("none", A_QUOTE),
+        "card": ("none", AGAINST_SOURCE, A_QUOTE),
         "kind": ("access", "data", "behaviour", "test-void", "test-gap",
                  "doc-false", "doc-loose", "upkeep", "style"),
         "reach": ("none", "edge", "normal", "-"),
@@ -55,6 +56,7 @@ SEVERITY_RUBRIC: SeverityRubric = {
     "table": (
         {"when": {"origin": ("base",)}, "result": "pre-existing"},
         {"when": {"dup": (ANOTHER_FINDING,)}, "result": "merged"},
+        {"when": {"card": (AGAINST_SOURCE,)}, "result": "medium"},
         {"when": {"proof": ("none",)}, "lowers": "major", "result": "medium"},
         {"when": {"card": (A_QUOTE,)}, "result": "major"},
         {"when": {"kind": ("access", "data"), "reach": ("normal", "edge")}, "result": "major"},
