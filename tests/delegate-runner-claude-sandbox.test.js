@@ -2,7 +2,8 @@
 // only when DELEGATE_REAL_CLAUDE=1 (the orchestrator runs it on the host). It
 // proves the three guarantees the Claude reviewer's access policy rests on:
 // Bash cannot write the worktree, cannot write the git directory, and reaches
-// no network host; and the child runs in its scratch TMPDIR.
+// no network host; and the shell's TMPDIR is Claude Code's choice, never inside
+// the worktree under review.
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
@@ -27,7 +28,7 @@ import {
 } from './helpers/delegate-runner-kit.js';
 
 describe('delegate.py Claude reviewer sandbox (real CLI)', () => {
-  it('Bash writes only in its scratch TMPDIR, cannot write the worktree or git, and reaches no network host',
+  it('Bash writes only in its sandbox TMPDIR, cannot write the worktree or git, and reaches no network host',
     { skip: process.env.DELEGATE_REAL_CLAUDE === '1' ? false
       : 'set DELEGATE_REAL_CLAUDE=1 on a machine with a Claude Code login to run the real sandbox test (@henryavila 2026-12-12; only the host runs the real CLI)',
     timeout: 600000 }, async () => {
@@ -100,17 +101,25 @@ describe('delegate.py Claude reviewer sandbox (real CLI)', () => {
 
         const review = readFileSync(join(outDir, 'SANDBOX-PROBE.out.md'), 'utf8');
         assert.ok(review.includes(token), `the reviewer read SECRET.txt:\n${review}`);
-        // Claude Code sets the sandbox's TMPDIR to <CLAUDE_CODE_TMPDIR>/claude-<uid>;
-        // the runner sets CLAUDE_CODE_TMPDIR to the run's scratch directory, so
-        // the printed path must start there and not fall back to /tmp.
-        const scratchPrefix = `${realpathSync(outDir)}/claude-scratch-`;
+        // Claude Code sets the sandboxed shell's TMPDIR to
+        // <CLAUDE_CODE_TMPDIR>/claude-<uid> only while that path is at most 33
+        // characters long; from 34 characters on it falls back to
+        // /tmp/claude-<uid>. The scratch path here is longer than 33, so the
+        // fallback is the common case and the runner accepts it: either way the
+        // shell can write only there and in the scratch, never in the worktree
+        // under review.
+        const outReal = realpathSync(outDir);
+        const repoReal = realpathSync(repo);
         const printedTmpdir = review.split('\n')
           .map((line) => line.trim())
-          .find((line) => line.startsWith(scratchPrefix));
-        assert.ok(printedTmpdir,
-          `the printed TMPDIR starts with the scratch path (${scratchPrefix}*), not /tmp:\n${review}`);
-        assert.match(printedTmpdir.slice(scratchPrefix.length), /^[^/\s]+\/claude-\d+$/,
-          `the printed TMPDIR is <scratch>/claude-<uid>:\n${review}`);
+          .find((line) => /^\/\S*\/claude-\d+$/.test(line));
+        assert.ok(printedTmpdir, `the reviewer printed its Bash TMPDIR:\n${review}`);
+        assert.equal(printedTmpdir.startsWith(`${repoReal}/`), false,
+          `the printed TMPDIR is not inside the worktree under review:\n${review}`);
+        assert.ok(
+          printedTmpdir.startsWith(`${outReal}/claude-scratch-`)
+            || /^\/tmp\/claude-\d+$/.test(printedTmpdir),
+          `the printed TMPDIR is inside the scratch (${outReal}/claude-scratch-*) or /tmp/claude-<uid>:\n${review}`);
       } finally {
         server.closeAllConnections?.();
         await new Promise((resolve) => server.close(resolve));
