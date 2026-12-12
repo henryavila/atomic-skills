@@ -37,7 +37,8 @@ const CLEAN = 'Read feature.txt and ran the tests; nothing wrong.\nFINDINGS 0\n'
 const MAJOR_LINE = 'F01 | feature.txt:1 | origin=diff | dup=none | card=none | kind=behaviour | reach=normal | proof=shown | the flag is ignored | ran the cli: no effect';
 const MEDIUM_LINE = 'F02 | feature.txt:2 | origin=diff | dup=none | card=none | kind=upkeep | reach=- | proof=shown | a duplicated helper | feature.txt:2';
 const MINOR_LINE = 'F03 | feature.txt:3 | origin=diff | dup=none | card=none | kind=style | reach=- | proof=shown | a vague name | feature.txt:3';
-const WITH_MAJOR = [MAJOR_LINE, MEDIUM_LINE, 'FINDINGS 2'].join('\n') + '\n';
+const WITH_MAJOR = [MAJOR_LINE, MEDIUM_LINE, 'RAN | node --test tests/feature.test.js | exit 1',
+  'FINDINGS 2'].join('\n') + '\n';
 const NO_MAJOR = [MEDIUM_LINE, MINOR_LINE, 'FINDINGS 2'].join('\n') + '\n';
 // Nothing here is a counted major: pre-existing, merged, unclassified, and a
 // major whose proof is none (lowered to medium).
@@ -53,6 +54,7 @@ const STILL_OPEN = 'MAJOR F01 open | the flag is still ignored on the second cal
 const NEW_MAJOR = [
   'MAJOR F01 fixed | the flag is read now',
   'F04 | fix.txt:1 | origin=diff | dup=none | card=none | kind=data | reach=normal | proof=shown | the fix deletes the cache file | ran it: cache gone',
+  'RAN | node --test tests/fix.test.js | exit 1',
   'FINDINGS 1',
 ].join('\n') + '\n';
 

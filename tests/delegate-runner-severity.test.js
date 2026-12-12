@@ -100,7 +100,8 @@ function documentRubric() {
 function documentSeverity(table, answers) {
   const seen = { ...answers,
     dup: answers.dup === 'none' ? 'none' : 'another finding',
-    card: answers.card === 'none' ? 'none' : 'a quote' };
+    card: answers.card === 'none' || answers.card === 'against-source'
+      ? answers.card : 'a quote' };
   for (let i = 0; i < table.length; i++) {
     const row = table[i];
     if (!Object.entries(row.when).every(([key, values]) => values.includes(seen[key]))) continue;
@@ -122,27 +123,30 @@ describe('delegate severity rubric', () => {
     const rows = [
       ['row 1: origin=base is pre-existing', [[{ origin: 'base' }, 'pre-existing']]],
       ['row 2: a dup of another finding is merged', [[{ dup: 'F02' }, 'merged']]],
-      ['row 3: proof=none turns a major into medium', [[{ proof: 'none' }, 'medium']]],
-      ['row 4: a card quote is major whatever the kind', [
+      ['row 3: card=against-source is medium', [
+        [{ card: 'against-source' }, 'medium'],
+      ]],
+      ['row 4: proof=none turns a major into medium', [[{ proof: 'none' }, 'medium']]],
+      ['row 5: a card quote is major whatever the kind', [
         [{ card: QUOTE, kind: 'style', reach: '-' }, 'major'],
         [{ card: QUOTE, kind: 'behaviour', reach: 'none' }, 'major'],
       ]],
-      ['row 5: access or data reached normally or at an edge is major', [
+      ['row 6: access or data reached normally or at an edge is major', [
         [{ kind: 'access', reach: 'normal' }, 'major'], [{ kind: 'access', reach: 'edge' }, 'major'],
         [{ kind: 'data', reach: 'normal' }, 'major'], [{ kind: 'data', reach: 'edge' }, 'major'],
       ]],
-      ['row 6: access or data that nothing reaches is medium', [
+      ['row 7: access or data that nothing reaches is medium', [
         [{ kind: 'access', reach: 'none' }, 'medium'], [{ kind: 'data', reach: 'none' }, 'medium'],
       ]],
-      ['row 7: behaviour reached normally is major', [[{ kind: 'behaviour', reach: 'normal' }, 'major']]],
-      ['row 8: behaviour at an edge is medium', [[{ kind: 'behaviour', reach: 'edge' }, 'medium']]],
-      ['row 9: behaviour that nothing reaches is minor', [[{ kind: 'behaviour', reach: 'none' }, 'minor']]],
-      ['row 10: test-void is major', [[{ kind: 'test-void', reach: '-' }, 'major']]],
-      ['row 11: doc-false is major', [[{ kind: 'doc-false', reach: '-' }, 'major']]],
-      ['row 12: test-gap and upkeep are medium', [
+      ['row 8: behaviour reached normally is major', [[{ kind: 'behaviour', reach: 'normal' }, 'major']]],
+      ['row 9: behaviour at an edge is medium', [[{ kind: 'behaviour', reach: 'edge' }, 'medium']]],
+      ['row 10: behaviour that nothing reaches is minor', [[{ kind: 'behaviour', reach: 'none' }, 'minor']]],
+      ['row 11: test-void is major', [[{ kind: 'test-void', reach: '-' }, 'major']]],
+      ['row 12: doc-false is major', [[{ kind: 'doc-false', reach: '-' }, 'major']]],
+      ['row 13: test-gap and upkeep are medium', [
         [{ kind: 'test-gap', reach: '-' }, 'medium'], [{ kind: 'upkeep', reach: '-' }, 'medium'],
       ]],
-      ['row 13: doc-loose and style are minor', [
+      ['row 14: doc-loose and style are minor', [
         [{ kind: 'doc-loose', reach: '-' }, 'minor'], [{ kind: 'style', reach: '-' }, 'minor'],
       ]],
     ];
@@ -210,7 +214,7 @@ describe('delegate severity rubric', () => {
 
     it('every combination of answers gets the class the document gives it', () => {
       const { answers: words, table } = documentRubric();
-      const values = { ...words, dup: ['none', 'F02'], card: ['none', QUOTE] };
+      const values = { ...words, dup: ['none', 'F02'], card: ['none', 'against-source', QUOTE] };
       let combos = [{}];
       for (const key of ['origin', 'dup', 'card', 'kind', 'reach', 'proof']) {
         combos = combos.flatMap((partial) => values[key].map((value) => ({ ...partial, [key]: value })));
@@ -226,7 +230,8 @@ describe('delegate severity rubric', () => {
     const line = (id, over = {}, location = 'src/a.js:12', text = 'the parser drops the last line') => {
       const a = answer(over);
       return `${id} | ${location} | origin=${a.origin} | dup=${a.dup} | card=${a.card} | kind=${a.kind} `
-        + `| reach=${a.reach} | proof=${a.proof} | ${text} | ran \`node a.js | tail -1\`: printed nothing`;
+        + `| reach=${a.reach} | proof=${a.proof} | ${text} | ran \`node a.js | tail -1\`: printed nothing\n`
+        + 'RAN | node --test src/a.test.js | exit 1';
     };
     const ZERO = { major: 0, medium: 0, minor: 0, pre_existing: 0, merged: 0, unclassified: 0 };
 
