@@ -29,12 +29,14 @@ const MEDIUM = 'F02 | feature.txt:2 | origin=diff | dup=none | card=none | kind=
 const MINOR = 'F03 | feature.txt:3 | origin=diff | dup=none | card=none | kind=style '
   + '| reach=- | proof=shown | a vague name | feature.txt:3\nFINDINGS 1\n';
 const MAJOR = 'F01 | feature.txt:1 | origin=diff | dup=none | card=none | kind=behaviour '
-  + '| reach=normal | proof=shown | the flag is ignored | ran the cli: no effect\nFINDINGS 1\n';
+  + '| reach=normal | proof=shown | the flag is ignored | ran the cli: no effect\n'
+  + 'RAN | node feature.js | exit 1, the flag is ignored\nFINDINGS 1\n';
 const STILL_OPEN = 'MAJOR F01 open | the flag is still ignored\nFINDINGS 0\n';
 const COLLIDING = 'R01 | feature.txt:1 | origin=diff | dup=none | card=none | kind=behaviour '
   + '| reach=normal | proof=shown | the flag is ignored | ran the cli: no effect\n'
   + 'F01 | feature.txt:2 | origin=diff | dup=none | card=none | kind=upkeep '
-  + '| reach=- | proof=shown | a duplicated helper | feature.txt:2\nFINDINGS 2\n';
+  + '| reach=- | proof=shown | a duplicated helper | feature.txt:2\n'
+  + 'RAN | node feature.js | exit 1, the flag is ignored\nFINDINGS 2\n';
 const COLLIDING_FOLLOWUP = 'MAJOR R01 fixed | the flag now works\n'
   + 'F01 | feature.txt:3 | origin=diff | dup=none | card=none | kind=upkeep '
   + '| reach=- | proof=shown | another duplicated helper | feature.txt:3\nFINDINGS 1\n';
