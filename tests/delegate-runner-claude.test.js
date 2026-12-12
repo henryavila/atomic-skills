@@ -114,6 +114,27 @@ describe('delegate.py Claude fallback reviewer', () => {
     return ['run', '--id', 'C1', '--task', 'claude review', '--role', 'review', '--profile', 'claude-review',
       '--cwd', repoDir, '--card', reviewCardPath, '--out', outDir, '--confirmed', ...extra];
   }
+  // The sandbox settings travel as one JSON argv element after --settings.
+  function claudeSettings(argv) {
+    const index = argv.indexOf('--settings');
+    assert.ok(index > 0, 'the Claude argv carries --settings');
+    return JSON.parse(argv[index + 1]);
+  }
+  // The one directory the sandboxed Bash may write, as the fake child received
+  // it; the tests compare it with the child's own TMPDIR so the two cannot
+  // drift apart.
+  function sandboxAllowWrite() {
+    return claudeSettings(JSON.parse(readFileSync(argvFile, 'utf8'))).sandbox.filesystem.allowWrite;
+  }
+  // Every run gets its own scratch directory; replace it so two runs compare.
+  function withScratchPlaceholder(argv) {
+    const index = argv.indexOf('--settings');
+    const settings = JSON.parse(argv[index + 1]);
+    const scratch = settings.sandbox.filesystem.allowWrite[0];
+    const copy = [...argv];
+    copy[index + 1] = copy[index + 1].split(scratch).join('<scratch>');
+    return copy;
+  }
   function pipelineArgs(extra = []) {
     return ['pipeline', '--id', 'P1', '--task', 'fallback case', '--role', 'implement',
       '--cwd', repoDir, '--card', cardPath, '--route', 'flash', '--gate', 'true',
@@ -183,14 +204,32 @@ spec.loader.exec_module(d)
     assert.equal(logLength(), 0);
   });
 
-  it('builds the read-only Claude argv, sends the prompt on stdin and records the access', () => {
+  it('builds the sandboxed Claude argv, sends the prompt on stdin and records the access', () => {
     const range = commitFeature();
     const res = runDelegate(reviewArgs(['--diff-range', range, '--allow-claude-review', '--author-family', 'deepseek']), env());
     assert.equal(res.status, 0, res.stderr);
     const argv = JSON.parse(readFileSync(argvFile, 'utf8'));
-    assert.deepEqual(argv.slice(1), ['--safe-mode', '-p', '--setting-sources', '', '--model', 'claude-sonnet-5-5', '--effort', 'high',
-      '--tools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk', '--no-session-persistence',
-      '--disable-slash-commands', '--output-format', 'text']);
+    const worktree = realpathSync(repoDir);
+    assert.deepEqual(argv.slice(1, 9), ['--safe-mode', '-p', '--setting-sources', '', '--model',
+      'claude-sonnet-5-5', '--effort', 'high']);
+    assert.equal(argv[argv.indexOf('--tools') + 1], 'Read,Grep,Glob,Bash');
+    assert.equal(argv[argv.indexOf('--permission-mode') + 1], 'dontAsk');
+    const addDirs = argv.flatMap((arg, i) => (arg === '--add-dir' ? [argv[i + 1]] : []));
+    assert.equal(addDirs[0], worktree);
+    assert.deepEqual(addDirs.slice(1), [realpathSync(join(repoDir, '.git')),
+      join(atomicHome, 'delegate', 'cards'), join(atomicHome, 'delegate', 'out'), realpathSync(outDir)]);
+    assert.deepEqual(argv.slice(-4), ['--no-session-persistence', '--disable-slash-commands',
+      '--output-format', 'text']);
+    const settings = claudeSettings(argv);
+    assert.equal(settings.sandbox.enabled, true);
+    assert.equal(settings.sandbox.autoAllowBashIfSandboxed, true);
+    assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
+    assert.equal(settings.sandbox.failIfUnavailable, true);
+    assert.deepEqual(settings.sandbox.network, { allowedDomains: [], strictAllowlist: true });
+    assert.equal(settings.sandbox.filesystem.allowWrite.length, 1);
+    assert.match(settings.sandbox.filesystem.allowWrite[0], /claude-scratch-/);
+    assert.deepEqual(settings.sandbox.filesystem.denyWrite, [worktree, realpathSync(join(repoDir, '.git'))]);
+    assert.deepEqual(settings.permissions, { allow: ['Bash'] });
     for (const flag of FORBIDDEN) assert.equal(argv.includes(flag), false, flag);
     const stdin = readFileSync(stdinFile, 'utf8');
     assert.match(stdin, /Review CARD-1/);
@@ -204,14 +243,52 @@ spec.loader.exec_module(d)
     assert.equal(rec.author_family, 'deepseek');
     assert.equal(rec.access.network, false);
     assert.equal(rec.access.git_write, false);
-    assert.ok(rec.access.limits.some(limit => /Read, Grep and Glob/.test(limit)));
-    // --access strict gives the same argv: there is nothing left to remove.
+    assert.deepEqual(rec.access.limits, [
+      "claude runs Bash inside Claude Code's sandbox: it writes only its TMPDIR (<scratch>/claude-<uid> for a scratch of at most 33 characters, otherwise /tmp/claude-<uid>) and the scratch, reaches no network host and cannot write the worktree or the git directory",
+      'the Read, Grep and Glob tools run outside the sandbox and cannot write; review_wrote still checks the tree',
+    ]);
+    assert.deepEqual(rec.access.extra_read, [realpathSync(join(repoDir, '.git')),
+      join(atomicHome, 'delegate', 'cards'), join(atomicHome, 'delegate', 'out'), realpathSync(outDir)]);
+    // --access strict gives the same policy: there is nothing left to remove.
     const strict = runDelegate(reviewArgs(['--diff-range', range, '--allow-claude-review', '--author-family', 'openai',
       '--access', 'strict', '--attempt', '2']), env({ DELEGATE_CLAUDE_MODEL: 'claude-opus-5-5' }));
     assert.equal(strict.status, 0, strict.stderr);
     const strictArgv = JSON.parse(readFileSync(argvFile, 'utf8'));
-    assert.deepEqual(strictArgv.slice(1), argv.slice(1).map(a => a === 'claude-sonnet-5-5' ? 'claude-opus-5-5' : a));
+    assert.deepEqual(withScratchPlaceholder(strictArgv).slice(1),
+      withScratchPlaceholder(argv).slice(1).map(a => a === 'claude-sonnet-5-5' ? 'claude-opus-5-5' : a));
     assert.equal(readLogRecords(atomicHome).at(-1).access.mode, 'strict');
+  });
+
+  it('the Claude child starts in its scratch directory, which is its TMPDIR and CLAUDE_CODE_TMPDIR and is gone after the run', () => {
+    const range = commitFeature();
+    const seenFile = join(root, 'child-cwd-tmpdir.json');
+    const res = runDelegate(reviewArgs(['--diff-range', range, '--allow-claude-review', '--author-family', 'deepseek']),
+      env({ FAKE_CWD_TMPDIR_FILE: seenFile }));
+    assert.equal(res.status, 0, res.stderr);
+    const seen = JSON.parse(readFileSync(seenFile, 'utf8'));
+    assert.equal(seen.cwd, seen.tmpdir, 'the child working directory is its TMPDIR');
+    assert.equal(seen.claude_code_tmpdir, seen.tmpdir, 'CLAUDE_CODE_TMPDIR is the same scratch path');
+    assert.deepEqual(sandboxAllowWrite(), [seen.tmpdir],
+      'the sandbox allowWrite is the child TMPDIR');
+    assert.match(seen.cwd, /claude-scratch-/);
+    assert.equal(dirname(seen.cwd), realpathSync(outDir), 'the scratch directory lives under --out');
+    assert.notEqual(seen.cwd, realpathSync(repoDir), 'the child does not start in the worktree');
+    assert.equal(existsSync(seen.cwd), false, 'the scratch directory is removed after the run');
+    assert.equal(existsSync(join(repoDir, '.claude')), false, 'the run creates .claude in the scratch, not the worktree');
+  });
+
+  it('a CLAUDE_CODE_TMPDIR in the runner environment is replaced by the scratch for the child', () => {
+    const range = commitFeature();
+    const seenFile = join(root, 'child-cwd-tmpdir.json');
+    const res = runDelegate(reviewArgs(['--diff-range', range, '--allow-claude-review', '--author-family', 'deepseek']),
+      env({ FAKE_CWD_TMPDIR_FILE: seenFile, CLAUDE_CODE_TMPDIR: '/somewhere/else' }));
+    assert.equal(res.status, 0, res.stderr);
+    const seen = JSON.parse(readFileSync(seenFile, 'utf8'));
+    assert.match(seen.claude_code_tmpdir, /claude-scratch-/);
+    assert.equal(seen.claude_code_tmpdir, seen.tmpdir, 'the child gets the scratch, never the runner environment value');
+    assert.deepEqual(sandboxAllowWrite(), [seen.tmpdir],
+      'the sandbox allowWrite is the scratch, not the runner environment value');
+    assert.notEqual(seen.claude_code_tmpdir, '/somewhere/else');
   });
 
   it('a Claude session limit printed with exit 0 is a provider limit with its reset time', () => {
@@ -285,6 +362,18 @@ print(json.dumps(d.child_environment("codex", env, {"PWD": "/policy", "OLDPWD": 
       assert.equal(child.OLDPWD, '/policy-before',
         `${executor}: the policy env may name OLDPWD after the pop`);
     }
+  });
+
+  it('the policy env is applied after the CLAUDE* removal, so CLAUDE_CODE_TMPDIR reaches the child', () => {
+    const parsed = pythonHarness(`
+import json
+env = {"PATH": "/bin", "CLAUDE_CODE_TMPDIR": "/somewhere/else"}
+print(json.dumps(d.child_environment("claude", env, {"CLAUDE_CODE_TMPDIR": "/scratch"}, "/worktree"), sort_keys=True))
+`);
+    assert.equal(parsed.status, 0, parsed.stderr);
+    const child = JSON.parse(parsed.stdout);
+    assert.equal(child.CLAUDE_CODE_TMPDIR, '/scratch',
+      'the policy env wins after the inherited CLAUDE* variables are removed');
   });
 
   it('a Claude that is not logged in fails with the command that fixes it', () => {

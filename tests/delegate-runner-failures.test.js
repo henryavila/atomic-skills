@@ -533,9 +533,10 @@ spec.loader.exec_module(d)
       assert.equal(res.status, 1, `${profile}: ${res.stderr}`);
       const rec = readLogRecords(atomicHome).at(-1);
       assert.equal(rec.failure, 'review_wrote', profile);
-      assert.equal(rec.access.git_write, profile === 'flash-review', profile);
+      assert.equal(rec.access.git_write, false, profile);
+      assert.equal(rec.access.network, false, profile);
       if (profile === 'flash-review') {
-        assert.ok(rec.access.limits.some(limit => /reviewer can still write through the shell/.test(limit)));
+        assert.ok(rec.access.limits.some(limit => /reviewer's shell rules deny git write commands/.test(limit)));
       }
     }
   });

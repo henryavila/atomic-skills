@@ -322,7 +322,8 @@ spec.loader.exec_module(d)
     ]);
     assert.equal(lines.filter((line) => line.startsWith('  ')).length, 24);
     assert.match(res.stdout, /network=yes \| git_write=yes/);
-    assert.match(res.stdout, /network=yes \| git_write=no/);
+    assert.match(res.stdout, /network=no \| git_write=no/);
+    assert.doesNotMatch(res.stdout, /network=yes \| git_write=no/);
     assert.match(res.stdout, /limits=/);
   });
 
