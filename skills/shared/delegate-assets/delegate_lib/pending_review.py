@@ -239,7 +239,7 @@ def pending_fix(ctx):
 def pending_summary(ctx, c):
     """Print and write the summary of a finished pending review; return its path."""
     outcome = c["outcome"]
-    lines = [f"# Pipeline {ctx.task_id}: {ctx.task} — {outcome}", *final_lines(c, ctx.fix),
+    lines = [f"# Pipeline {ctx.task_id}: {ctx.task} — {outcome}", *final_lines(c, ctx.fix, ctx.error),
              f"- committed: {ctx.base}..{ctx.head}; review finished after a pending review"]
     if outcome == "review_pending":
         lines.append(f"- still pending: {first_reviewer_back(ctx.executor_family, ctx.p['review_route'], availability())}")

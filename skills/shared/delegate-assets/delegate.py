@@ -295,6 +295,12 @@ def add_pipeline_parser(sub):
     pipe.add_argument("--review-attach", action="append", default=[])
     pipe.add_argument("--diff-exclude", action="append", default=[], type=diff_exclude_arg, metavar="PATHSPEC",
                       help="leave this git pathspec out of every review diff of the pipeline (repeatable)")
+    pipe.add_argument("--files", action="append", default=[], metavar="PATTERN",
+                      help="a file the card may change (repeatable); when given, every changed file must "
+                           "match one of these patterns or the pipeline ends scope_violation before the gate")
+    pipe.add_argument("--forbidden-path", action="append", default=[], metavar="PATTERN",
+                      help="a file the card must not change (repeatable); a changed file that matches "
+                           "one ends the pipeline scope_violation even when it also matches --files")
     pipe.add_argument("--timeout", type=duration_arg, default=DEFAULT_TIMEOUT_S,
                       help="cap on each executor run, default 240m; the gate has --gate-timeout (seconds, or a number with a unit: 300, 300s, 90m, 2h)")
     pipe.add_argument("--gate-timeout", type=duration_arg, default=DEFAULT_GATE_TIMEOUT_S,

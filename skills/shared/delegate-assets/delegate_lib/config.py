@@ -423,4 +423,5 @@ NOT_CLOSED = {
     "gate_failed": ("not fixed", "the gate failed after the fix"),
     "not_reviewed": ("not verified", "no follow-up review read the fix"),
     "reviewed": ("not answered", "the follow-up review did not answer it"),
+    "scope_violation": ("not verified", "the fix round changed a file outside the card"),
 }

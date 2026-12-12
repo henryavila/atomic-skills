@@ -194,7 +194,9 @@ def conclude(outcome, first, fix):
         counts["major"] = len(open_majors)
         if outcome == "reviewed":
             outcome = {"gate_failed": "gate_failed", "fix_failed": "fix_failed", "paused": "paused",
-                       "stopped": "fix_failed"}.get(state) or ("open_majors" if open_majors else "fixed")
+                       "stopped": "fix_failed",
+                       "scope_violation": "scope_violation"}.get(state) or (
+                "open_majors" if open_majors else "fixed")
     left, findings_left = left_findings(reviews, open_majors)
     if outcome in ("reviewed", "fixed", "open_majors"):
         final = "delivered_with_findings" if open_majors or counts["medium"] or counts["minor"] else "clean"
@@ -214,7 +216,7 @@ def conclude(outcome, first, fix):
             "deviation": deviation}
 
 
-def final_lines(c, fix):
+def final_lines(c, fix, error=""):
     """The first lines of a summary: the final state, the majors still open,
     and the mediums and minors left for the batch's cleanup card."""
     final, counts = c["final"], c["counts"]
@@ -239,6 +241,8 @@ def final_lines(c, fix):
     else:
         text = f"not delivered ({c['outcome']})"
     lines = [f"- final: {text}"]
+    if c["outcome"] == "scope_violation":
+        lines.append(f"- scope: {error or (fix or {}).get('error') or ''}")
     for m in c["open_majors"][:10]:
         said = m["line"]
         repeated = f"major | {m['id']} | {m['location']} | "

@@ -18,7 +18,7 @@ from delegate_lib.failures import (
     attempt_failure, check_claude_login,
 )
 from delegate_lib.fix_round import (
-    GateSpec, StepRequest, run_gate, runner_commit,
+    GateSpec, StepRequest, run_gate, runner_commit, scope_error,
 )
 from delegate_lib.local_run import (
     execute_run,
@@ -37,6 +37,9 @@ from delegate_lib.review_routes import (
 )
 from delegate_lib.slots import (
     SlotTimeoutError, check_paused, exception_reason,
+)
+from delegate_lib.scope import (
+    scope_violations,
 )
 
 
@@ -119,6 +122,8 @@ class PipelineState:
     review_passes: object = None
     review_second_line: str = ""
     fix: object = None
+    # What the card's file rules saw, when `--files` or `--forbidden-path` was given.
+    scope: object = None
     # The workstream card this run comes from, when `--workstream` named one.
     ws: object = None
     run_token: object = None
@@ -317,6 +322,17 @@ def run_pipeline_commit(st):
         st.commit_result = "no_changes"
         st.outcome = "no_changes"
     st.commit_duration_s = round(time.monotonic() - commit_t0)
+
+
+def run_pipeline_scope(st):
+    """Refuse a run whose changed files leave the card's file rules."""
+    st.step = "scope"
+    if not (st.a.files or st.a.forbidden_path):
+        return
+    st.scope = scope_violations(st.cwd, st.base_commit, st.a.files, st.a.forbidden_path)
+    if st.scope["outside"] or st.scope["forbidden"]:
+        st.outcome = "scope_violation"
+        st.error = scope_error(st.scope)
 
 
 def run_pipeline_gate(st):

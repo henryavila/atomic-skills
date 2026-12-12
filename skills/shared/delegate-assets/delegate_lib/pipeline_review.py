@@ -26,7 +26,7 @@ from delegate_lib.fix_round import (
 from delegate_lib.pipeline import (
     VerdictInput, build_pipeline_state, cooling_until, pipeline_attempt, pipeline_pending_file,
     pipeline_verdict, review_exhausted_error, run_pipeline_commit, run_pipeline_executor,
-    run_pipeline_gate,
+    run_pipeline_gate, run_pipeline_scope,
 )
 from delegate_lib.review_routes import (
     first_reviewer_back,
@@ -37,6 +37,9 @@ from delegate_lib.review_summary import (
 )
 from delegate_lib.severity_data import (
     COUNTED,
+)
+from delegate_lib.scope import (
+    scope_violations,
 )
 from delegate_lib.slots import (
     PausedError, check_paused, exception_reason, process_identity,
@@ -173,7 +176,8 @@ def pipeline_fix_round(st):
                                   executor_profile=st.executor_profile, gate=st.a.gate,
                                   gate_timeout=st.a.gate_timeout, review_route=st.review_route,
                                   first=st.review, first_reviewer=st.reviewer_profile,
-                                  project=st.project))
+                                  project=st.project, base=st.base_commit,
+                                  files=st.a.files, forbidden_path=st.a.forbidden_path))
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         st.fix.update(state="paused" if isinstance(exc, PausedError) else "stopped",
                       error=exception_reason(exc))
@@ -237,7 +241,7 @@ def pipeline_summary(st, c, head):
     details = st.attempt_root / "steps.json"
     details.write_text(json.dumps(st.attempts, ensure_ascii=False, indent=2))
     outcome = c["outcome"]
-    lines = [f"# Pipeline {st.task_id}: {st.task} — {outcome}", *final_lines(c, st.fix),
+    lines = [f"# Pipeline {st.task_id}: {st.task} — {outcome}", *final_lines(c, st.fix, st.error),
              f"- committed: {st.base_commit}..{head}; dirty: {bool(tree_snapshot(st.cwd)[1])}",
              f"- commit: {st.commit_result} | {st.commit_duration_s}s" +
              (f" | log: {st.commit_log}" if st.commit_log.is_file() else "")]
@@ -305,6 +309,10 @@ def pipeline_record(st, c, head, summary_file):
         "review_class": getattr(st.a, "review_class", "logic"),
         "risk": getattr(st.a, "risk", "normal"),
     }
+    if st.a.files or st.a.forbidden_path:
+        seen = scope_violations(st.cwd, st.base_commit, st.a.files, st.a.forbidden_path)
+        rec["scope"] = {"files": list(st.a.files), "forbidden_paths": list(st.a.forbidden_path),
+                        "outside": seen["outside"], "forbidden": seen["forbidden"]}
     if st.review:
         rec.update(review_pipeline_fields(st.review))
     if st.fix:
@@ -376,13 +384,15 @@ def run_pipeline_steps(st):
             run_pipeline_commit(st)
             if st.outcome is None:
                 _step_done(st, "commit")
-                run_pipeline_gate(st)
-                # The gate ran even when its exit is the failure this step records.
-                _step_done(st, "gate")
+                run_pipeline_scope(st)
                 if st.outcome is None:
-                    run_pipeline_review(st)
-                    if st.outcome == "reviewed":
-                        _step_done(st, "review")
+                    run_pipeline_gate(st)
+                    # The gate ran even when its exit is the failure this step records.
+                    _step_done(st, "gate")
+                    if st.outcome is None:
+                        run_pipeline_review(st)
+                        if st.outcome == "reviewed":
+                            _step_done(st, "review")
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         st.error = exception_reason(exc)
         st.outcome = "paused" if isinstance(exc, PausedError) else (

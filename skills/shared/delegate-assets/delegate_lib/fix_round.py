@@ -28,6 +28,9 @@ from delegate_lib.model_policy import (
 from delegate_lib.process import (
     stop_process, wait_for_exit,
 )
+from delegate_lib.scope import (
+    scope_violations,
+)
 from delegate_lib.slots import (
     check_paused,
 )
@@ -71,6 +74,17 @@ def run_gate(spec, result):
             finally:
                 result["duration_s"] = round(time.monotonic() - t0)
     return result
+
+
+def scope_error(result):
+    """The one-line reason a scope check ends a pipeline or a fix round."""
+    parts = []
+    for key, label in (("outside", "files outside the card"),
+                       ("forbidden", "forbidden files changed")):
+        names = result.get(key) or []
+        if names:
+            parts.append(f"{label}: " + ", ".join(names[:10]) + (", …" if len(names) > 10 else ""))
+    return "; ".join(parts)
 
 
 def observed_gate(gate):
@@ -184,6 +198,10 @@ class FixRoundRequest:
     first: dict
     first_reviewer: str
     project: object = None
+    # The card's file rules and the task's base commit: None leaves the check off.
+    base: object = None
+    files: object = None
+    forbidden_path: object = None
 
 
 @dataclasses.dataclass
@@ -210,6 +228,8 @@ def fix_round(fix, run_step, request):
     if rec is None:
         return fix
     if _fix_commit(fix, request, rec):
+        return fix
+    if _fix_scope(fix, request):
         return fix
     if _fix_gate(fix, request):
         return fix
@@ -278,6 +298,24 @@ def _fix_commit(fix, request, rec):
         fix["note"] = (f"the fix run ended {rec['failure']} after committing; "
                        "the gate and the follow-up review judge its commits")
     return False
+
+
+def _fix_scope(fix, request):
+    """End the round when the task's commits leave the card's files.
+
+    The check reads the whole task (`<base commit>..HEAD`), not only the fix
+    commits: a file the card may not touch is a violation wherever it changed.
+    """
+    fix["stage"] = "scope"
+    if not (request.files or request.forbidden_path):
+        return False
+    if not request.base:
+        return False
+    result = scope_violations(request.cwd, request.base, request.files, request.forbidden_path)
+    if not result["outside"] and not result["forbidden"]:
+        return False
+    fix.update(state="scope_violation", error=scope_error(result))
+    return True
 
 
 def _fix_gate(fix, request):
