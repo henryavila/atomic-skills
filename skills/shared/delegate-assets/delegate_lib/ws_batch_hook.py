@@ -25,7 +25,7 @@ from delegate_lib.ws_batch import (
 from delegate_lib.ws_items import fold_events
 from delegate_lib.ws_store import read_events, read_runs, workstream_folder
 
-RESTART_HINT = "/leva"
+RESTART_HINT = "/leva (atomic-skills:batch)"
 
 
 def notices_file(session):
