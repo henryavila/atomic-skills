@@ -31,7 +31,7 @@ merged itself. A `dup` that names this finding, names an id that is not in the
 answer, or goes round in a circle (`F01` → `F02` → `F01`) merges nothing: each
 of those findings is classified by its other answers.
 
-### 3. `card` — `none` or a quote
+### 3. `card` — `none`, `against-source` or a quote
 
 Quote, in at most 15 words copied from the task card the author received, the
 requirement that is not delivered. Only these count: a numbered item of what
@@ -40,6 +40,8 @@ check". These never count, answer `none`: a requirement you infer from the
 goal or the title; a reviewer's checklist ("look for", "verify", "check
 that"); a card you were not given. A file touched outside the card's list
 counts only when the card says "only" or "do not" about it.
+
+`against-source`: the code does what the card asks, and that requirement contradicts the source the card itself names as the authority (an approved design board, a specification, a plan). Put both quotes in the finding's text: the card's words and the source's. This answer comes before a quote: when it applies, do not answer with a quote.
 
 ### 4. `kind` — the first of these that applies
 
@@ -77,12 +79,10 @@ What the card says about the case does not change this answer.
 
 ### 6. `proof` — `shown` or `none`
 
-- `shown`: the finding states what was observed when something was run (the
-  input and the result), or it names the `file:line` where the defect is and
-  says what that code does.
-- `none`: the finding says "may", "could", "probably", "I did not confirm" or
-  "not tested" about the defect itself, or it names no line and no observed
-  result.
+- `shown`: the finding gives a command you ran (a test, a script, a git command) and the output that shows the defect. Naming the `file:line` and saying what the code does is reading, not proof.
+- `none`: anything else, including a finding that names the line and explains the code without having run anything, and a finding that says "may", "could", "probably", "I did not confirm" or "not tested".
+
+When you report `RAN none`, or no `RAN` line, the runner reads every `proof=shown` of your answer as `proof=none`.
 
 ## How the severity is computed
 
@@ -92,6 +92,7 @@ The runner applies the first row that matches.
 |---|---|
 | `origin=base` | pre-existing, not counted |
 | `dup` is another finding | merged into it, not counted |
+| `card=against-source` | `medium` |
 | `proof=none` and the row below gives `major` | `medium` |
 | `card` is a quote | `major` |
 | `access` or `data`, `reach=normal` or `reach=edge` | `major` |

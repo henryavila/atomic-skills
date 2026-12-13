@@ -10,7 +10,7 @@ CATALOG_FILE = HOME / "delegate" / "agy-models.json"
 # The header the CLI prints before the `id<TAB>label` lines.
 CATALOG_HEADER = "fetching available models"
 # One answer per process: a command resolves every profile against the same list.
-_ANSWER = {}
+_ANSWER: dict[str, list[str] | None] = {}
 
 
 def catalog_ttl():

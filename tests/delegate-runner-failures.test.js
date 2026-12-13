@@ -341,18 +341,31 @@ spec.loader.exec_module(d)
       ], baseEnv);
       assert.equal(res.status, 2, res.stderr);
       assert.equal(res.stderr.trim().split('\n').length, 1, res.stderr);
-      assert.match(res.stderr, /OpenCode runs only opencode-go\/deepseek-v4\.1-flash and opencode-go\/muse-spark-1\.3-contributor; use codex or agy for another model/);
+      assert.match(res.stderr, /OpenCode runs only opencode-go\/deepseek-v4\.1-flash, opencode-go\/hy4-flash, opencode-go\/subq-savant-1\.4-free and opencode-go\/muse-spark-1\.3-contributor; use codex or agy for another model/);
       assert.throws(() => readFileSync(argvFile), { code: 'ENOENT' });
       assert.throws(() => readFileSync(join(atomicHome, 'delegate', 'runs.jsonl')), { code: 'ENOENT' });
     });
   }
 
+  it('run --profile hy4-flash --model opencode-go/hy4 is refused before launch', () => {
+    const res = runDelegate([
+      'run', '--id', 'T-REFUSED-HY4', '--task', 'refused model override',
+      '--role', 'implement', '--profile', 'hy4-flash', '--model', 'opencode-go/hy4',
+      '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
+    ], baseEnv);
+    assert.equal(res.status, 2, res.stderr);
+    assert.match(res.stderr,
+      /OpenCode runs only opencode-go\/deepseek-v4\.1-flash, opencode-go\/hy4-flash, opencode-go\/subq-savant-1\.4-free and opencode-go\/muse-spark-1\.3-contributor; use codex or agy for another model/);
+    assert.throws(() => readFileSync(argvFile), { code: 'ENOENT' });
+    assert.throws(() => readFileSync(join(atomicHome, 'delegate', 'runs.jsonl')), { code: 'ENOENT' });
+  });
+
   // Muse Spark is the second OpenCode model: the executor during DeepSeek peak
   // hours and a reviewer of DeepSeek work.
   for (const [label, args, expectedRole] of [
-    ['--role implement --profile muse', ['--role', 'implement', '--profile', 'muse'], 'implement'],
-    ['--role review --profile muse', ['--role', 'review', '--profile', 'muse'], 'review'],
-    ['--role review --profile muse-review', ['--role', 'review', '--profile', 'muse-review'], 'review'],
+    ['--role implement --profile muse', ['--role', 'implement', '--profile', 'muse', '--allow-muse'], 'implement'],
+    ['--role review --profile muse', ['--role', 'review', '--profile', 'muse', '--allow-muse'], 'review'],
+    ['--role review --profile muse-review', ['--role', 'review', '--profile', 'muse-review', '--allow-muse'], 'review'],
   ]) {
     it(`run ${label} launches OpenCode with the Muse Spark model`, () => {
       const res = runDelegate([
@@ -389,11 +402,23 @@ spec.loader.exec_module(d)
     });
   }
 
+  it('DELEGATE_OPENCODE_MODEL=opencode-go/hy4-flash cannot move the flash profile off Flash', () => {
+    const res = runDelegate([
+      'run', '--id', 'T-ENV-HY4', '--task', 'environment model override',
+      '--role', 'implement', '--profile', 'flash',
+      '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
+    ], { ...baseEnv, DELEGATE_OPENCODE_MODEL: 'opencode-go/hy4-flash' });
+    assert.equal(res.status, 2, res.stderr);
+    assert.match(res.stderr, /OpenCode runs only/);
+    assert.throws(() => readFileSync(argvFile), { code: 'ENOENT' });
+    assert.throws(() => readFileSync(join(atomicHome, 'delegate', 'runs.jsonl')), { code: 'ENOENT' });
+  });
+
   for (const override of ['opencode-go/muse-spark-1.3-contributor', 'opencode-go/hy4']) {
     it(`DELEGATE_OPENCODE_MODEL=${override} leaves the muse profile on its own model`, () => {
       const res = runDelegate([
         'run', '--id', 'T-ENV-MUSE-OK', '--task', 'environment model override',
-        '--role', 'implement', '--profile', 'muse',
+        '--role', 'implement', '--profile', 'muse', '--allow-muse',
         '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
       ], { ...baseEnv, DELEGATE_OPENCODE_MODEL: override });
       assert.equal(res.status, 0, res.stderr);
@@ -402,13 +427,29 @@ spec.loader.exec_module(d)
     });
   }
 
+  for (const [profile, model] of [['hy4-flash', 'opencode-go/hy4-flash'],
+    ['savant', 'opencode-go/subq-savant-1.4-free']]) {
+    it(`DELEGATE_OPENCODE_MODEL leaves the ${profile} profile on its own model`, () => {
+      const res = runDelegate([
+        'run', '--id', 'T-ENV-OWN', '--task', 'environment model override',
+        '--role', 'implement', '--profile', profile,
+        '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
+      ], { ...baseEnv, DELEGATE_OPENCODE_MODEL: 'opencode-go/hy4' });
+      assert.equal(res.status, 0, res.stderr);
+      const argv = JSON.parse(readFileSync(argvFile, 'utf8'));
+      assert.equal(argv[argv.indexOf('-m') + 1], model);
+    });
+  }
+
   // The reviewer is never of the family that wrote the code, in a standalone run too.
   for (const [label, args] of [
-    ['muse-review of meta work', ['--profile', 'muse-review', '--author-family', 'meta']],
-    ['muse of meta work', ['--profile', 'muse', '--author-family', 'meta']],
+    ['muse-review of meta work', ['--profile', 'muse-review', '--allow-muse', '--author-family', 'meta']],
+    ['muse of meta work', ['--profile', 'muse', '--allow-muse', '--author-family', 'meta']],
     ['flash-review of deepseek work', ['--profile', 'flash-review', '--author-family', 'deepseek']],
+    ['hy4-flash-review of tencent work', ['--profile', 'hy4-flash-review', '--author-family', 'tencent']],
+    ['savant-review of subquadratic work', ['--profile', 'savant-review', '--author-family', 'subquadratic']],
     ['raw opencode Muse of meta work',
-      ['--executor', 'opencode', '--model', 'opencode-go/muse-spark-1.3-contributor', '--author-family', 'meta']],
+      ['--executor', 'opencode', '--model', 'opencode-go/muse-spark-1.3-contributor', '--allow-muse', '--author-family', 'meta']],
     ['codex-review of openai work', ['--profile', 'codex-review', '--author-family', 'openai']],
   ]) {
     it(`run --role review refuses ${label} before launch`, () => {
@@ -430,7 +471,7 @@ spec.loader.exec_module(d)
     it(`run --role review refuses ${label} under a Muse DELEGATE_OPENCODE_MODEL`, () => {
       const res = runDelegate([
         'run', '--id', 'T-SAME-FAMILY-ENV', '--task', label, '--role', 'review',
-        '--executor', 'opencode', '--model', model, '--author-family', family,
+        '--executor', 'opencode', '--model', model, '--author-family', family, '--allow-muse',
         '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
       ], { ...baseEnv, DELEGATE_OPENCODE_MODEL: 'opencode-go/muse-spark-1.3-contributor' });
       assert.equal(res.status, 2, res.stderr);
@@ -442,10 +483,21 @@ spec.loader.exec_module(d)
   it('run --role review --profile muse-review accepts deepseek work', () => {
     const res = runDelegate([
       'run', '--id', 'T-MUSE-DEEPSEEK', '--task', 'muse reviews deepseek', '--role', 'review',
-      '--profile', 'muse-review', '--author-family', 'deepseek',
+      '--profile', 'muse-review', '--allow-muse', '--author-family', 'deepseek',
       '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
     ], baseEnv);
     assert.equal(res.status, 0, res.stderr);
+  });
+
+  it('run --role review --profile hy4-flash-review accepts deepseek work', () => {
+    const res = runDelegate([
+      'run', '--id', 'T-HY4-DEEPSEEK', '--task', 'hy4 reviews deepseek', '--role', 'review',
+      '--profile', 'hy4-flash-review', '--author-family', 'deepseek',
+      '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
+    ], baseEnv);
+    assert.equal(res.status, 0, res.stderr);
+    const argv = JSON.parse(readFileSync(argvFile, 'utf8'));
+    assert.equal(argv[argv.indexOf('-m') + 1], 'opencode-go/hy4-flash');
   });
 
   it('run with raw opencode kimi-k3 is refused before launch', () => {
@@ -467,7 +519,7 @@ spec.loader.exec_module(d)
       ], { ...baseEnv, DELEGATE_OPENCODE_MODEL: 'opencode-go/hy4' });
       assert.equal(res.status, 2, res.stderr);
       assert.equal(res.stderr.trim().split('\n').length, 1, res.stderr);
-      assert.match(res.stderr, /OpenCode runs only opencode-go\/deepseek-v4\.1-flash and opencode-go\/muse-spark-1\.3-contributor; use codex or agy/);
+      assert.match(res.stderr, /OpenCode runs only opencode-go\/deepseek-v4\.1-flash, opencode-go\/hy4-flash, opencode-go\/subq-savant-1\.4-free and opencode-go\/muse-spark-1\.3-contributor; use codex or agy/);
       assert.throws(() => readFileSync(argvFile), { code: 'ENOENT' });
       assert.throws(() => readFileSync(join(atomicHome, 'delegate', 'runs.jsonl')), { code: 'ENOENT' });
     });
@@ -533,9 +585,10 @@ spec.loader.exec_module(d)
       assert.equal(res.status, 1, `${profile}: ${res.stderr}`);
       const rec = readLogRecords(atomicHome).at(-1);
       assert.equal(rec.failure, 'review_wrote', profile);
-      assert.equal(rec.access.git_write, profile === 'flash-review', profile);
+      assert.equal(rec.access.git_write, false, profile);
+      assert.equal(rec.access.network, false, profile);
       if (profile === 'flash-review') {
-        assert.ok(rec.access.limits.some(limit => /reviewer can still write through the shell/.test(limit)));
+        assert.ok(rec.access.limits.some(limit => /reviewer's shell rules deny git write commands/.test(limit)));
       }
     }
   });
@@ -1020,7 +1073,7 @@ for code, expected in ((-15, 15), (143, 15), (144, 16), (1, None), (128, None), 
       assert.notEqual(res.status, 0);
       assert.equal(res.stderr.trim().split('\n').length, 1, res.stderr);
       assert.match(res.stderr, new RegExp(`delegate: profile ${profile} was removed`));
-      assert.match(res.stderr, /valid profiles: flash, flash-review, codex, codex-review, agy, agy-review/);
+      assert.match(res.stderr, /valid profiles: flash, flash-review, hy4-flash, hy4-flash-review, savant, savant-review, codex, codex-review, agy, agy-review/);
       assert.throws(() => readFileSync(argvFile), { code: 'ENOENT' });
       assert.throws(() => readFileSync(join(atomicHome, 'delegate', 'runs.jsonl')), { code: 'ENOENT' });
     });

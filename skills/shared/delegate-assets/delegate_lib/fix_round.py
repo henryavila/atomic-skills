@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from pathlib import Path
 import dataclasses
 import subprocess
@@ -18,29 +19,52 @@ from delegate_lib.failures import (
 from delegate_lib.findings import (
     parse_review,
 )
+from delegate_lib.markers import (
+    GATES, tracked,
+)
 from delegate_lib.model_policy import (
     claude_last,
 )
 from delegate_lib.process import (
     stop_process, wait_for_exit,
 )
+from delegate_lib.scope import (
+    scope_violations,
+)
 from delegate_lib.slots import (
     check_paused,
 )
 
 
-def run_gate(command, cwd, timeout, log, result):
+@dataclasses.dataclass
+class GateSpec:
+    """One host gate: the command, where it runs, its cap and its log; with
+    `marker` (project, id) the gate shows in `status` and `watch` while it runs."""
+    command: str
+    cwd: str
+    timeout: float
+    log: object
+    marker: object = None
+
+
+def run_gate(spec, result):
     """Run the host gate in cwd with bash and no startup files, its output in
     `log`. `result` (ran, exit, timed_out, duration_s, log) is filled in as it
-    goes, so a stop signal still leaves what happened."""
+    goes, so a stop signal still leaves what happened. With `marker` (project,
+    id) the gate is visible to `status` and `watch` while it runs. On timeout the
+    gate's whole process group is killed, the children it started included."""
+    command, cwd, timeout, log, marker = spec.command, spec.cwd, spec.timeout, spec.log, spec.marker
     t0 = time.monotonic()
     result.update(ran=False, exit=None, timed_out=False, duration_s=0, log=str(log))
     with open(log, "w") as gf:
         result["ran"] = True
         process = subprocess.Popen(["bash", "--noprofile", "--norc", "-p", "-c", command], cwd=cwd,
                                    stdout=gf, stderr=subprocess.STDOUT, start_new_session=True)
+        project, task_id = marker or (None, None)
         try:
-            wait_for_exit(process, timeout)
+            with (tracked(GATES, project, task_id, gate_pid=process.pid, log=str(log), timeout_s=timeout)
+                  if marker else nullcontext()):
+                wait_for_exit(process, timeout)
         except subprocess.TimeoutExpired:
             result["timed_out"] = True
         finally:
@@ -50,6 +74,17 @@ def run_gate(command, cwd, timeout, log, result):
             finally:
                 result["duration_s"] = round(time.monotonic() - t0)
     return result
+
+
+def scope_error(result):
+    """The one-line reason a scope check ends a pipeline or a fix round."""
+    parts = []
+    for key, label in (("outside", "files outside the card"),
+                       ("forbidden", "forbidden files changed")):
+        names = result.get(key) or []
+        if names:
+            parts.append(f"{label}: " + ", ".join(names[:10]) + (", …" if len(names) > 10 else ""))
+    return "; ".join(parts)
 
 
 def observed_gate(gate):
@@ -82,7 +117,13 @@ def fix_card_text(task_id, task, majors):
              "`git stash`, `reset --hard`, `checkout --` or `clean`.",
              "", "## Major findings", ""]
     lines += [f"- {line}" for line in majors]
-    lines += ["", "## How to work", "",
+    lines += ["", "## Reproduce first", "",
+              "Before you change code for a finding, reproduce it: run the command its proof gives, or write "
+              "the test that shows the defect, and see it fail. If a finding does not reproduce, do not change "
+              "code for it, and write in your report one line `NOT REPRODUCED <id> | <the command you ran> | "
+              "<its output>`. The follow-up review then sees that finding unaddressed and leaves it open for "
+              "the operator.",
+              "", "## How to work", "",
               "For a change of behaviour, write the failing test first, then the code. Run the tests of the "
               "area you touch while you work and the project's full suite once at the end.",
               "",
@@ -162,6 +203,11 @@ class FixRoundRequest:
     review_route: list
     first: dict
     first_reviewer: str
+    project: object = None
+    # The card's file rules and the task's base commit: None leaves the check off.
+    base: object = None
+    files: object = None
+    forbidden_path: object = None
 
 
 @dataclasses.dataclass
@@ -188,6 +234,8 @@ def fix_round(fix, run_step, request):
     if rec is None:
         return fix
     if _fix_commit(fix, request, rec):
+        return fix
+    if _fix_scope(fix, request):
         return fix
     if _fix_gate(fix, request):
         return fix
@@ -263,13 +311,32 @@ def _fix_commit(fix, request, rec):
     return False
 
 
+def _fix_scope(fix, request):
+    """End the round when the task's commits leave the card's files.
+
+    The check reads the whole task (`<base commit>..HEAD`), not only the fix
+    commits: a file the card may not touch is a violation wherever it changed.
+    """
+    fix["stage"] = "scope"
+    if not (request.files or request.forbidden_path):
+        return False
+    if not request.base:
+        return False
+    result = scope_violations(request.cwd, request.base, request.files, request.forbidden_path)
+    if not result["outside"] and not result["forbidden"]:
+        return False
+    fix.update(state="scope_violation", error=scope_error(result))
+    return True
+
+
 def _fix_gate(fix, request):
     """Run the host gate over the fix commits; return True when the round stops."""
     fix["stage"] = "gate"
     check_paused()
     fix["gate"] = {}
-    run_gate(request.gate, request.cwd, request.gate_timeout,
-             request.out / f"{request.task_id}.fix-gate.log", fix["gate"])
+    run_gate(GateSpec(request.gate, request.cwd, request.gate_timeout,
+                      request.out / f"{request.task_id}.fix-gate.log",
+                      marker=(request.project, request.task_id)), fix["gate"])
     if fix["gate"]["exit"] != 0 or fix["gate"]["timed_out"]:
         fix.update(state="gate_failed",
                    error="gate timed out after the fix" if fix["gate"]["timed_out"]

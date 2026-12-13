@@ -1,4 +1,4 @@
-import dataclasses, json, os, re, subprocess, sys
+import dataclasses, json, os, re, secrets, subprocess, sys, tempfile
 from pathlib import Path
 
 from delegate_lib.config import (
@@ -7,6 +7,43 @@ from delegate_lib.config import (
 from delegate_lib.core import (
     find, git_common_dir, is_within, unique_paths,
 )
+
+
+# A review's shell rules deny the commands that write git state or open a
+# network connection. OpenCode applies the last matching rule, so the shell
+# allow comes first and these denies follow it. A shell can still write or
+# reach the network another way; `review_wrote` remains the second barrier.
+REVIEW_SHELL_DENY = (
+    "git commit*", "git push*", "git add*", "git rm*", "git mv*", "git reset*",
+    "git checkout*", "git switch*", "git restore*", "git merge*", "git rebase*",
+    "git cherry-pick*", "git revert*", "git am*", "git apply*", "git stash*",
+    "git tag*", "git branch*", "git worktree*", "git update-ref*", "git config*",
+    "git remote*", "git fetch*", "git pull*", "git clean*", "git gc*",
+    "curl*", "wget*", "ssh*", "scp*", "rsync*", "nc *",
+)
+REVIEW_LIMITS = (
+    "OpenCode has no sandbox: the reviewer's shell rules deny git write "
+    "commands and the usual network commands, but a shell can still write "
+    "or reach the network another way",
+    "review_wrote still checks the tree",
+)
+
+
+def _opencode_permission_rules(context):
+    """The role rules both OpenCode policies start from.
+
+    OpenCode applies the last matching rule, so the shell allow comes before
+    the review denies that follow it.
+    """
+    rules = [
+        {"action": "external_directory", "resource": "*", "effect": "deny"},
+        {"action": "read", "resource": "*", "effect": "allow"},
+        {"action": "shell", "resource": "*", "effect": "allow"},
+    ]
+    if context.review:
+        rules += [{"action": "shell", "resource": pattern, "effect": "deny"}
+                  for pattern in REVIEW_SHELL_DENY]
+    return rules
 
 
 @dataclasses.dataclass
@@ -35,20 +72,75 @@ class AccessContext:
     home_dirs: list
     extra_read: list
     git_common_limit: str
+    out_path: object = None
 
 
 def _claude_access(context):
-    # claude --help: "--tools <tools...> Specify the list of available tools
-    #   from the built-in set"; "--permission-mode <mode>" (choices include
-    #   "dontAsk"). With only the three read tools there is no shell, no
-    #   edit tool and no network to remove, so strict is the same policy.
-    return {"argv": ["--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk"], "env": {}, "access": {
+    # Verified on Claude Code 2.1.340:
+    # - `--settings <json>` is honoured together with `--setting-sources ""`
+    #   and `--safe-mode`: the run loads no settings file (so no apiKeyHelper
+    #   or endpoint applies) and still gets the settings below.
+    # - The keys are sandbox.enabled, sandbox.autoAllowBashIfSandboxed,
+    #   sandbox.allowUnsandboxedCommands, sandbox.failIfUnavailable,
+    #   sandbox.filesystem.allowWrite, sandbox.filesystem.denyWrite,
+    #   sandbox.network.allowedDomains and sandbox.network.strictAllowlist.
+    # - Network is blocked by default inside the sandbox.
+    # - The sandbox always lets a command write the process's working
+    #   directory and its TMPDIR, and that cannot be removed. Claude Code
+    #   keeps its own files under CLAUDE_CODE_TMPDIR (<dir>/claude-<uid>/,
+    #   <dir>/claude-host-<uid>/). The TMPDIR the sandboxed Bash sees is
+    #   <dir>/claude-<uid> only when <dir> is at most 33 characters long; from
+    #   34 characters on it is /tmp/claude-<uid> (measured on 2.1.340: 33 ->
+    #   <dir>/claude-<uid>, 34, 36, 42, 46, 50, 62, 72, 81 ->
+    #   /tmp/claude-<uid>). Either way the shell can write only there and in
+    #   the scratch. The runner therefore sets CLAUDE_CODE_TMPDIR (and TMPDIR)
+    #   to a per-run scratch directory, so Claude Code's own files stay in
+    #   that scratch and are removed with it. The scratch is a short name
+    #   (cs-<6 hex>) in the runner's own temporary directory ($TMPDIR), not
+    #   under --out: the user's $TMPDIR is where temporary files belong, and a
+    #   short $TMPDIR (21 characters for /Volumes/External/tmp) keeps the
+    #   whole path within 33 characters, so the shell's TMPDIR stays in the
+    #   scratch too instead of falling back to /tmp. The policy env lands after
+    #   child_environment removes the inherited CLAUDE* variables, so the
+    #   scratch reaches the child. The child starts in the scratch and the
+    #   worktree is added for reading with `--add-dir`.
+    # - Under `--permission-mode dontAsk` a command that looks like a write is
+    #   denied by the permission layer even with autoAllowBashIfSandboxed,
+    #   unless a `permissions.allow` rule allows `Bash`.
+    # - A run creates a `.claude/` folder in its working directory: with the
+    #   scratch as the working directory, that folder lands in the scratch,
+    #   not in the worktree.
+    # Policy and strict stay the same policy: strict only removes grants, and
+    # there is nothing here to remove.
+    scratch = str(Path(os.path.realpath(tempfile.gettempdir())) / f"cs-{secrets.token_hex(3)}")
+    deny_write = [context.cwd]
+    if context.common and context.common != context.cwd:
+        deny_write.append(context.common)
+    settings = {
+        "sandbox": {
+            "enabled": True, "autoAllowBashIfSandboxed": True,
+            "allowUnsandboxedCommands": False, "failIfUnavailable": True,
+            "filesystem": {"allowWrite": [scratch], "denyWrite": deny_write},
+            "network": {"allowedDomains": [], "strictAllowlist": True},
+        },
+        "permissions": {"allow": ["Bash"]},
+    }
+    argv = ["--tools", "Read,Grep,Glob,Bash", "--permission-mode", "dontAsk",
+            "--add-dir", context.cwd]
+    for path in context.extra_read:
+        if path != context.cwd:
+            argv += ["--add-dir", path]
+    argv += ["--settings", json.dumps(settings, separators=(",", ":"))]
+    return {"argv": argv, "env": {"TMPDIR": scratch, "CLAUDE_CODE_TMPDIR": scratch},
+            "scratch": scratch, "launch_cwd": scratch, "access": {
         "mode": "strict" if context.strict else "policy", "network": False, "git_write": False,
-        "extra_read": [], "limits": [
-            "claude has only the Read, Grep and Glob tools: no shell, no git command and "
-            "no network; the diff and the cards arrive in the prompt",
-            "claude has no sandbox: what it may read is decided by Claude Code's own "
-            "permission rules, and review_wrote still checks the tree"]}}
+        "extra_read": context.extra_read, "limits": [
+            "claude runs Bash inside Claude Code's sandbox: it writes only its TMPDIR "
+            "(<scratch>/claude-<uid> for a scratch of at most 33 characters, otherwise "
+            "/tmp/claude-<uid>) and the scratch, reaches no network host and cannot write "
+            "the worktree or the git directory",
+            "the Read, Grep and Glob tools run outside the sandbox and cannot write; "
+            "review_wrote still checks the tree"]}}
 
 
 def _strict_access(context):
@@ -79,10 +171,8 @@ def _strict_opencode_access(context):
     # Same role rules as the default, minus web access and every grant
     # outside the worktree. No approval bypass: the explicit permission
     # rules and the private server remain in place.
-    rules = [
-        {"action": "external_directory", "resource": "*", "effect": "deny"},
-        {"action": "read", "resource": "*", "effect": "allow"},
-        {"action": "shell", "resource": "*", "effect": "allow"},
+    rules = _opencode_permission_rules(context)
+    rules += [
         {"action": "webfetch", "resource": "*", "effect": "deny"},
         {"action": "websearch", "resource": "*", "effect": "deny"},
         {"action": "edit", "resource": "*", "effect": "deny"},
@@ -96,21 +186,21 @@ def _strict_opencode_access(context):
                 rules.append({"action": "edit", "resource": f"{path}/*",
                               "effect": "deny"})
     env = {"OPENCODE_CONFIG_CONTENT": json.dumps({"permissions": rules})}
-    limits = [
-        "OpenCode has no sandbox: shell runs with the host user's "
-        "filesystem and network authority",
-        "strict: webfetch and websearch are denied and only the "
-        "worktree is editable; shell can still reach the network "
-        "and write elsewhere",
-    ]
     if context.review:
-        limits.append("reviewer can still write through the shell; "
-                      "only the edit tool is denied")
+        limits = list(REVIEW_LIMITS)
     else:
-        limits.append("edit tool is limited to the worktree; shell can "
-                      "still write elsewhere")
+        limits = [
+            "OpenCode has no sandbox: shell runs with the host user's "
+            "filesystem and network authority",
+            "strict: webfetch and websearch are denied and only the "
+            "worktree is editable; shell can still reach the network "
+            "and write elsewhere",
+            "edit tool is limited to the worktree; shell can still write "
+            "elsewhere",
+        ]
     return {"argv": [], "env": env, "access": {
-        "mode": "strict", "network": True, "git_write": True,
+        "mode": "strict", "network": not context.review,
+        "git_write": not context.review,
         "extra_read": [], "limits": limits}}
 
 
@@ -190,15 +280,17 @@ def _policy_opencode_access(context):
     #   {action, resource, effect} rules, documented at
     #   https://opencode.ai/docs/permissions. path rules are supported.
     # It has no sandbox or network switch; shell keeps host authority.
-    rules = [
-        {"action": "external_directory", "resource": "*", "effect": "deny"},
-        {"action": "read", "resource": "*", "effect": "allow"},
-        {"action": "shell", "resource": "*", "effect": "allow"},
-        {"action": "webfetch", "resource": "*", "effect": "allow"},
-        # Web Search under "allow" asks for input that a headless run cannot
-        # give; OpenCode v2.3.2 then exits 1 ("Cancelled a request for input
-        # this run cannot answer: Web Search") even when the work is done.
-        # Under "deny" the tool is refused and the run ends with exit 0.
+    rules = _opencode_permission_rules(context)
+    rules.append({"action": "webfetch", "resource": "*", "effect": "allow"})
+    if context.review:
+        # OpenCode applies the last matching rule, so this deny after the
+        # allow above is what denies the web fetch tool for a reviewer.
+        rules.append({"action": "webfetch", "resource": "*", "effect": "deny"})
+    # Web Search under "allow" asks for input that a headless run cannot
+    # give; OpenCode v2.3.2 then exits 1 ("Cancelled a request for input
+    # this run cannot answer: Web Search") even when the work is done.
+    # Under "deny" the tool is refused and the run ends with exit 0.
+    rules += [
         {"action": "websearch", "resource": "*", "effect": "deny"},
         {"action": "edit", "resource": "*", "effect": "deny"},
     ]
@@ -226,18 +318,16 @@ def _policy_opencode_access(context):
                 rules.append({"action": "edit", "resource": f"{path}/*",
                               "effect": "deny"})
     env = {"OPENCODE_CONFIG_CONTENT": json.dumps({"permissions": rules})}
-    limits.append("OpenCode has no sandbox: shell runs with the host user's "
-                  "filesystem and network authority")
     if context.review:
-        # Reviewers need shell for read-only git and tests, but shell keeps
-        # host write authority even though the edit tool is denied.
-        limits.append("reviewer can still write through the shell; "
-                      "only the edit tool is denied")
+        limits.extend(REVIEW_LIMITS)
     else:
+        limits.append("OpenCode has no sandbox: shell runs with the host "
+                      "user's filesystem and network authority")
         limits.append("edit tool is limited to the worktree and git common "
                       "directory; shell can still write elsewhere")
     return {"argv": [], "env": env, "access": {
-        "mode": "policy", "network": True, "git_write": True,
+        "mode": "policy", "network": not context.review,
+        "git_write": not context.review,
         "extra_read": context.extra_read, "limits": limits}}
 
 
@@ -249,7 +339,7 @@ def _policy_agy_access(context):
     # settings.json schema: permissions {allow, ask, deny}, toolPermission,
     # allowNonWorkspaceAccess. Permission rules use command(<prefix>) for
     # commands, e.g. "command(git status)".
-    allow = ["read_url(*)", "read_file(" + context.cwd + ")"]
+    allow = ["read_file(" + context.cwd + ")"]
     allow += [f"read_file({path})" for path in context.extra_read if path != context.cwd]
     deny = []
     limits = []
@@ -262,6 +352,7 @@ def _policy_agy_access(context):
         limits.append("agy keeps the worktree read-write on its sandbox mount; "
                       "write_file is denied and review_wrote still checks the tree")
     else:
+        allow = ["read_url(*)"] + allow
         allow += [f"write_file({context.cwd})", "command(git)"]
         if context.common:
             allow.append(f"write_file({context.common})")
@@ -274,7 +365,8 @@ def _policy_agy_access(context):
     }
     argv += ["--sandbox", "--settings", json.dumps(settings, separators=(",", ":"))]
     return {"argv": argv, "env": {}, "access": {
-        "mode": "policy", "network": True, "git_write": not context.review,
+        "mode": "policy", "network": not context.review,
+        "git_write": not context.review,
         "extra_read": context.extra_read, "limits": limits}}
 
 
@@ -364,7 +456,8 @@ def _access_context(request):
     git_common_limit = ("git write includes the main repository's config, hooks "
                         "and other worktrees' refs")
     return AccessContext(request.executor, request.role, request.cwd, request.strict,
-                         review, common, home_dirs, extra_read, git_common_limit)
+                         review, common, home_dirs, extra_read, git_common_limit,
+                         request.out_path)
 
 
 def access_policy(request):

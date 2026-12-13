@@ -26,7 +26,8 @@ from delegate_lib.core import (
     usage_error,
 )
 from delegate_lib.model_policy import (
-    check_agy_claude, check_claude_review, check_model_allowed, check_review_family,
+    check_agy_claude, check_claude_review, check_model_allowed, check_muse, check_review_family,
+    check_savant,
 )
 from delegate_lib.model_catalog import model_for
 from delegate_lib.opencode_version import incompatible_message, opencode_version
@@ -70,6 +71,7 @@ class RunOptions:
     idle_timeout: float = DEFAULT_IDLE_TIMEOUT_S
     resume: bool = False
     allow_claude_review: bool = False
+    allow_muse: bool = False
     author_family: Optional[str] = None
     diff_exclude: Optional[str] = None
 
@@ -197,6 +199,12 @@ def _resolve_run_identity(role, options):
         usage_error("OpenCode takes no reasoning level in --model: the level of Muse is fixed "
                     "(xhigh to review, high otherwise); pass the bare model name")
     check_model_allowed(role, executor, model, profile)
+    if profile and options.model:
+        # A --model beside a profile is an override too: it cannot move the
+        # profile off its own model.
+        check_model_allowed(role, executor, options.model, profile)
+    check_savant(model)
+    check_muse(model, options.allow_muse)
     check_claude_review(executor, role, options.allow_claude_review, options.author_family,
                         options.host)
     check_review_family(role, executor, model, family, options.author_family)

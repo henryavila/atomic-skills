@@ -4,11 +4,15 @@ import os
 import sys
 import time
 
+from delegate_lib.markers import (
+    PIPELINES, tracked,
+)
 from delegate_lib.availability import (
     availability,
 )
 from delegate_lib.config import (
-    CLAUDE_REVIEW, MODELS, NO_CAPACITY, OVER_MODEL_CAP, REVIEW_METHODS, REVIEW_RETRY,
+    CLAUDE_REVIEWS, MODELS, NO_CAPACITY, OVER_MODEL_CAP, REVIEW_METHODS, REVIEW_RETRY,
+    SHELL_REVIEWERS,
 )
 from delegate_lib.core import (
     append, git, local_machine, now, tree_snapshot,
@@ -22,7 +26,7 @@ from delegate_lib.fix_round import (
 from delegate_lib.pipeline import (
     VerdictInput, build_pipeline_state, cooling_until, not_offered_entries, pipeline_attempt,
     pipeline_pending_file, pipeline_verdict, review_exhausted_error, run_pipeline_commit,
-    run_pipeline_executor, run_pipeline_gate,
+    run_pipeline_executor, run_pipeline_gate, run_pipeline_scope,
 )
 from delegate_lib.review_routes import (
     first_reviewer_back,
@@ -34,12 +38,33 @@ from delegate_lib.review_summary import (
 from delegate_lib.severity_data import (
     COUNTED,
 )
+from delegate_lib.scope import (
+    scope_violations,
+)
 from delegate_lib.slots import (
     PausedError, check_paused, exception_reason, process_identity,
 )
 from delegate_lib.ws_pipeline import prepare_pipeline
 from delegate_lib.ws_render import write_status_file
 from delegate_lib.ws_store import append_run, write_event
+
+
+def fidelity_no_reviewer_error():
+    """Why a fidelity review cannot run: its route holds no reviewer with a shell."""
+    return ("review class fidelity: no reviewer with a shell in the review route "
+            f"({', '.join(SHELL_REVIEWERS)})")
+
+
+def review_class_route(route, review_class):
+    """The review route after the filter of the class, in the route's order.
+
+    A fidelity review screens work against an approved design, so only a
+    reviewer that can run the checks stays. `logic` and `mechanical` take the
+    route as it was given.
+    """
+    if review_class == "fidelity":
+        return [p for p in route if p in SHELL_REVIEWERS]
+    return list(route)
 
 
 def run_pipeline_review(st):
@@ -51,6 +76,18 @@ def run_pipeline_review(st):
     review_card_copy.write_text(Path(st.a.review_card).read_text().replace(
         "{{DIFF_RANGE}}", f"{st.base_commit}...HEAD"))
     executor_family = MODELS[st.executor_profile][2]
+    review_class = getattr(st.a, "review_class", "logic")
+    # A fidelity review screens work against an approved design, so only a
+    # reviewer that can run the checks may take it. With none left after the
+    # family filter the review cannot run at all.
+    class_route = review_class_route(st.review_route, review_class)
+    candidates = [p for p in class_route if MODELS[p][2] != executor_family]
+    if review_class == "fidelity" and not candidates:
+        st.skipped_review_class = [p for p in st.review_route
+                                   if MODELS[p][2] != executor_family and p not in class_route]
+        st.error = fidelity_no_reviewer_error()
+        st.outcome = "no_reviewer"
+        return
     skipped_reviewers = []
     # A reviewer the catalogue dropped is skipped even when an earlier one runs.
     gone = not_offered_entries(
@@ -64,6 +101,9 @@ def run_pipeline_review(st):
             skipped_reviewers.append(profile)
             continue
         if profile in not_offered_reviewers:
+            continue
+        if profile not in class_route:
+            st.skipped_review_class.append(profile)
             continue
         until = cooling_until(profile)
         if until:
@@ -157,8 +197,12 @@ def pipeline_fix_round(st):
                   FixRoundRequest(task_id=st.task_id, task=st.task, cwd=st.cwd, out=st.out,
                                   attempt_root=st.attempt_root, card=st.a.card, route=st.route,
                                   executor_profile=st.executor_profile, gate=st.a.gate,
-                                  gate_timeout=st.a.timeout, review_route=st.review_route,
-                                  first=st.review, first_reviewer=st.reviewer_profile))
+                                  gate_timeout=st.a.gate_timeout,
+                                  review_route=review_class_route(
+                                      st.review_route, getattr(st.a, "review_class", "logic")),
+                                  first=st.review, first_reviewer=st.reviewer_profile,
+                                  project=st.project, base=st.base_commit,
+                                  files=st.a.files, forbidden_path=st.a.forbidden_path))
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         st.fix.update(state="paused" if isinstance(exc, PausedError) else "stopped",
                       error=exception_reason(exc))
@@ -204,7 +248,7 @@ def trim_pipeline_lines(st, lines, head_count, fix_lines):
                 if rec is st.executor_rec or rec is st.review_rec]
     prefix = (head_count + bool(st.error) + bool(st.pending_file) + bool(st.reordered)
               + bool(st.skipped_cooling) + bool(st.skipped_not_offered)
-              + (st.reviewer_profile == CLAUDE_REVIEW)
+              + (st.reviewer_profile in CLAUDE_REVIEWS)
               + bool(st.executor_error_after_commit))
     tail = 2 + len(fix_lines)
     keep = set(range(prefix)) | {prefix + i for i in decisive} | set(range(len(lines) - tail, len(lines)))
@@ -242,7 +286,7 @@ def pipeline_summary(st, c, head):
     details = st.attempt_root / "steps.json"
     details.write_text(json.dumps(st.attempts, ensure_ascii=False, indent=2))
     outcome = c["outcome"]
-    lines = [f"# Pipeline {st.task_id}: {st.task} — {outcome}", *final_lines(c, st.fix),
+    lines = [f"# Pipeline {st.task_id}: {st.task} — {outcome}", *final_lines(c, st.fix, st.error),
              f"- committed: {st.base_commit}..{head}; dirty: {bool(tree_snapshot(st.cwd)[1])}",
              f"- commit: {st.commit_result} | {st.commit_duration_s}s" +
              (f" | log: {st.commit_log}" if st.commit_log.is_file() else "")]
@@ -253,6 +297,7 @@ def pipeline_summary(st, c, head):
         lines.append(f"- review pending: {review_pending_reason(st)}; the work passed the gate. "
                      f"Finish with `review-pending --id {st.task_id} --confirmed` "
                      f"({first_reviewer_back(MODELS[st.executor_profile][2], st.review_route, availability())}).")
+    lines += [f"- warning: {warning}" for warning in st.route_warnings]
     if st.reordered:
         lines.append("- tried last (provider limit or missing CLI): " + ", ".join(st.reordered))
     if st.skipped_cooling:
@@ -262,9 +307,9 @@ def pipeline_summary(st, c, head):
         lines.append("- skipped not offered: " + ", ".join(
             f"{entry['profile']} ({entry['pattern']} not in agy models)"
             for entry in st.skipped_not_offered))
-    if st.reviewer_profile == CLAUDE_REVIEW:
-        lines.append(f"- reviewed by the fallback reviewer {CLAUDE_REVIEW} "
-                     f"({MODELS[CLAUDE_REVIEW][1]}), allowed by the operator")
+    if st.reviewer_profile in CLAUDE_REVIEWS:
+        lines.append(f"- reviewed by the fallback reviewer {st.reviewer_profile} "
+                     f"({MODELS[st.reviewer_profile][1]}), allowed by the operator")
     if st.executor_error_after_commit:
         lines.append("- executor exited with an error after committing; the tree was clean, "
                      "so the gate and the review ran. Read its stderr before trusting the result.")
@@ -291,6 +336,14 @@ def pipeline_summary(st, c, head):
     return summary_file
 
 
+ROUTE_SKIP_FIELDS = ("reordered", "skipped_cooling", "skipped_not_offered", "skipped_review_class")
+
+
+def route_skip_fields(st):
+    """The profiles the route moved or skipped, each list only when it is not empty."""
+    return {key: getattr(st, key) for key in ROUTE_SKIP_FIELDS if getattr(st, key)}
+
+
 def pipeline_record(st, c, head, summary_file):
     """The pipeline record of a finished run."""
     outcome, findings = c["outcome"], c["counts"]
@@ -303,7 +356,7 @@ def pipeline_record(st, c, head, summary_file):
         "at": now().isoformat(timespec="seconds"),
         "final": c["final"], "executor_profile": st.executor_profile,
         "reviewer_profile": st.reviewer_profile,
-        "gate_exit": st.gate_exit, "gate_timed_out": st.gate_timed_out,
+        "gate_exit": st.gate_exit, "gate_timed_out": st.gate_timed_out, "gate_timeout_s": st.a.gate_timeout,
         "gate_duration_s": st.gate_duration_s,
         "auto_committed": st.auto_committed, "findings": findings,
         "findings_left": c["findings_left"], "review_rounds": c["rounds"],
@@ -311,7 +364,14 @@ def pipeline_record(st, c, head, summary_file):
         "duration_s": round(time.monotonic() - st.t0), "base": st.base_commit, "head": head,
         "failed_step": failed_step,
         "error": st.error, "attempts": st.attempts, "summary": str(summary_file),
+        "review_class": getattr(st.a, "review_class", "logic"),
+        "risk": getattr(st.a, "risk", "normal"),
+        **({"short_review_route": True} if st.route_warnings else {}),
     }
+    if st.a.files or st.a.forbidden_path:
+        seen = scope_violations(st.cwd, st.base_commit, st.a.files, st.a.forbidden_path)
+        rec["scope"] = {"files": list(st.a.files), "forbidden_paths": list(st.a.forbidden_path),
+                        "outside": seen["outside"], "forbidden": seen["forbidden"]}
     if st.review:
         rec.update(review_pipeline_fields(st.review))
     if st.fix:
@@ -325,14 +385,11 @@ def pipeline_record(st, c, head, summary_file):
         rec["diff_excluded"] = st.a.diff_exclude
     if st.pending_file:
         rec["pending"] = str(st.pending_file)
-    if st.reviewer_profile == CLAUDE_REVIEW:
+    if st.reviewer_profile in CLAUDE_REVIEWS:
         rec["fallback_reviewer"] = True
-    if st.reordered:
-        rec["reordered"] = st.reordered
-    if st.skipped_cooling:
-        rec["skipped_cooling"] = st.skipped_cooling
-    if st.skipped_not_offered:
-        rec["skipped_not_offered"] = st.skipped_not_offered
+        if getattr(st.a, "cheap_review_grant", None):
+            rec["cheap_review_grant"] = st.a.cheap_review_grant
+    rec.update(route_skip_fields(st))
     if st.executor_error_after_commit:
         rec["executor_error_after_commit"] = True
     if st.a.host:
@@ -381,13 +438,15 @@ def run_pipeline_steps(st):
             run_pipeline_commit(st)
             if st.outcome is None:
                 _step_done(st, "commit")
-                run_pipeline_gate(st)
-                # The gate ran even when its exit is the failure this step records.
-                _step_done(st, "gate")
+                run_pipeline_scope(st)
                 if st.outcome is None:
-                    run_pipeline_review(st)
-                    if st.outcome == "reviewed":
-                        _step_done(st, "review")
+                    run_pipeline_gate(st)
+                    # The gate ran even when its exit is the failure this step records.
+                    _step_done(st, "gate")
+                    if st.outcome is None:
+                        run_pipeline_review(st)
+                        if st.outcome == "reviewed":
+                            _step_done(st, "review")
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         st.error = exception_reason(exc)
         st.outcome = "paused" if isinstance(exc, PausedError) else (
@@ -405,6 +464,17 @@ def cmd_pipeline(a):
     if st.ws:
         _start_run(st)
     c = None
+    with tracked(PIPELINES, st.project, st.task_id, cwd=st.cwd):
+        c = _run_and_record(st)
+    if c["outcome"] == "paused":
+        print("delegate: paused", file=sys.stderr)
+    # An open major after the fix round is never a success.
+    sys.exit(0 if c["outcome"] in ("reviewed", "fixed") else 3 if c["outcome"] == "paused" else 1)
+
+
+def _run_and_record(st):
+    """Run the pipeline's steps and write its verdict and record."""
+    c = None
     try:
         c = run_pipeline_steps(st)
         head = git(st.cwd, "rev-parse", "HEAD")
@@ -421,7 +491,4 @@ def cmd_pipeline(a):
         _write_outcome(st, c, head)
     finally:
         _end_run(st, c)
-    if c["outcome"] == "paused":
-        print("delegate: paused", file=sys.stderr)
-    # An open major after the fix round is never a success.
-    sys.exit(0 if c["outcome"] in ("reviewed", "fixed") else 3 if c["outcome"] == "paused" else 1)
+    return c

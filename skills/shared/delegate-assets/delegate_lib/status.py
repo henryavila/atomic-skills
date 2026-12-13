@@ -7,6 +7,9 @@ import signal
 import sys
 import time
 
+from delegate_lib.markers import (
+    active_gates,
+)
 from delegate_lib.access import (
     AccessRequest, access_policy,
 )
@@ -14,8 +17,8 @@ from delegate_lib.availability import (
     agy_claude_model, cpu_count, oversubscription_warning,
 )
 from delegate_lib.config import (
-    AGY_MODEL_PATTERNS, FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, MUSE_MODEL, PAUSED,
-    TRAINS_ON_REQUESTS, model_variant,
+    AGY_MODEL_PATTERNS, CLAUDE_REVIEWS, FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, MUSE_MODEL,
+    MUSE_PROFILES, PAUSED, SAVANT_PROFILES, TRAINS_ON_REQUESTS, model_variant,
 )
 from delegate_lib.core import (
     find_optional, local_machine, now,
@@ -163,12 +166,24 @@ def print_orphan_warning(records):
               "see the `orphans` field of the run records")
 
 
+def print_gate_status(gate):
+    """One running host gate: its age and how long its log has not changed."""
+    log = (f" | log idle {gate['log_idle_s'] // 60}m ({gate['log_bytes']} bytes)"
+           if gate.get("log_idle_s") is not None else "")
+    lost = " | runner gone" if gate["runner_gone"] else ""
+    print(f"{gate['id']} | {gate['project']} | gate | {gate['age_s'] // 60}m{log}{lost}")
+    if lost:
+        print(f"warning: the runner of the gate of {gate['id']} died; its gate process "
+              f"(pid {gate['gate_pid']}) may still run. Check it with `ps -g {gate['gate_pid']}`.")
+
+
 def cmd_status(a):
     runs = active_runs()
+    gates = active_gates()
     cores = cpu_count()
     local_runs = sum(1 for run in runs if not run["remote"])
     if getattr(a, "json", False):
-        print(json.dumps({"paused": PAUSED.exists(), "active": runs,
+        print(json.dumps({"paused": PAUSED.exists(), "active": runs, "gates": gates,
                           "load": {"local_runs": local_runs, "cores": cores}},
                          ensure_ascii=False, indent=1))
         return
@@ -180,6 +195,8 @@ def cmd_status(a):
     now_dt = now()
     for run in runs:
         print_run_status(run)
+    for gate in gates:
+        print_gate_status(gate)
 
     if cores is not None and local_runs > cores:
         print(oversubscription_warning(local_runs, cores))
@@ -256,6 +273,50 @@ def profile_level(name, model):
     return f" | level={model_variant(model, role)}"
 
 
+PROFILE_NOTES = (
+    (SAVANT_PROFILES, "WARNING: not zero-data-retention (OpenCode keeps the requests)"),
+    (MUSE_PROFILES, "not by default: low measured quality; runs only with --allow-muse"),
+    (("agy-argon", "agy-argon-review"), "in no route: Antigravity no longer serves this model"),
+    (CLAUDE_REVIEWS, "cheap reviewer: only when every default reviewer is out of quota"),
+)
+
+
+def profile_notes(name, model):
+    """The warnings and the routing note that end the line of a profile."""
+    notes = [f"WARNING: trains on request data ({TRAINS_ON_REQUESTS[model]})"] if model in TRAINS_ON_REQUESTS else []
+    notes += [note for names, note in PROFILE_NOTES if name in names]
+    return "".join(f" | {note}" for note in notes)
+
+
+def catalogue_model(name, executor, model, catalogue):
+    """The model an Antigravity profile launches: the catalogue's, else the fallback id."""
+    if executor != "agy":
+        return model
+    resolved = resolve_model(name, catalogue)
+    return resolved if resolved is not None else model
+
+
+def host_state(host, host_error, checks, executor):
+    """The ` | host=...` part of a profile line, empty without --host."""
+    if not host:
+        return ""
+    if executor == "claude":
+        return f" | host={host} local only"
+    if host_error:
+        return f" | host={host} not-ready ({host_error})"
+    fix = remote_ready(checks, host, executor)
+    return f" | host={host} " + ("ready" if fix is None else f"not-ready ({fix})")
+
+
+def print_not_offered_profiles(catalogue):
+    """One line per Antigravity profile a known catalogue does not offer."""
+    if catalogue is None:
+        return
+    for name, pattern in AGY_MODEL_PATTERNS.items():
+        if resolve_model(name, catalogue) is None:
+            print(f"not offered: {name} ({pattern} not in agy models)")
+
+
 def cmd_profiles(a):
     host = getattr(a, "host", None)
     checks, host_error = ({}, None)
@@ -267,9 +328,7 @@ def cmd_profiles(a):
     incompatible_printed = False
     catalogue = agy_models()
     for name, (executor, model, family) in MODELS.items():
-        if executor == "agy":
-            resolved = resolve_model(name, catalogue)
-            model = resolved if resolved is not None else model
+        model = catalogue_model(name, executor, model, catalogue)
         if name in FLASH_PROFILES and model != FLASH_MODEL:
             # `run` refuses the same override; show Flash and mark the entries
             # refused instead of advertising a model that will never launch.
@@ -286,24 +345,14 @@ def cmd_profiles(a):
                     incompatible_printed = True
             else:
                 status = "found"
-        remote_state = ""
         if executor == "claude" and status == "found":
             state, detail = claude_login()
             status += f" | login={detail if state == 'ok' else state}"
             reason = claude_login_problem(state, detail)
             if reason:
                 print(f"delegate: {claude_login_help(reason)}", file=sys.stderr)
-        if host and executor == "claude":
-            remote_state = f" | host={host} local only"
-        elif host:
-            if host_error:
-                remote_state = f" | host={host} not-ready ({host_error})"
-            else:
-                fix = remote_ready(checks, host, executor)
-                ready = "ready" if fix is None else f"not-ready ({fix})"
-                remote_state = f" | host={host} {ready}"
-        trains = (f" | WARNING: trains on request data ({TRAINS_ON_REQUESTS[model]})"
-                  if model in TRAINS_ON_REQUESTS else "")
+        remote_state = host_state(host, host_error, checks, executor)
+        trains = profile_notes(name, model)
         print(f"{name} | {executor} | {model} | {family} | {status}"
               f"{profile_level(name, model)}{trains}{remote_state}")
         cwd = str(Path.cwd())
@@ -312,6 +361,4 @@ def cmd_profiles(a):
                 continue
             policy = access_policy(AccessRequest(executor, role, cwd))
             print(f"  {label} | {format_access(policy['access'])}")
-    for name, pattern in AGY_MODEL_PATTERNS.items():
-        if resolve_model(name, catalogue) is None and catalogue is not None:
-            print(f"not offered: {name} ({pattern} not in agy models)")
+    print_not_offered_profiles(catalogue)

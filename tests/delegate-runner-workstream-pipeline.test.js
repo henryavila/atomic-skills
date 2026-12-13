@@ -623,6 +623,13 @@ describe('delegate.py pipeline from a workstream card', () => {
     assert.match(doubled.stderr, /--id cannot be given with --workstream/);
     assert.equal(existsSync(logFile()), false);
 
+    // The item fills --files from its `files`: an explicit one would be lost.
+    const withFiles = pipeline(['--workstream', 'WS', '--item', 'C1', '--files', 'src/*',
+      '--confirmed']);
+    assert.equal(withFiles.status, 2);
+    assert.match(withFiles.stderr, /--files cannot be given with --workstream/);
+    assert.equal(existsSync(logFile()), false);
+
     const noItem = pipeline(['--workstream', 'WS', '--confirmed']);
     assert.equal(noItem.status, 2);
     assert.match(noItem.stderr, /--workstream needs --item/);

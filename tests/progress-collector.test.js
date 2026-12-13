@@ -2288,7 +2288,11 @@ print("ok")
     assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
   });
 
-  it('stops within two seconds of SIGINT during a fetch', async () => {
+  // The fetch hangs for 30 s; the watcher must stop long before that. The
+  // budget is wide on purpose: the stop path itself waits up to 2 s for the
+  // fetch group, and a loaded machine (another gate beside this one) once
+  // took 3.9 s, so a 2 s budget failed with nothing wrong in the code.
+  it('stops on SIGINT during a fetch without waiting for the fetch', async () => {
     const bare = join(root, 'origin.git');
     execFileSync('git', ['init', '-q', '--bare', bare], { env: gitEnv() });
     git(project, 'remote', 'add', 'origin', bare);
@@ -2305,7 +2309,7 @@ print("ok")
       uploadPack,
       `#!/bin/sh
 echo $$ > "${marker}"
-sleep 5 &
+sleep 30 &
 echo $! > "${sleeperMarker}"
 wait $!
 exec ${JSON.stringify(realUploadPack)} "$@"
@@ -2322,7 +2326,7 @@ exec ${JSON.stringify(realUploadPack)} "$@"
     try {
       await waitFor(() => existsSync(marker), 15000);
       const started = Date.now();
-      const exited = once(child, 'exit', { signal: AbortSignal.timeout(3000) });
+      const exited = once(child, 'exit', { signal: AbortSignal.timeout(15000) });
       child.kill('SIGINT');
       let code;
       try {
@@ -2334,7 +2338,7 @@ exec ${JSON.stringify(realUploadPack)} "$@"
       }
       const elapsed = Date.now() - started;
       assert.equal(code, 0);
-      assert.ok(elapsed < 2000, `watch took ${elapsed}ms to stop during a fetch`);
+      assert.ok(elapsed < 10000, `watch took ${elapsed}ms to stop during a 30 s fetch`);
     } finally {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     }
@@ -2347,7 +2351,7 @@ exec ${JSON.stringify(realUploadPack)} "$@"
         } catch (error) {
           return error.code === 'ESRCH';
         }
-      }, 2000);
+      }, 10000);
     }
   });
 

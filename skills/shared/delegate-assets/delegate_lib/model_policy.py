@@ -5,8 +5,9 @@ from delegate_lib.availability import (
     agy_claude_model,
 )
 from delegate_lib.config import (
-    AGY_MODEL_FAMILIES, CLAUDE_REVIEW, FAMILIES_TEXT, FLASH_MODEL, FLASH_PROFILES, MODELS, MUSE_MODEL,
-    OPENCODE_FAMILIES, OPENCODE_MODELS,
+    AGY_MODEL_FAMILIES, CLAUDE_REVIEW, CLAUDE_REVIEWS, FAMILIES_TEXT, FLASH_MODEL, FLASH_PROFILES,
+    HY4_FLASH_MODEL, MODELS, MUSE_MODEL, MUSE_WARNING, OPENCODE_FAMILIES, OPENCODE_MODELS,
+    SAVANT_MODEL, SAVANT_WARNING,
 )
 from delegate_lib.core import (
     usage_error,
@@ -16,18 +17,24 @@ from delegate_lib.core import (
 def check_model_allowed(role, executor, model, profile=None):
     """The one check for the OpenCode rule.
 
-    OpenCode runs DeepSeek Flash and Muse Spark only, and DELEGATE_OPENCODE_MODEL
-    may name nothing but Flash: a Flash profile it points at another model, Muse
-    included, is refused, while the Muse profiles keep their fixed model. The
-    reviewer rule lives in check_review_family and in the pipeline family check,
-    not here. Called after every alias, profile, flag and environment override
-    is resolved, and before anything is launched or any slot is taken.
+    OpenCode runs DeepSeek Flash, Hy4 flash, SubQ Savant 1.4 Free and Muse Spark
+    only. DELEGATE_OPENCODE_MODEL may name nothing but Flash: a Flash profile it
+    points at another model, Hy4 flash, Savant or Muse included, is refused,
+    while the Hy4 flash, Savant and Muse profiles keep their fixed models, and an
+    override cannot point them elsewhere. The reviewer rule lives in
+    check_review_family and in the pipeline family check, not here. Called after
+    every alias, profile, flag and environment override is resolved, and before
+    anything is launched or any slot is taken.
     """
     if executor != "opencode":
         return
-    if model not in OPENCODE_MODELS or (profile in FLASH_PROFILES and model != FLASH_MODEL):
-        print(f"delegate: OpenCode runs only {FLASH_MODEL} and {MUSE_MODEL}; "
-              "use codex or agy for another model",
+    pinned = MODELS.get(profile)
+    if (model not in OPENCODE_MODELS
+            or (profile in FLASH_PROFILES and model != FLASH_MODEL)
+            or (pinned and pinned[0] == "opencode" and profile not in FLASH_PROFILES
+                and model != pinned[1])):
+        print(f"delegate: OpenCode runs only {FLASH_MODEL}, {HY4_FLASH_MODEL}, "
+              f"{SAVANT_MODEL} and {MUSE_MODEL}; use codex or agy for another model",
               file=sys.stderr)
         sys.exit(2)
 
@@ -101,5 +108,30 @@ def check_agy_claude(executor, model, role, author_family):
 
 
 def claude_last(route):
-    """The fallback reviewer goes after every other reviewer, wherever it was named."""
-    return [p for p in route if p != CLAUDE_REVIEW] + [p for p in route if p == CLAUDE_REVIEW]
+    """The cheap reviewer goes after every other reviewer, wherever it was named."""
+    return [p for p in route if p not in CLAUDE_REVIEWS] + [p for p in route if p in CLAUDE_REVIEWS]
+
+
+def check_one_cheap_reviewer(route):
+    """A review route names one cheap reviewer at most: never Sonnet and Haiku together."""
+    named = [p for p in dict.fromkeys(route) if p in CLAUDE_REVIEWS]
+    if len(named) > 1:
+        usage_error("a review route names one cheap reviewer at most, never two: "
+                    f"{', '.join(named)}; keep the one `route --risk` names")
+
+
+def check_savant(model):
+    """Savant runs after its warning, and is never refused: it is the reserve."""
+    if model != SAVANT_MODEL:
+        return
+    print(f"delegate: WARNING: {SAVANT_WARNING}", file=sys.stderr)
+
+
+def check_muse(model, allow_muse):
+    """Muse runs only when the operator asked for it by name, and always after the warning."""
+    if model != MUSE_MODEL:
+        return
+    if not allow_muse:
+        usage_error(f"{MUSE_WARNING}. Run it only when the operator asked for Muse by name, "
+                    "after showing them this warning, and pass --allow-muse")
+    print(f"delegate: WARNING: {MUSE_WARNING}", file=sys.stderr)

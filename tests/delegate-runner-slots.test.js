@@ -1248,7 +1248,7 @@ assert ${JSON.stringify(loadWarning(2, 1))} in text, text
       assert.equal(res.status, 0, res.stderr);
       const payload = JSON.parse(res.stdout);
       assert.deepEqual(payload.load, { local_runs: 2, cores: 1 });
-      assert.deepEqual(Object.keys(payload), ['paused', 'active', 'load']);
+      assert.deepEqual(Object.keys(payload), ['paused', 'active', 'gates', 'load']);
     } finally {
       try { process.kill(-bg.pid, 'SIGKILL'); } catch { /* already gone */ }
     }

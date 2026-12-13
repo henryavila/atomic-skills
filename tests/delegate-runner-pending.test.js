@@ -187,6 +187,7 @@ spec.loader.exec_module(d)
 a = type('A', (), {})()
 a.id, a.project, a.confirmed = 'P1', None, True
 a.reviewer, a.allow_claude_review, a.review_timeout, a.wait = 'agy-argon-review', False, None, 0
+a.drop, a.reason = None, None
 try:
     d.cmd_review_pending(a)
 except SystemExit as exc:
@@ -345,6 +346,33 @@ print(json.dumps({'code': code, 'outcome': rec.get('outcome'), 'error': rec.get(
     }
   });
 
+  it('review-pending keeps the scope rules of the pending task for its fix round', () => {
+    mkdirSync(join(repoDir, 'src'), { recursive: true });
+    mkdirSync(join(repoDir, 'docs'), { recursive: true });
+    const major = 'RAN | node --test x.test.js | exit 1, the flag is ignored\n'
+      + 'F01 | a.js:1 | origin=diff | dup=none | card=none | kind=behaviour | '
+      + 'reach=normal | proof=shown | the flag is ignored | ran the cli: no effect\nFINDINGS 1\n';
+    const left = runDelegate(
+      pipelineArgs(['--files', 'src/*', '--files', 'docs/*', '--forbidden-path', 'docs/*']),
+      steps([{ FAKE_COMMIT_FILE: 'src/a.js' }, LIMIT, LIMIT]));
+    assert.equal(left.status, 1, left.stderr);
+    const pending = JSON.parse(readFileSync(pendingFile(), 'utf8'));
+    assert.deepEqual(pending.files, ['src/*', 'docs/*']);
+    assert.deepEqual(pending.forbidden_path, ['docs/*']);
+
+    const res = runDelegate(['review-pending', '--id', 'P1', '--confirmed'],
+      steps([{ FAKE_STDOUT: major, FAKE_LAST_MESSAGE: major },
+        { FAKE_COMMIT_FILE: 'docs/b.md' }]));
+    assert.equal(res.status, 1, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.outcome, 'scope_violation');
+    assert.equal(rec.fix_round.state, 'scope_violation');
+    assert.deepEqual(rec.scope.forbidden, ['docs/b.md']);
+    assert.equal(existsSync(join(outDir, 'P1.fix-gate.log')), false);
+    assert.match(summary(), /^- final: not delivered \(scope_violation\)$/m);
+    assert.match(summary(), /^- scope: forbidden files changed: docs\/b\.md$/m);
+  });
+
   it('review-pending needs --confirmed and a known id', () => {
     leavePending();
     let res = runDelegate(['review-pending', '--id', 'P1'], baseEnv);
@@ -362,5 +390,43 @@ print(json.dumps({'code': code, 'outcome': rec.get('outcome'), 'error': rec.get(
     assert.equal(res.status, 1, res.stderr);
     assert.equal(readLogRecords(atomicHome).at(-1).outcome, 'no_reviewer');
     assert.equal(existsSync(pendingFile()), false);
+  });
+
+  it('review-pending --drop removes the pending review and logs why, launching nothing', () => {
+    leavePending();
+    const runsBefore = readLogRecords(atomicHome).filter((r) => r.kind === 'run').length;
+    const res = runDelegate(['review-pending', '--drop', 'P1', '--reason', 'superseded  by\nP2'], baseEnv);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout.trim(), 'dropped the pending review of P1 (repo): superseded by P2');
+    assert.equal(existsSync(pendingFile()), false);
+    const recs = readLogRecords(atomicHome);
+    assert.equal(recs.filter((r) => r.kind === 'run').length, runsBefore, 'no reviewer ran');
+    const dropped = recs.at(-1);
+    assert.equal(dropped.kind, 'pending_dropped');
+    assert.equal(dropped.id, 'P1');
+    assert.equal(dropped.project, 'repo');
+    assert.equal(dropped.reason, 'superseded by P2');
+    assert.equal(dropped.executor_profile, 'flash');
+    assert.deepEqual(dropped.review_route, ['codex-review', 'agy-review']);
+    assert.equal(dropped.file, pendingFile());
+    assert.equal(runDelegate(['review-pending'], baseEnv).stdout.trim(), 'no pending reviews');
+  });
+
+  it('review-pending --drop needs a reason and a known id, and does not go with --id', () => {
+    leavePending();
+    const cases = [
+      [['--drop', 'P1'], /--drop needs --reason/],
+      [['--drop', 'P1', '--reason', '   '], /--drop needs --reason/],
+      [['--drop', 'NOPE', '--reason', 'gone'], /no pending review for NOPE/],
+      [['--drop', 'P1', '--id', 'P1', '--reason', 'gone'], /--drop and --id do not go together/],
+      [['--reason', 'gone'], /--reason goes with --drop/],
+      [['--reason', ''], /--reason goes with --drop/],
+    ];
+    for (const [extra, message] of cases) {
+      const res = runDelegate(['review-pending', ...extra], baseEnv);
+      assert.equal(res.status, 2, `${extra.join(' ')}: ${res.stdout}`);
+      assert.match(res.stderr, message);
+    }
+    assert.equal(existsSync(pendingFile()), true, 'the pending review is still there');
   });
 });

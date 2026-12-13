@@ -9,8 +9,8 @@ from delegate_lib.availability import (
     availability, no_reviewer_reason, order_route,
 )
 from delegate_lib.config import (
-    CLAUDE_REVIEW, DEFAULT_TIMEOUT_S, MODELS, NO_CAPACITY, OVER_MODEL_CAP,
-    REVIEW_RETRY,
+    CLAUDE_REVIEWS, DEFAULT_GATE_TIMEOUT_S, DEFAULT_TIMEOUT_S, MODELS, NO_CAPACITY, OVER_MODEL_CAP,
+    REVIEW_RETRY, SHELL_REVIEWERS,
 )
 from delegate_lib.core import (
     append, git, now, set_attribution, tree_snapshot, usage_error,
@@ -25,10 +25,13 @@ from delegate_lib.local_run import (
     execute_run,
 )
 from delegate_lib.model_policy import (
-    check_claude_review, claude_last,
+    check_claude_review, check_one_cheap_reviewer, claude_last,
 )
 from delegate_lib.pipeline import (
     VerdictInput, not_offered_entries, pipeline_verdict,
+)
+from delegate_lib.pipeline_review import (
+    fidelity_no_reviewer_error,
 )
 from delegate_lib.prompts import (
     read_severity_rubric,
@@ -39,6 +42,9 @@ from delegate_lib.review_routes import (
 from delegate_lib.review_summary import (
     conclude, final_lines, fix_record, fix_step_lines, review_findings,
     review_pipeline_fields, reviewer_ran_line, reviews_summary,
+)
+from delegate_lib.scope import (
+    scope_violations,
 )
 from delegate_lib.severity_data import (
     COUNTED,
@@ -141,14 +147,16 @@ def pending_route(a, ctx):
     for profile in wanted:
         check_claude_review(MODELS[profile][0], "review", a.allow_claude_review,
                             ctx.executor_family, ctx.p["host"])
-    if CLAUDE_REVIEW in wanted:
+    check_one_cheap_reviewer(wanted)
+    if any(p in CLAUDE_REVIEWS for p in wanted):
         check_claude_login()
     avail = availability()
-    reviewers = [r for r in dict.fromkeys(
-        r for r in wanted if MODELS[r][2] != ctx.executor_family)]
-    ctx.skipped_not_offered = not_offered_entries(reviewers, avail)
+    candidates = list(dict.fromkeys(r for r in wanted if MODELS[r][2] != ctx.executor_family))
+    if ctx.p.get("review_class", "logic") == "fidelity":
+        candidates = [r for r in candidates if r in SHELL_REVIEWERS]
+    ctx.skipped_not_offered = not_offered_entries(candidates, avail)
     gone = {entry["profile"] for entry in ctx.skipped_not_offered}
-    reviewers = [r for r in reviewers if r not in gone]
+    reviewers = [r for r in candidates if r not in gone]
     return claude_last(order_route(reviewers, avail))
 
 
@@ -171,6 +179,7 @@ def pending_run_step(ctx, request):
             diff_range=request.diff_range,
             attachments=request.attachments, access_mode=ctx.p["access"], host=ctx.p["host"],
             idle_timeout=ctx.p["idle_timeout"], allow_claude_review=ctx.a.allow_claude_review,
+            allow_muse=getattr(ctx.a, "allow_muse", False),
             author_family=request.author_family or ctx.executor_family,
             diff_exclude=ctx.p.get("diff_exclude") if role == "review" else None))
     except SlotTimeoutError as exc:
@@ -235,8 +244,12 @@ def pending_fix(ctx):
                                   attempt_root=ctx.attempt_root, card=card,
                                   route=ctx.p.get("route") or [ctx.p["executor_profile"]],
                                   executor_profile=ctx.p["executor_profile"], gate=ctx.p["gate"],
-                                  gate_timeout=ctx.executor_timeout, review_route=ctx.route,
-                                  first=ctx.review, first_reviewer=ctx.reviewer_profile))
+                                  gate_timeout=ctx.p.get("gate_timeout", DEFAULT_GATE_TIMEOUT_S),
+                                  review_route=ctx.route,
+                                  first=ctx.review, first_reviewer=ctx.reviewer_profile,
+                                  project=ctx.project, base=ctx.base,
+                                  files=ctx.p.get("files") or [],
+                                  forbidden_path=ctx.p.get("forbidden_path") or []))
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         ctx.fix.update(state="paused" if isinstance(exc, PausedError) else "stopped",
                        error=exception_reason(exc))
@@ -245,7 +258,7 @@ def pending_fix(ctx):
 def pending_summary(ctx, c):
     """Print and write the summary of a finished pending review; return its path."""
     outcome = c["outcome"]
-    lines = [f"# Pipeline {ctx.task_id}: {ctx.task} — {outcome}", *final_lines(c, ctx.fix),
+    lines = [f"# Pipeline {ctx.task_id}: {ctx.task} — {outcome}", *final_lines(c, ctx.fix, ctx.error),
              f"- committed: {ctx.base}..{ctx.head}; review finished after a pending review"]
     if outcome == "review_pending":
         lines.append(f"- still pending: {first_reviewer_back(ctx.executor_family, ctx.p['review_route'], availability())}")
@@ -255,9 +268,9 @@ def pending_summary(ctx, c):
             for entry in ctx.skipped_not_offered))
     if ctx.error:
         lines.append(f"- stopped at review: {ctx.error}")
-    if ctx.reviewer_profile == CLAUDE_REVIEW:
-        lines.append(f"- reviewed by the fallback reviewer {CLAUDE_REVIEW} "
-                     f"({MODELS[CLAUDE_REVIEW][1]}), allowed by the operator")
+    if ctx.reviewer_profile in CLAUDE_REVIEWS:
+        lines.append(f"- reviewed by the fallback reviewer {ctx.reviewer_profile} "
+                     f"({MODELS[ctx.reviewer_profile][1]}), allowed by the operator")
     for rec in ctx.attempts:
         paths = " | ".join(f"{key}: {rec[key]}" for key in ("stdout", "stderr", "last_message")
                            if rec.get(key) and Path(rec[key]).is_file())
@@ -301,6 +314,8 @@ def pending_record(ctx, c, summary_file):
         "head": git(ctx.cwd, "rev-parse", "HEAD") or ctx.head,
         "failed_step": failed_step,
         "error": ctx.error, "attempts": ctx.attempts, "summary": str(summary_file),
+        "review_class": ctx.p.get("review_class", "logic"),
+        "risk": ctx.p.get("risk"),
     }
     if ctx.review:
         rec.update(review_pipeline_fields(ctx.review))
@@ -315,23 +330,70 @@ def pending_record(ctx, c, summary_file):
         rec["diff_excluded"] = ctx.p["diff_exclude"]
     if ctx.skipped_not_offered:
         rec["skipped_not_offered"] = ctx.skipped_not_offered
+    if ctx.p.get("files") or ctx.p.get("forbidden_path"):
+        seen = scope_violations(ctx.cwd, ctx.base, ctx.p.get("files") or [],
+                                ctx.p.get("forbidden_path") or [])
+        rec["scope"] = {"files": list(ctx.p.get("files") or []),
+                        "forbidden_paths": list(ctx.p.get("forbidden_path") or []),
+                        "outside": seen["outside"], "forbidden": seen["forbidden"]}
     if ctx.pending_file.exists():
         rec["pending"] = str(ctx.pending_file)
-    if ctx.reviewer_profile == CLAUDE_REVIEW:
+    if ctx.reviewer_profile in CLAUDE_REVIEWS:
         rec["fallback_reviewer"] = True
+        if getattr(ctx.a, "cheap_review_grant", None):
+            rec["cheap_review_grant"] = ctx.a.cheap_review_grant
     if ctx.p["host"]:
         rec["host"] = ctx.p["host"]
     return rec
 
 
+def drop_pending_review(a):
+    """Remove one pending review and log why, without running anything."""
+    if a.id:
+        usage_error("--drop and --id do not go together: --id finishes a review, --drop gives it up")
+    reason = " ".join((a.reason or "").split())
+    if not reason:
+        usage_error("--drop needs --reason: the log keeps why the review was given up")
+    files = pending_files(a.drop, a.project)
+    if not files:
+        usage_error(f"no pending review for {a.drop}")
+    if len(files) > 1:
+        usage_error(f"{a.drop} is pending in several projects; add --project "
+                    + " or ".join(path.parent.name for path in files))
+    pending_file = files[0]
+    try:
+        p = json.loads(pending_file.read_text())
+    except (ValueError, OSError):
+        p = {}
+    if not isinstance(p, dict):
+        p = {}
+    rec = {"kind": "pending_dropped", "id": p.get("id") or a.drop,
+           "project": p.get("project") or pending_file.parent.name,
+           "at": now().isoformat(timespec="seconds"), "reason": reason,
+           "pending_since": p.get("created"), "executor_profile": p.get("executor_profile"),
+           "review_route": p.get("review_route"), "base": p.get("base"), "head": p.get("head"),
+           "file": str(pending_file)}
+    append({key: value for key, value in rec.items() if value is not None})
+    pending_file.unlink()
+    print(f"dropped the pending review of {rec['id']} ({rec['project']}): {reason}")
+
+
 def cmd_review_pending(a):
+    if getattr(a, "drop", None):
+        drop_pending_review(a)
+        return
+    if a.reason is not None:
+        usage_error("--reason goes with --drop")
     if not a.id:
         list_pending_reviews(a)
         return
     pending_file, p = load_pending_review(a)
     ctx = pending_context(a, pending_file, p)
     ctx.route = pending_route(a, ctx)
-    run_pending_route(ctx)
+    if p.get("review_class", "logic") == "fidelity" and not ctx.route:
+        ctx.outcome, ctx.error = "no_reviewer", fidelity_no_reviewer_error()
+    else:
+        run_pending_route(ctx)
     pending_fix(ctx)
     c = conclude(ctx.outcome, ctx.review, ctx.fix)
     summary_file = pending_summary(ctx, c)

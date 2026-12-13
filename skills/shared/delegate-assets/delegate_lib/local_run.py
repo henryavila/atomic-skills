@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from delegate_lib.checkpoint import (
     CheckpointSpec, write_checkpoint,
 )
 from delegate_lib.config import (
-    AGY_GIT_GLOBAL_LIMIT, ATTRIBUTION, CLAUDE_REVIEW, RUNNING, model_variant, review_method,
+    AGY_GIT_GLOBAL_LIMIT, ATTRIBUTION, CLAUDE_REVIEWS, RUNNING, model_variant, review_method,
 )
 from delegate_lib.core import (
     append, git, local_machine, now, set_attribution,
@@ -104,9 +105,18 @@ def _acquire_and_wait(run):
                     run.started = now().isoformat(timespec="microseconds")
                     run.t0 = time.monotonic()
                     run.wait_duration_s = run.t0 - run.queued_at
-                    child_env = child_environment(executor, os.environ, setup.policy["env"], cwd)
+                    # A policy that names a scratch directory (the Claude
+                    # reviewer) runs the child there: the sandbox always lets
+                    # a command write its working directory and $TMPDIR, so
+                    # the runner makes that directory and lets PWD name it.
+                    launch_cwd = setup.policy.get("launch_cwd") or cwd
+                    scratch = setup.policy.get("scratch")
+                    if scratch:
+                        Path(scratch).mkdir(parents=True, exist_ok=True)
+                    child_env = child_environment(executor, os.environ, setup.policy["env"],
+                                                 launch_cwd)
                     run.p = subprocess.Popen(
-                        run.argv, cwd=cwd, stdout=so, stderr=se,
+                        run.argv, cwd=launch_cwd, stdout=so, stderr=se,
                         stdin=run.si if run.si is not None else subprocess.DEVNULL,
                         start_new_session=True, env=child_env,
                     )
@@ -189,6 +199,11 @@ def _cleanup_local_run(run):
                     run.git_global.unlink(missing_ok=True)
                 except OSError:
                     pass
+            scratch = run.setup.policy.get("scratch")
+            if scratch:
+                # The run's `.claude/` folder and anything the sandbox let it
+                # write live here; nothing outside it survives the run.
+                shutil.rmtree(scratch, ignore_errors=True)
 
 
 def _checkpoint_stopped_run(role, run):
@@ -351,7 +366,7 @@ def execute_run(task_id, task, role, options=None, **fields):
 
 def cmd_run(a):
     refuse_outside_workstream(a.role, a.cwd)
-    if (a.profile == CLAUDE_REVIEW and a.role == "review" and a.allow_claude_review and not a.host
+    if (a.profile in CLAUDE_REVIEWS and a.role == "review" and a.allow_claude_review and not a.host
             and a.author_family not in (None, "anthropic")):
         check_claude_login()
     set_attribution(a.cwd, a.milestone)
@@ -362,7 +377,8 @@ def cmd_run(a):
         wait_s=getattr(a, "wait", 3600), attempt=a.attempt,
         confirmed=a.confirmed, allow_peak=a.allow_peak, diff_range=a.diff_range, attachments=a.attach,
         access_mode=a.access, host=a.host, idle_timeout=a.idle_timeout, resume=a.resume,
-        allow_claude_review=a.allow_claude_review, author_family=a.author_family,
+        allow_claude_review=a.allow_claude_review, allow_muse=a.allow_muse,
+        author_family=a.author_family,
         diff_exclude=a.diff_exclude,
     )
     print(json.dumps(rec, ensure_ascii=False, indent=1))

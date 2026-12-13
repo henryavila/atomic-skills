@@ -1,7 +1,7 @@
 import re
 
 from delegate_lib.severity_data import (
-    ANOTHER_FINDING, ANSWER_RE, A_QUOTE, COUNTED, FINDINGS_RE,
+    AGAINST_SOURCE, ANOTHER_FINDING, ANSWER_RE, A_QUOTE, COUNTED, FINDINGS_RE,
     FINDING_ID_RE, FINDING_LINE_RE, QUOTE_MARKS, RAN_LINE_RE, SEVERITY_RUBRIC, TOTAL_RE,
 )
 from delegate_lib.config import (
@@ -13,13 +13,14 @@ def compute_severity(answers, table=None):
     """The class of one finding from its six answers, by the first matching
     row of SEVERITY_RUBRIC["table"]: major, medium, minor, pre-existing or
     merged; None when no row matches. The answers are not checked here
-    (answer_problems does that): dup and card match as "another finding" and
-    "a quote" for any value other than "none"."""
+    (answer_problems does that): dup matches as "another finding" and card as
+    "a quote" for any value other than "none" and "against-source"."""
     table = SEVERITY_RUBRIC["table"] if table is None else table
     seen = dict(answers)
-    for key, any_value in (("dup", ANOTHER_FINDING), ("card", A_QUOTE)):
-        if key in seen and seen[key] != "none":
-            seen[key] = any_value
+    if "dup" in seen and seen["dup"] != "none":
+        seen["dup"] = ANOTHER_FINDING
+    if seen.get("card", "none") not in ("none", AGAINST_SOURCE):
+        seen["card"] = A_QUOTE
     for i, row in enumerate(table):
         if all(seen.get(key) in values for key, values in row["when"].items()):
             if "lowers" in row:
@@ -74,7 +75,9 @@ def answers_summary(answers, dup_not_merged=None):
     for key, default in (("origin", "diff"), ("dup", "none"), ("card", "none")):
         if key in answers and answers[key] != default:
             if key == "card":
-                bits.append(f'card="{answers[key]}"')
+                text = answers[key]
+                # A quote kept with its marks is shown as the reviewer wrote it.
+                bits.append(f"card={text}" if text[:1] in QUOTE_MARKS else f'card="{text}"')
             elif key == "dup" and dup_not_merged:
                 bits.append(f"dup={answers[key]} (not merged: {dup_not_merged})")
             else:
@@ -97,13 +100,22 @@ def read_answers(parts):
         key, value = match.group(1), match.group(2).strip()
         i += 1
         if key == "card":
-            # A quote may hold a "|": it runs to its closing mark.
             closer = QUOTE_MARKS.get(value[:1])
-            while (closer and not (len(value) > 1 and value.endswith(closer))
-                   and i < len(parts) and not ANSWER_RE.match(parts[i])):
-                value += " | " + parts[i]
-                i += 1
-            value = card_answer(value)
+            if closer:
+                # A quote may hold a "|": it runs to its closing mark. The first
+                # part may be the opening mark alone.
+                while (not (len(value) > 1 and value.endswith(closer))
+                       and i < len(parts) and not ANSWER_RE.match(parts[i])):
+                    value += " | " + parts[i]
+                    i += 1
+                text = card_answer(value)
+                # A quoted text is a quote whatever it says: when its words are
+                # a reserved answer, the marks are kept so it is never read as
+                # the bare word. An empty quote is no card at all.
+                value = (value if text in ("none", AGAINST_SOURCE) and value[1:-1].strip()
+                         else text)
+            else:
+                value = card_answer(value)
         answers[key] = value
     return location, answers, parts[i] if i < len(parts) else ""
 
@@ -125,8 +137,10 @@ def finding_dup_circular(findings, first, i):
     return False
 
 
-def finding_dup_reason(findings, first, i):
-    """Why this finding's dup merges nothing, or None when it does merge."""
+def finding_dup_reason(findings, first, i, no_command=False):
+    """Why this finding's dup merges nothing, or None when it does merge. The
+    finding the dup points to is classified with the same `no_command` as this
+    one, so its cached severity follows the same proof rule."""
     dup = finding_dup_target(findings, i)
     if dup is None:
         return None
@@ -136,33 +150,42 @@ def finding_dup_reason(findings, first, i):
         return "no such finding"
     if finding_dup_circular(findings, first, i):
         return "circular"
-    if classify_finding(findings, first, first[dup]) == "merged":
+    if classify_finding(findings, first, first[dup], no_command) == "merged":
         return f"{dup} is merged itself"
     return None
 
 
-def classify_finding(findings, first, i):
-    """Set the severity and problems of one finding, and return the severity."""
+def classify_finding(findings, first, i, no_command=False):
+    """Set the severity and problems of one finding, and return the severity.
+    With `no_command`, a finding that answered `proof=shown` is classified as
+    if it answered `proof=none`, its answers kept as the reviewer wrote them,
+    and it records that the review reported no command. A finding classified
+    on the way (the target of a dup) gets the same rule."""
     finding = findings[i]
     if "severity" in finding:
         return finding["severity"]
     finding["severity"] = "unclassified"  # never merged into while it is being decided
-    answers, problems, dup = finding["answers"], answer_problems(finding["answers"]), finding_dup_target(findings, i)
+    answers, problems = finding["answers"], answer_problems(finding["answers"])
+    no_proof = no_command and answers.get("proof") == "shown"
+    severity_answers = dict(answers, proof="none") if no_proof else answers
+    dup = finding_dup_target(findings, i)
     if not problems and dup is not None:
-        reason = finding_dup_reason(findings, first, i)
+        reason = finding_dup_reason(findings, first, i, no_command)
         if reason:
-            answers = dict(answers, dup="none")
+            severity_answers = dict(severity_answers, dup="none")
             finding["dup_not_merged"] = reason
-    severity = None if problems else compute_severity(answers)
+    severity = None if problems else compute_severity(severity_answers)
     if severity is None and not problems:
         problems = ["no row of the table matches these answers"]
+    if no_proof:
+        problems = problems + ["proof=shown but the review reported no command"]
     if problems:
         finding["problems"] = problems
     finding["severity"] = severity or "unclassified"
     return finding["severity"]
 
 
-def classify_findings(findings):
+def classify_findings(findings, no_command=False):
     """Set "severity" (and "problems", "dup_not_merged") on each finding of a
     rubric-format answer, each a dict with "id" and "answers".
 
@@ -170,12 +193,13 @@ def classify_findings(findings):
     is not merged itself. A dup that names the finding itself, names no
     finding of the answer, goes round in a circle (F01 -> F02 -> F01) or
     points to a merged finding merges nothing: that finding is classified by
-    its other answers, and its answers are kept as given."""
+    its other answers, and its answers are kept as given. With `no_command`,
+    every `proof=shown` is classified as `proof=none`."""
     first: dict = {}
     for i, finding in enumerate(findings):
         first.setdefault(finding["id"], i)
     for i in range(len(findings)):
-        classify_finding(findings, first, i)
+        classify_finding(findings, first, i, no_command)
 
 
 def computed_summary(finding, what):
@@ -276,13 +300,16 @@ def parse_review(text):
     totals = [dict(zip(COUNTED, map(int, m.groups()))) for m in map(TOTAL_RE.match, lines) if m]
     computed = bool(marks) or any(ANSWER_RE.match(part) for _, parts, _ in rows for part in parts)
     findings, summary = [], []
+    ran, ran_none = parse_ran(lines)
     if computed:
         texts = []
         for fid, parts, _ in rows:
             location, answers, what = read_answers(parts)
             findings.append({"id": fid, "location": location, "answers": answers})
             texts.append(what)
-        classify_findings(findings)
+        # A review that reported no command proves nothing: every proof=shown
+        # is classified as proof=none, so no unproven major opens a fix round.
+        classify_findings(findings, no_command=not ran)
         summary = [computed_summary(finding, what) for finding, what in zip(findings, texts)]
     else:
         for fid, parts, line in rows:
@@ -307,7 +334,6 @@ def parse_review(text):
     # FINDINGS above 0 with no finding line the runner can read is not a clean
     # review: it is incomplete, like an answer without its closing line.
     complete = (marks[-1] == 0 or bool(rows)) if marks else bool(totals)
-    ran, ran_none = parse_ran(lines)
     review: dict[str, object] = {
         "severity_source": "computed" if computed else "reviewer",
         "complete": complete,

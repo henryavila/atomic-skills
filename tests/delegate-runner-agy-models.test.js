@@ -155,7 +155,12 @@ describe('delegate.py Antigravity model catalogue', () => {
     assert.equal(out.profiles.agy.model, HYDROGEN_HIGH);
     assert.equal(out.profiles['agy-argon'].offered, false);
     assert.equal(out.profiles['agy-argon-review'].offered, false);
-    assert.deepEqual(out.route, ['codex', 'agy', 'agy-argon']);
+    // Argon left the default routes; a review route shows a not-offered profile moved last.
+    assert.deepEqual(out.route, ['hy4-flash', 'flash', 'savant', 'codex', 'agy']);
+    const noXhigh = route({ FAKE_AGY_MODELS: catalogue([HYDROGEN_HIGH, SONNET, 'claude-opus-5-5-medium']),
+      DELEGATE_MODEL_CATALOG_TTL: '0' });
+    assert.equal(noXhigh.profiles['agy-review'].offered, false);
+    assert.deepEqual(noXhigh.review_routes.openai, ['agy-sonnet-review', 'agy-review']);
     const profiles = runDelegate(['profiles'], { ...baseEnv, ...env });
     assert.equal(profiles.status, 0, profiles.stderr);
     assert.match(profiles.stdout, /^agy \| agy \| gemini-4-hydrogen-high \| gemini \| found$/m);

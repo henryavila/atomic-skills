@@ -38,6 +38,7 @@ const NEW_REVIEW = [
   'F04 | docs/b.md:2 | origin=diff | dup=F02 | card=none | kind=doc-loose | reach=- | proof=shown | the same wrong flag again | docs/b.md:2',
   'F05 | src/c.js:1 | origin=diff | dup=none | card=none | kind=style | reach=- | proof=shown | a major problem in naming, says the reviewer | src/c.js:1 names it x',
   'F06 | src/d.js:7 | origin=diff | dup=none | card=none | kind=bug | reach=normal | proof=shown | an unknown kind | src/d.js:7',
+  'RAN | npm test | exit 0, 231 tests pass',
   'FINDINGS 6',
 ].join('\n') + '\n';
 const OLD_WRONG_TOTAL = 'R01 | medium | a.js:3 | issue | saw | fix\nTOTAL major=3 medium=0 minor=0\n';
