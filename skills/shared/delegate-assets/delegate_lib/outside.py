@@ -1,6 +1,10 @@
+import datetime as dt
+import json
 import os
 
-from delegate_lib.core import git
+from delegate_lib.config import LOG
+from delegate_lib.core import git, now
+from delegate_lib.markers import active_pipelines
 from delegate_lib.slots import _get_active_slots, get_active_slots
 
 
@@ -34,6 +38,56 @@ def _busy_cwds(slots_locked=False):
         return [_absolute(data["cwd"]) for _, data in active if data.get("cwd")]
     except (OSError, ValueError, TypeError, AttributeError):
         return []
+
+
+def _pipeline_cwds():
+    """Absolute worktree of every pipeline running now; never fails."""
+    try:
+        # A marker whose runner died says nothing about who wrote there (L4-REV F03).
+        return [_absolute(m["cwd"]) for m in active_pipelines()
+                if m.get("cwd") and not m.get("runner_gone")]
+    except (OSError, ValueError, TypeError, AttributeError):
+        return []
+
+
+# How much of the end of the log a run reads for the pipelines that ended
+# while it ran: enough for a day of records, never the whole file.
+LOG_TAIL_BYTES = 4 * 1024 * 1024
+
+
+def _parse_time(text):
+    try:
+        moment = dt.datetime.fromisoformat(str(text))
+    except (TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
+
+
+def _pipelines_ended_since(since):
+    """Absolute worktree of every pipeline whose record was written after
+    `since` (an ISO time): it ran, at least in part, while this run did."""
+    start = _parse_time(since)
+    if start is None:
+        return []
+    try:
+        with open(LOG, "rb") as log:
+            log.seek(0, os.SEEK_END)
+            log.seek(max(0, log.tell() - LOG_TAIL_BYTES))
+            lines = log.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    found = []
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict) or rec.get("kind") != "pipeline" or not rec.get("cwd"):
+            continue
+        ended = _parse_time(rec.get("at"))
+        if ended is not None and ended >= start:
+            found.append(_absolute(rec["cwd"]))
+    return found
 
 
 def _worktree_entries(cwd):
@@ -76,19 +130,28 @@ def outside_snapshot(cwd, slots_locked=False):
         "branches": branches,
         "worktrees": _worktrees(cwd),
         "busy": _busy_cwds(slots_locked),
+        "pipelines": _pipeline_cwds(),
+        "at": now().isoformat(timespec="seconds"),
     }
 
 
 def outside_changes(before, after, cwd):
     """What changed outside `cwd` between two snapshots, sorted and short.
 
-    The branch of `cwd` and any branch checked out in a worktree another
-    delegate run has busy are not changes this run should account for.
+    The branch of `cwd` is not a change this run should account for, and
+    neither is a worktree another delegate run or pipeline had busy (A3.5):
+    one with a run in a slot, a pipeline running at the start or the end of
+    this run, or a pipeline whose record was written while it ran. The
+    branch checked out there and the worktree itself, when it is new, belong
+    to that run.
     """
     before = before if isinstance(before, dict) else {}
     after = after if isinstance(after, dict) else {}
     skipped = {_short(before.get("branch"))} - {""}
-    busy = {_absolute(path) for path in (before.get("busy") or []) + (after.get("busy") or [])}
+    busy = {_absolute(path) for path in (before.get("busy") or []) + (after.get("busy") or [])
+            + (before.get("pipelines") or []) + (after.get("pipelines") or [])}
+    if before.get("at"):
+        busy |= set(_pipelines_ended_since(before["at"]))
     if busy:
         mapped = _worktree_branches(cwd)
         skipped |= {mapped[path] for path in busy if path in mapped}
@@ -100,7 +163,8 @@ def outside_changes(before, after, cwd):
     old_trees = {_absolute(path) for path in before.get("worktrees") or []}
     cwd = _absolute(cwd)
     worktrees_new = sorted({_absolute(path) for path in after.get("worktrees") or []
-                            if _absolute(path) not in old_trees and _absolute(path) != cwd})
+                            if _absolute(path) not in old_trees and _absolute(path) != cwd
+                            and _absolute(path) not in busy})
     return {
         "branches_new": branches_new,
         "branches_moved": branches_moved,

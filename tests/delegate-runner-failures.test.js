@@ -1269,10 +1269,10 @@ for code, expected in ((-15, 15), (143, 15), (144, 16), (1, None), (128, None), 
       assert.match(summary(), /commit.*fail/i);
     });
   }
-  for (const failure of ['review_wrote', 'error', 'timeout']) {
+  // A reviewer that ends `error` passes the review on (A2.4): see the pipeline tests.
+  for (const failure of ['review_wrote', 'timeout']) {
     it(`D4 R03 stops on nonrecoverable reviewer ${failure}`, () => {
-      const cfg = failure === 'review_wrote' ? { FAKE_TOUCH_FILE: 'README.md' }
-        : failure === 'error' ? { FAKE_EXIT: 2 } : { FAKE_SLEEP: 2 };
+      const cfg = failure === 'review_wrote' ? { FAKE_TOUCH_FILE: 'README.md' } : { FAKE_SLEEP: 2 };
       const res = runDelegate(pipelineArgs(['--review-timeout', '1']), steps([
         { FAKE_COMMIT_FILE: 'feature' }, cfg, {},
       ]));

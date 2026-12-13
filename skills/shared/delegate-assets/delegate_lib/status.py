@@ -13,8 +13,10 @@ from delegate_lib.markers import (
 from delegate_lib.access import (
     AccessRequest, access_policy,
 )
+from delegate_lib.runner_version import describe, runner_info
+from delegate_lib.queues import limits_by_key, long_limit_lines, long_limits, print_lines, queue_lines, queues
 from delegate_lib.availability import (
-    agy_claude_model, cpu_count, oversubscription_warning,
+    agy_claude_model, cpu_count, oversubscription_warning, provider_limits,
 )
 from delegate_lib.config import (
     AGY_MODEL_PATTERNS, CLAUDE_REVIEWS, FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, MUSE_MODEL,
@@ -184,13 +186,16 @@ def cmd_status(a):
     local_runs = sum(1 for run in runs if not run["remote"])
     if getattr(a, "json", False):
         print(json.dumps({"paused": PAUSED.exists(), "active": runs, "gates": gates,
-                          "load": {"local_runs": local_runs, "cores": cores}},
+                          "load": {"local_runs": local_runs, "cores": cores},
+                          "runner": runner_info(), "queues": queues(),
+                          "long_limits": long_limits(limits_by_key(provider_limits()))},
                          ensure_ascii=False, indent=1))
         return
     if PAUSED.exists():
         print("paused")
     else:
         print("active")
+    print("runner: " + describe(runner_info()))
 
     now_dt = now()
     for run in runs:
@@ -200,6 +205,8 @@ def cmd_status(a):
 
     if cores is not None and local_runs > cores:
         print(oversubscription_warning(local_runs, cores))
+    print_lines(queue_lines())
+    print_lines(long_limit_lines(limits_by_key(provider_limits())))
 
     pending = len(pending_files())
     if pending:

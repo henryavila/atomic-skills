@@ -35,6 +35,19 @@ if (process.env.DELEGATE_TEST_PYTHON) assert.equal(pythonProbe.status, 0, python
 const hasPython3 = pythonProbe.status === 0;
 const PYTHON3 = hasPython3 ? pythonProbe.stdout.trim() : 'python3';
 
+// The runner waits for a quiet machine before each host gate (up to 10 min).
+// A test suite keeps the machine busy, so every runner a test starts checks
+// once and goes on, unless the test sets its own value.
+if (process.env.DELEGATE_GATE_QUIET_WAIT_S === undefined) {
+  process.env.DELEGATE_GATE_QUIET_WAIT_S = '0';
+}
+// A suite runs the runner from its checkout, which is no published release:
+// its warning would be the first stderr line of every run. The runner version
+// tests turn it back on.
+if (process.env.DELEGATE_QUIET_UNRELEASED === undefined) {
+  process.env.DELEGATE_QUIET_UNRELEASED = '1';
+}
+
 const FAKE_SCRIPT = `#!${PYTHON3}
 import json, os, pathlib, subprocess, sys, time
 

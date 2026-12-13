@@ -324,8 +324,12 @@ print(json.dumps({"outcome": c["outcome"], "final": c["final"], "open": len(c["o
         { FAKE_COMMIT_FILE: 'feature.txt' }, review(WITH_MAJOR), { FAKE_COMMIT_FILE: 'fix.txt' }, review(FIXED)]));
       assert.equal(res.status, 1, res.stderr);
       assert.deepEqual(runs().map((r) => r.role), ['implement', 'review', 'fix']);
-      assert.equal(gateCount(), 2);
+      // The failed gate after the fix runs once more on the same HEAD (A3.2).
+      assert.equal(gateCount(), 3);
       const rec = pipeRec();
+      assert.equal(rec.fix_round.gate_flaky, false);
+      assert.equal(rec.fix_round.gate_first_run.exit, 1);
+      assert.match(summary(), /^- gate after the fix failed 2 times on the same HEAD \(first exit 1, /m);
       assert.equal(rec.outcome, 'gate_failed');
       assert.equal(rec.final, 'gate_failed');
       assert.equal(rec.failed_step, 'fix_gate');

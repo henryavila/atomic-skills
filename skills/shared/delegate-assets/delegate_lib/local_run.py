@@ -24,6 +24,8 @@ from delegate_lib.failures import (
     FailureInput, agy_denied_permission, check_claude_login, child_environment, classify_failure,
     claude_login_help, claude_login_missing, error_exit_fields, review_severity_fields,
 )
+from delegate_lib.claude_output import split_claude_output
+from delegate_lib.queues import waiting_marker
 from delegate_lib.outside import (
     outside_changes, outside_snapshot,
 )
@@ -88,46 +90,48 @@ def _acquire_and_wait(run):
             setup.policy["env"]["GIT_CONFIG_GLOBAL"] = str(run.git_global)
             setup.policy["access"]["limits"].append(AGY_GIT_GLOBAL_LIMIT)
     with open(setup.stdout, "w") as so, open(setup.stderr, "w") as se:
-        while True:
-            check_paused()
-            if os.getppid() != parent_pid:
-                raise ParentGone()
-            with SlotLock():
-                active = _get_active_slots(executor)
-                if len(active) < run.max_slots:
-                    check_paused()
-                    run.snap0 = tree_snapshot(cwd)
-                    # SlotLock is held here and flock is not re-entrant.
-                    run.outside0 = (outside_snapshot(cwd, slots_locked=True)
-                                    if setup.role != "review" else {})
-                    run.head0 = run.snap0[0]
-                    run.dirty_before = bool(run.snap0[1])
-                    run.started = now().isoformat(timespec="microseconds")
-                    run.t0 = time.monotonic()
-                    run.wait_duration_s = run.t0 - run.queued_at
-                    # A policy that names a scratch directory (the Claude
-                    # reviewer) runs the child there: the sandbox always lets
-                    # a command write its working directory and $TMPDIR, so
-                    # the runner makes that directory and lets PWD name it.
-                    launch_cwd = setup.policy.get("launch_cwd") or cwd
-                    scratch = setup.policy.get("scratch")
-                    if scratch:
-                        Path(scratch).mkdir(parents=True, exist_ok=True)
-                    child_env = child_environment(executor, os.environ, setup.policy["env"],
-                                                 launch_cwd)
-                    run.p = subprocess.Popen(
-                        run.argv, cwd=launch_cwd, stdout=so, stderr=se,
-                        stdin=run.si if run.si is not None else subprocess.DEVNULL,
-                        start_new_session=True, env=child_env,
-                    )
-                    setup.tracker.watch(run.p.pid)
-                    _publish_slot(run)
-                    break
+        # While it waits, the run shows in its executor's queue (`status`).
+        with waiting_marker(identity, setup):
+            while True:
+                check_paused()
+                if os.getppid() != parent_pid:
+                    raise ParentGone()
+                with SlotLock():
+                    active = _get_active_slots(executor)
+                    if len(active) < run.max_slots:
+                        check_paused()
+                        run.snap0 = tree_snapshot(cwd)
+                        # SlotLock is held here and flock is not re-entrant.
+                        run.outside0 = (outside_snapshot(cwd, slots_locked=True)
+                                        if setup.role != "review" else {})
+                        run.head0 = run.snap0[0]
+                        run.dirty_before = bool(run.snap0[1])
+                        run.started = now().isoformat(timespec="microseconds")
+                        run.t0 = time.monotonic()
+                        run.wait_duration_s = run.t0 - run.queued_at
+                        # A policy that names a scratch directory (the Claude
+                        # reviewer) runs the child there: the sandbox always lets
+                        # a command write its working directory and $TMPDIR, so
+                        # the runner makes that directory and lets PWD name it.
+                        launch_cwd = setup.policy.get("launch_cwd") or cwd
+                        scratch = setup.policy.get("scratch")
+                        if scratch:
+                            Path(scratch).mkdir(parents=True, exist_ok=True)
+                        child_env = child_environment(executor, os.environ, setup.policy["env"],
+                                                     launch_cwd)
+                        run.p = subprocess.Popen(
+                            run.argv, cwd=launch_cwd, stdout=so, stderr=se,
+                            stdin=run.si if run.si is not None else subprocess.DEVNULL,
+                            start_new_session=True, env=child_env,
+                        )
+                        setup.tracker.watch(run.p.pid)
+                        _publish_slot(run)
+                        break
 
-            if time.time() >= run.deadline:
-                raise SlotTimeoutError(executor)
-            remaining = run.deadline - time.time()
-            time.sleep(min(5.0, max(0.05, remaining)))
+                if time.time() >= run.deadline:
+                    raise SlotTimeoutError(executor)
+                remaining = run.deadline - time.time()
+                time.sleep(min(5.0, max(0.05, remaining)))
 
         try:
             # Built inside the try: it runs git, and a stop signal that lands
@@ -251,16 +255,27 @@ def _run_local_executor(task, role, setup):
     return _complete_local_run(task, role, run)
 
 
+# Executors whose answer is a file of its own: Codex writes it with `-o`, and
+# the runner splits Claude Code's JSON result into it.
+LAST_MESSAGE_EXECUTORS = ("codex", "claude")
+
+
+def answer_file(setup):
+    """The file that holds the executor's answer."""
+    return setup.last_msg if setup.identity.executor in LAST_MESSAGE_EXECUTORS else setup.stdout
+
+
 def _local_outcome(run, role, snap1, outside=None):
     """Classify the finished local run from the tree before and after it."""
     setup = run.setup
     head1 = snap1[0]
     review_wrote = role == "review" and snap1 != run.snap0
-    review_output = ((setup.last_msg if setup.identity.executor == "codex" else setup.stdout)
-                     if role == "review" else None)
+    answer = answer_file(setup)
+    review_output = answer if role == "review" else None
     failure = run.orphan_failure or ("stalled" if run.stalled else classify_failure(
-        FailureInput(run.timed_out, run.p.returncode, setup.stdout, setup.stderr, review_wrote,
-                     review_output, setup.identity.executor)))
+        FailureInput(run.timed_out, run.p.returncode,
+                     answer if setup.identity.executor == "claude" else setup.stdout,
+                     setup.stderr, review_wrote, review_output, setup.identity.executor)))
     if failure == "none" and role != "review" and snap1 == run.snap0 and _outside_changed(outside):
         failure = "wrote_outside_cwd"
     commits = (git(setup.cwd, "rev-list", "--count", f"{run.head0}..{head1}")
@@ -303,11 +318,12 @@ def _local_run_record(task, role, run, outcome, outside=None):
         "access": setup.policy["access"], **setup.input_sizes,
         "orphans": setup.pending["orphans"],
     }
-    if identity.executor == "codex":
+    if identity.executor in LAST_MESSAGE_EXECUTORS:
         rec["last_message"] = str(setup.last_msg)
+    if run.claude_usage is not None:
+        rec["usage"] = run.claude_usage
     if role == "review" and outcome.failure == "none":
-        review_output = (setup.last_msg if identity.executor == "codex" else setup.stdout)
-        rec.update(review_severity_fields(review_output))
+        rec.update(review_severity_fields(answer_file(setup)))
     if run.agy_log is not None:
         rec["agy_log"] = str(run.agy_log)
     if outcome.failure == "permission_denied":
@@ -315,7 +331,7 @@ def _local_run_record(task, role, run, outcome, outside=None):
     if identity.executor == "claude":
         rec["fallback_reviewer"] = True
         rec["author_family"] = options.author_family
-        if rec["failure"] == "error" and claude_login_missing(setup.stdout):
+        if rec["failure"] == "error" and claude_login_missing(setup.last_msg):
             rec["hint"] = claude_login_help("Claude Code refused the local login")
             print(f"delegate: {rec['hint']}", file=sys.stderr)
     if run.stalled:
@@ -332,6 +348,8 @@ def _complete_local_run(task, role, run):
     outside = None
     if role != "review":
         outside = outside_changes(run.outside0, outside_snapshot(run.setup.cwd), run.setup.cwd)
+    if run.setup.identity.executor == "claude":
+        run.claude_usage = split_claude_output(run.setup.stdout, run.setup.last_msg)
     outcome = _local_outcome(run, role, snap1, outside)
     rec = _local_run_record(task, role, run, outcome, outside)
     if checkpoint is not None:

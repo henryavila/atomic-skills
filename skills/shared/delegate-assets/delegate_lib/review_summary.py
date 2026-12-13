@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from delegate_lib.gate_host import gate_note_lines, gate_record_fields
+
 from delegate_lib.config import (
     NOT_CLOSED,
 )
@@ -273,6 +275,7 @@ def fix_step_lines(fix, gate):
     if result and result.get("ran"):
         said = f"timed out (exit {result['exit']})" if result["timed_out"] else f"exit {result['exit']}"
         lines.append(f"- gate after the fix: `{gate}` | {said} | {result['duration_s']}s | log: {result['log']}")
+        lines += gate_note_lines(result, "gate after the fix")
     return lines
 
 
@@ -307,5 +310,5 @@ def fix_record(fix):
            "gate_duration_s": gate.get("duration_s", 0), "reviewer_profile": fix.get("reviewer"),
            "verdicts": {key: word for key, (word, _) in (fix.get("verdicts") or {}).items()},
            "new_findings": {key: review["counts"][key] for key in COUNTED} if review else None,
-           "error": fix.get("error")}
+           "error": fix.get("error"), **gate_record_fields(gate)}
     return {key: value for key, value in rec.items() if value is not None}

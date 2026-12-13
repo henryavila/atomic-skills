@@ -7,7 +7,7 @@ from delegate_lib.config import (
     CHEAP_REVIEWERS, CLAUDE_REVIEW, CLAUDE_REVIEWS, DEFAULT_COOLDOWN_S, EXECUTOR_ROUTES,
     LIMIT_CLEARED_BY, LOG, MODELS, MONTHS, MUSE_PROFILES, MUSE_WARNING, OPEN_DESIGN_ROUTE,
     RESET_AT_DATE_RE, RESET_AT_RE, RESET_IN_RE, RESET_ZONE_RE, REVIEW_ROUTES, RUN_OUTPUT_SUFFIXES,
-    SHELL_REVIEWERS,
+    FIDELITY_REVIEWERS,
 )
 from delegate_lib.model_catalog import agy_models, resolve_model
 from delegate_lib.core import (
@@ -17,6 +17,7 @@ from delegate_lib.failures import (
     claude_login, claude_login_help, claude_login_problem,
 )
 from delegate_lib.opencode_version import incompatible_message, opencode_version
+from delegate_lib.queues import long_limit_lines, long_limits, print_lines
 from delegate_lib.review_coverage import short_review_routes
 from delegate_lib.process import (
     duration_arg,
@@ -381,8 +382,9 @@ def review_warning(profile, avail, cheap=None, review_routes=None, review_class=
     """One line when the work of `profile` would have no reviewer now, else None.
 
     `review_routes` is the route `route` prints, after the filter or reorder of
-    the review class. A fidelity review takes only a reviewer with a shell, so
-    its empty route reports that instead of the quota fallback.
+    the review class. A fidelity review takes only a fidelity reviewer, so its
+    empty route says so; the quota fallback follows only when the cheap reviewer
+    is one of them.
     """
     family = MODELS[profile][2]
     reviewers = (REVIEW_ROUTES if review_routes is None else review_routes)[family]
@@ -390,10 +392,9 @@ def review_warning(profile, avail, cheap=None, review_routes=None, review_class=
         return None
     _, reason = no_reviewer_reason(family, reviewers, avail)
     if review_class == "fidelity":
-        if not reviewers:
-            reason = "no reviewer with a shell in the review route"
-        return (f"{profile}: {reason}; a fidelity review takes only a reviewer with a "
-                f"shell ({', '.join(SHELL_REVIEWERS)})")
+        reason = reason if reviewers else "no fidelity reviewer in the review route"
+        if cheap not in FIDELITY_REVIEWERS:
+            return fidelity_warning(profile, reason)
     fallback = "; no cheap reviewer for this orchestrator: the review waits as review_pending"
     if cheap and MODELS[cheap][2] == family:
         fallback = f"; {cheap} cannot review {family} work: the review waits as review_pending"
@@ -430,9 +431,12 @@ def availability(now_dt=None):
         pool = agy_pool(model) if executor == "agy" else None
         live = quota.get(pool)
         limit = limits.get(limit_key(executor, model))
-        if live is not None:
-            # What Antigravity reports now replaces what the log inferred.
-            limit = {"until": live["until"], "source": "quota"} if live["until"] else None
+        if live is not None and live["until"] and (limit is None or live["until"] > limit["until"]):
+            # What Antigravity reports now adds to what the log inferred and
+            # never clears it: a group whose quota reads as left can still
+            # refuse a run (a sub-limit the quota does not show), and the run
+            # that hit it is what the log remembers. The later reset wins.
+            limit = {"until": live["until"], "source": "quota"}
         path = find_optional(executor)
         incompatible = None
         if path and executor == "opencode":
@@ -474,9 +478,9 @@ def reserve_payload(cheap, risk, orchestrator_family):
 
 def print_reserve(cheap, risk, orchestrator_family, review_class="logic"):
     """The cheap reviewer line and the Muse warning of plain `route`."""
-    if cheap and review_class == "fidelity":
+    if cheap and review_class == "fidelity" and cheap not in FIDELITY_REVIEWERS:
         print(f"cheap reviewer ({risk} risk, {orchestrator_family} orchestrator): {cheap}, "
-              "but a fidelity review takes only a reviewer with a shell")
+              f"but a fidelity review takes only {', '.join(FIDELITY_REVIEWERS)}")
     elif cheap:
         print(f"cheap reviewer ({risk} risk, {orchestrator_family} orchestrator): {cheap}, only when "
               "every reviewer above is out of quota, one reviewer only, with the operator's yes")
@@ -484,6 +488,12 @@ def print_reserve(cheap, risk, orchestrator_family, review_class="logic"):
         print(f"cheap reviewer: none for a {orchestrator_family} orchestrator; "
               "a review with no reviewer waits as review_pending")
     print(f"not by default: {MUSE_WARNING}")
+
+
+def fidelity_warning(profile, reason):
+    """The warning of an executor whose fidelity review route is empty or unusable."""
+    return (f"{profile}: {reason}; a fidelity review takes only a reviewer with a shell "
+            f"({', '.join(FIDELITY_REVIEWERS)})")
 
 
 def review_class_routes(review_routes, review_class, cheap):
@@ -496,7 +506,7 @@ def review_class_routes(review_routes, review_class, cheap):
     """
     routes = {}
     for family, profiles in review_routes.items():
-        selected = ([p for p in profiles if p in SHELL_REVIEWERS]
+        selected = ([p for p in profiles if p in FIDELITY_REVIEWERS]
                     if review_class == "fidelity" else list(profiles))
         if review_class == "mechanical" and cheap:
             selected = [cheap] + [p for p in selected if p != cheap]
@@ -509,7 +519,7 @@ def route_short_warnings(review_class, route, review_routes, cheap, avail):
 
     Each family's route ends with the cheap reviewer, the reserve `route`
     prints apart. A mechanical review puts it first by design, and a fidelity
-    review takes no Claude reviewer at all, so neither gets the warning.
+    review keeps only its fidelity reviewers by design, so neither gets the warning.
     """
     if review_class != "logic":
         return []
@@ -549,7 +559,8 @@ def cmd_route(a):
         payload = {"role": a.role, "route": route, "peak": peak, "review_routes": review_routes,
                    "review_class": a.review_class,
                    **reserve_payload(cheap, risk, a.orchestrator_family),
-                   "profiles": avail, "quota": quota, "warnings": warnings}
+                   "profiles": avail, "quota": quota, "warnings": warnings,
+                   "long_limits": long_limits(avail)}
         if bad_names:
             payload["incompatible"] = {"profiles": bad_names, "opencode": bad_version,
                                        "fix": incompatible_message(bad_version)}
@@ -557,6 +568,7 @@ def cmd_route(a):
         return
     print("route: " + ",".join(route))
     print(f"review class: {a.review_class}")
+    print_lines(long_limit_lines(avail))
     if load_warning:
         print(load_warning)
     if bad_names:

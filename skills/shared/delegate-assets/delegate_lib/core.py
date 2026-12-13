@@ -139,6 +139,9 @@ def set_attribution(cwd, milestone):
     ATTRIBUTION.update(repo=repo_identity(cwd), milestone=milestone)
 
 
+RUNNER_KINDS = ("run", "pipeline", "verdict", "exception")
+
+
 def append(rec):
     if rec.get("kind") in ("run", "pipeline"):
         # Every run says where its executor ran: the --host name, or this machine.
@@ -147,6 +150,10 @@ def append(rec):
         # And what it worked for; a record that names its own keeps them.
         for key, value in ATTRIBUTION.items():
             rec.setdefault(key, value)
+    if rec.get("kind") in RUNNER_KINDS and "runner" not in rec:
+        # Which runner code wrote it, and whether it is a published release (A3.4).
+        from delegate_lib.runner_version import runner_info
+        rec["runner"] = runner_info()
     LOG.parent.mkdir(parents=True, exist_ok=True)
     with open(LOG, "a") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
