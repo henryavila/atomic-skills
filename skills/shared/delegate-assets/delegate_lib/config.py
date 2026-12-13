@@ -398,7 +398,7 @@ the checkpoint commit: build on it. The note the runner wrote when it stopped:
 # not drift apart by rewording.
 REVIEW_CHECKS = """## Checks you run
 
-Before you answer, run the tests the author's card names (its "How to check" lines, or the test command of the area it touches) and any command that proves or disproves a finding. Before the `FINDINGS` line write one line for each command you ran, in this format: `RAN | <command> | <exit code and the line that shows the result>`. If your sandbox cannot run commands, or the card names no test, write one line `RAN none | <why>` instead. Never state that a test, a function or a file did not change without finding it in the file at HEAD by its line number.
+Before you answer, run the tests the author's card names (its "How to check" lines, or the test command of the area it touches) and any command that proves or disproves a finding. Before the `FINDINGS` line write one line for each command you ran, in this format: `RAN | <command> | <exit code and the line that shows the result>`. If your sandbox cannot run commands, or the card names no test, write one line `RAN none | <why>` instead. When the environment variable `DELEGATE_SCRATCH` is set, it is the only directory your sandbox can write: run each command that needs a temporary directory as `TMPDIR="$DELEGATE_SCRATCH" <command>`, because a shell startup file may set TMPDIR to a directory you cannot write. Never state that a test, a function or a file did not change without finding it in the file at HEAD by its line number.
 """
 # A command from a `RAN` line is kept up to this many characters.
 RAN_COMMAND_CHARS = 200

@@ -106,6 +106,9 @@ def child_environment(executor, environ, policy_env, cwd):
                if k == "CLAUDE_CONFIG_DIR" or not k.startswith(("CLAUDE", "ANTHROPIC_"))}
     env["PWD"] = cwd
     env.pop("OLDPWD", None)
+    # Only a policy that made a scratch names one; an inherited value would
+    # send the reviewer to a directory its sandbox cannot write.
+    env.pop("DELEGATE_SCRATCH", None)
     env.update(policy_env)
     return env
 

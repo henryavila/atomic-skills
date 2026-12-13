@@ -132,6 +132,9 @@ if cwd_tmpdir_file:
         "cwd": os.getcwd(),
         "tmpdir": os.environ.get("TMPDIR"),
         "claude_code_tmpdir": os.environ.get("CLAUDE_CODE_TMPDIR"),
+        "delegate_scratch": os.environ.get("DELEGATE_SCRATCH"),
+        "scratch_is_dir": bool(os.environ.get("DELEGATE_SCRATCH"))
+                          and os.path.isdir(os.environ["DELEGATE_SCRATCH"]),
     }))
 
 pwd_seen = os.environ.get("FAKE_PWD_OUTPUT")

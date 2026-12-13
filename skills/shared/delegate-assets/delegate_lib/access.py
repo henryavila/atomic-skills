@@ -4,9 +4,13 @@ from pathlib import Path
 from delegate_lib.config import (
     FORBIDDEN_ARGV_FLAGS, HOME, model_with_variant,
 )
+from delegate_lib.codex_version import codex_version
 from delegate_lib.core import (
-    find, git_common_dir, is_within, unique_paths,
+    find, find_optional, git_common_dir, is_within, unique_paths,
 )
+
+# The Codex permission profile a local reviewer runs under (see codex_version).
+CODEX_REVIEW_PROFILE = "delegate_review"
 
 
 # A review's shell rules deny the commands that write git state or open a
@@ -57,6 +61,7 @@ class AccessRequest:
     strict: bool = False
     common_dir: object = None
     home_dirs: object = None
+    remote: bool = False
 
 
 @dataclasses.dataclass
@@ -73,6 +78,7 @@ class AccessContext:
     extra_read: list
     git_common_limit: str
     out_path: object = None
+    remote: bool = False
 
 
 def _claude_access(context):
@@ -162,9 +168,65 @@ def _strict_codex_access(context):
     # workspace-write network switch and the extra writable directory.
     limits = ["strict: no network and no --add-dir; "
               "the codex sandbox mode is unchanged"]
-    return {"argv": [], "env": {}, "access": {
+    result = {"argv": [], "env": {}, "access": {
         "mode": "strict", "network": False, "git_write": False,
         "extra_read": [], "limits": limits}}
+    if context.review:
+        _codex_review_scratch(context, result)
+    return result
+
+
+
+def toml_string(text):
+    """A TOML basic string. TOML refuses a raw control character (U+0000 to
+    U+001F and U+007F) and the surrogate pairs json.dumps writes outside the
+    BMP, so only those, the quote and the backslash are escaped."""
+    out = []
+    for ch in text:
+        if ch in '"\\':
+            out.append("\\" + ch)
+        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
+            out.append(f"\\u{ord(ch):04X}")
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
+def _codex_review_scratch(context, result):
+    """Give a local Codex reviewer a scratch it can write, when the CLI allows it.
+
+    The read-only sandbox refuses every write, so a reviewer could not create
+    the temporary directory a test suite needs (848 of 900 tests failed only
+    for that in a review of 13/12/2026). From codex-cli 0.170.0 a named
+    permission profile reads the whole disk, as read-only did, and writes only
+    the scratch; build_argv then drops `--sandbox read-only`, which would win
+    over the profile. The scratch is a short name (cx-<6 hex>) in the runner's
+    $TMPDIR and is removed with the run. A login shell may set TMPDIR again
+    (a ~/.zshenv that exports it), so the scratch also reaches the reviewer as
+    DELEGATE_SCRATCH, which the review prompt tells it to use as TMPDIR.
+
+    A remote review, an older or an unknown CLI keeps the read-only sandbox.
+    """
+    limits = result["access"]["limits"]
+    if context.remote:
+        limits.append("a remote codex review keeps the read-only sandbox, which writes "
+                      "nowhere: the runner does not check the remote CLI's version")
+        return
+    path = find_optional("codex")
+    version, supported = codex_version(path) if path else ("unknown", False)
+    if not supported:
+        limits.append(f"codex {version} has no permission profile the runner uses "
+                      "(needs codex-cli 0.170.0 or newer): the read-only sandbox "
+                      "writes nowhere, so a test that needs a temporary directory fails")
+        return
+    scratch = str(Path(os.path.realpath(tempfile.gettempdir())) / f"cx-{secrets.token_hex(3)}")
+    filesystem = "{" + toml_string(":root") + '="read",' + toml_string(scratch) + '="write"}'
+    result["argv"] += ["-c", f"permissions.{CODEX_REVIEW_PROFILE}.filesystem={filesystem}",
+                       "-c", f'default_permissions="{CODEX_REVIEW_PROFILE}"']
+    result["env"].update({"TMPDIR": scratch, "DELEGATE_SCRATCH": scratch})
+    result["scratch"] = scratch
+    limits.append("codex reviews under a permission profile that reads the whole "
+                  "disk and writes only the scratch ($DELEGATE_SCRATCH); no network")
 
 
 def _strict_opencode_access(context):
@@ -267,9 +329,12 @@ def _policy_codex_access(context):
             # Codex protects <workspace>/.git as read-only; adding the
             # common directory is what lets the executor commit.
             argv += ["--add-dir", context.common]
-    return {"argv": argv, "env": {}, "access": {
+    result = {"argv": argv, "env": {}, "access": {
         "mode": "policy", "network": network, "git_write": not context.review,
         "extra_read": context.extra_read, "limits": limits}}
+    if context.review:
+        _codex_review_scratch(context, result)
+    return result
 
 
 def _policy_opencode_access(context):
@@ -457,7 +522,7 @@ def _access_context(request):
                         "and other worktrees' refs")
     return AccessContext(request.executor, request.role, request.cwd, request.strict,
                          review, common, home_dirs, extra_read, git_common_limit,
-                         request.out_path)
+                         request.out_path, request.remote)
 
 
 def access_policy(request):
@@ -527,7 +592,12 @@ def build_argv(request):
             find("codex"), "-a", "never", "exec",
             "--model", model,
             "-c", f"model_reasoning_effort={effort}",
-            "--sandbox", sandbox,
+        ]
+        # A reviewer with a scratch runs under the permission profile its
+        # policy names; --sandbox would win over that profile.
+        if not (role == "review" and policy.get("scratch")):
+            argv += ["--sandbox", sandbox]
+        argv += [
             "--skip-git-repo-check",
             "--ephemeral",
             "-C", cwd,
