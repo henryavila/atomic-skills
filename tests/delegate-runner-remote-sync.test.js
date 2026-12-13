@@ -645,7 +645,9 @@ except delegate.RemoteError as exc:
     assert.equal(res.status, 0, res.stderr);
     assert.match(res.stdout, /^flash \| opencode \| .* \| host=devbox ready$/m);
     assert.match(res.stdout, /^agy \| agy \| .* \| host=devbox ready$/m);
-    assert.equal(res.stdout.trim().split('\n').length, 38);
+    assert.equal(res.stdout.trim().split('\n').length, 50);
+    assert.match(res.stdout, /^hy4-flash \| opencode \| .* \| host=devbox ready$/m);
+    assert.match(res.stdout, /^savant \| opencode \| .* \| host=devbox ready$/m);
     assert.match(res.stdout, /^muse \| opencode \| .* \| host=devbox ready$/m);
   });
 
