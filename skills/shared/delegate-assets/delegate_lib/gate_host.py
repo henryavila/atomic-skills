@@ -198,7 +198,7 @@ def run_host_gate(spec, result, retries=DEFAULT_GATE_RETRIES):
 
 def gate_note_lines(result, prefix="gate"):
     """The summary lines that say how the gate ran beyond its exit."""
-    lines = []
+    lines: list = []
     if not result:
         return lines
     if result.get("load_wait_s"):

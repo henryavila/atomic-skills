@@ -15,6 +15,9 @@ from delegate_lib.config import HOME
 from delegate_lib.core import git
 
 ASSETS = Path(__file__).resolve().parent.parent
+# Where the runner lives in a checkout of the package, in parts: the installer
+# rewrites the joined path wherever it appears in a file it installs.
+SOURCE_PARTS = ("skills", "shared", "delegate-assets")
 _INFO = None
 
 
@@ -80,12 +83,12 @@ def _from_install(info):
         # A package directory without git is what npm installs: a published version.
         info["release"] = f"v{version}" if version else None
         return
-    source = Path(root) / "skills" / "shared" / "delegate-assets"
+    source = Path(root).joinpath(*SOURCE_PARTS)
     if code_hash(source) != info["code"]:
         # The checkout moved on since the install: its commit is not this code.
         info.update(commit=None, stale=True, release=None)
         return
-    dirty = bool(git(root, "status", "--porcelain", "--", "skills/shared/delegate-assets"))
+    dirty = bool(git(root, "status", "--porcelain", "--", "/".join(SOURCE_PARTS)))
     info.update(commit=git(root, "rev-parse", "HEAD") or None,
                 branch=git(root, "rev-parse", "--abbrev-ref", "HEAD") or None,
                 release=None if dirty else _release_tag(root))

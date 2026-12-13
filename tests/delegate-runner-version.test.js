@@ -5,12 +5,21 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, PYTHON3, git, initGitRepo, readLogRecords } from './helpers/delegate-runner-kit.js';
+import { installSkills } from '../src/install.js';
 
 // Which runner code wrote a record (A3.4) and the exception record (A3.6). The
 // runner is copied into a throwaway repository, tagged or not, or into a plain
 // directory the way the installer leaves it, so the checkout this suite runs
 // from (tagged on a release, a branch otherwise) never decides the answer.
 const ASSETS = join(REPO_ROOT, 'skills/shared/delegate-assets');
+
+function execHash(dir) {
+  const res = spawnSync(PYTHON3, ['-B', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); '
+    + 'from delegate_lib.runner_version import code_hash; print(code_hash(sys.argv[2]))', ASSETS, dir],
+  { encoding: 'utf8' });
+  assert.equal(res.status, 0, res.stderr);
+  return res.stdout.trim();
+}
 
 describe('delegate.py runner version and exception records', () => {
   let root;
@@ -116,6 +125,15 @@ describe('delegate.py runner version and exception records', () => {
     assert.equal(stale.commit, null);
     assert.equal(stale.release, null);
     assert.match(warningOf(copy)[0], /installed from a checkout that moved on/);
+  });
+
+  it('the installer\'s real copy hashes like its source, so the commit is never lost to rendering', () => {
+    const project = join(root, 'project');
+    mkdirSync(project, { recursive: true });
+    installSkills(project, { language: 'en', ides: ['claude-code'], skillsDir: join(REPO_ROOT, 'skills'),
+      metaDir: join(REPO_ROOT, 'meta') });
+    const hashOf = (dir) => execHash(dir);
+    assert.equal(hashOf(join(project, '.claude/atomic-skills/_assets')), hashOf(ASSETS));
   });
 
   it('an installed copy from a package without git (npm) is the published version', () => {

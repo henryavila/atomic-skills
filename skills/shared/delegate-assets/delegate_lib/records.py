@@ -113,7 +113,7 @@ REPORT_GROUPS = {
 
 def read_report_log():
     """Every record `report` reads, by kind: {kind: {key: [records]}} or {kind: [records]}."""
-    found = {kind: ([] if key is None else {}) for kind, key in REPORT_GROUPS.items()}
+    found: dict = {kind: ([] if key is None else {}) for kind, key in REPORT_GROUPS.items()}
     for line in LOG.read_text().splitlines():
         try:
             r = json.loads(line)
