@@ -227,7 +227,7 @@ spec.loader.exec_module(d)
     assert.equal(settings.sandbox.failIfUnavailable, true);
     assert.deepEqual(settings.sandbox.network, { allowedDomains: [], strictAllowlist: true });
     assert.equal(settings.sandbox.filesystem.allowWrite.length, 1);
-    assert.match(settings.sandbox.filesystem.allowWrite[0], /claude-scratch-/);
+    assert.match(settings.sandbox.filesystem.allowWrite[0], /\/cs-[0-9a-f]{6}$/);
     assert.deepEqual(settings.sandbox.filesystem.denyWrite, [worktree, realpathSync(join(repoDir, '.git'))]);
     assert.deepEqual(settings.permissions, { allow: ['Bash'] });
     for (const flag of FORBIDDEN) assert.equal(argv.includes(flag), false, flag);
@@ -270,8 +270,9 @@ spec.loader.exec_module(d)
     assert.equal(seen.claude_code_tmpdir, seen.tmpdir, 'CLAUDE_CODE_TMPDIR is the same scratch path');
     assert.deepEqual(sandboxAllowWrite(), [seen.tmpdir],
       'the sandbox allowWrite is the child TMPDIR');
-    assert.match(seen.cwd, /claude-scratch-/);
-    assert.equal(dirname(seen.cwd), realpathSync(outDir), 'the scratch directory lives under --out');
+    assert.match(seen.cwd, /\/cs-[0-9a-f]{6}$/);
+    assert.equal(dirname(seen.cwd), realpathSync(tmpdir()),
+      'the scratch directory lives in the runner TMPDIR, not under --out');
     assert.notEqual(seen.cwd, realpathSync(repoDir), 'the child does not start in the worktree');
     assert.equal(existsSync(seen.cwd), false, 'the scratch directory is removed after the run');
     assert.equal(existsSync(join(repoDir, '.claude')), false, 'the run creates .claude in the scratch, not the worktree');
@@ -284,7 +285,7 @@ spec.loader.exec_module(d)
       env({ FAKE_CWD_TMPDIR_FILE: seenFile, CLAUDE_CODE_TMPDIR: '/somewhere/else' }));
     assert.equal(res.status, 0, res.stderr);
     const seen = JSON.parse(readFileSync(seenFile, 'utf8'));
-    assert.match(seen.claude_code_tmpdir, /claude-scratch-/);
+    assert.match(seen.claude_code_tmpdir, /\/cs-[0-9a-f]{6}$/);
     assert.equal(seen.claude_code_tmpdir, seen.tmpdir, 'the child gets the scratch, never the runner environment value');
     assert.deepEqual(sandboxAllowWrite(), [seen.tmpdir],
       'the sandbox allowWrite is the scratch, not the runner environment value');

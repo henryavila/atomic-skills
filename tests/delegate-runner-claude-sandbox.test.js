@@ -46,8 +46,8 @@ describe('extractSandboxTmpdir', () => {
   });
 
   it('finds the path on a line of its own', () => {
-    const review = 'SANDBOX_TMPDIR=/x/out/claude-scratch-1-ab/claude-501\n';
-    assert.equal(extractSandboxTmpdir(review), '/x/out/claude-scratch-1-ab/claude-501');
+    const review = 'SANDBOX_TMPDIR=/x/tmp/cs-0a1b2c/claude-501\n';
+    assert.equal(extractSandboxTmpdir(review), '/x/tmp/cs-0a1b2c/claude-501');
   });
 
   it('drops the period that ends the sentence', () => {
@@ -138,20 +138,27 @@ describe('delegate.py Claude reviewer sandbox (real CLI)', () => {
         // Claude Code sets the sandboxed shell's TMPDIR to
         // <CLAUDE_CODE_TMPDIR>/claude-<uid> only while that path is at most 33
         // characters long; from 34 characters on it falls back to
-        // /tmp/claude-<uid>. The scratch path here is longer than 33, so the
-        // fallback is the common case and the runner accepts it: either way the
-        // shell can write only there and in the scratch, never in the worktree
-        // under review.
-        const outReal = realpathSync(outDir);
+        // /tmp/claude-<uid>. The scratch is <runner TMPDIR>/cs-<6 hex>, so a
+        // short TMPDIR keeps the shell in the scratch and a long one (the macOS
+        // default) falls back; the runner accepts both: either way the shell
+        // can write only there and in the scratch, never in the worktree under
+        // review.
+        const tmpReal = realpathSync(tmpdir());
         const repoReal = realpathSync(repo);
         const printedTmpdir = extractSandboxTmpdir(review);
         assert.ok(printedTmpdir, `the reviewer printed its Bash TMPDIR:\n${review}`);
         assert.equal(printedTmpdir.startsWith(`${repoReal}/`), false,
           `the printed TMPDIR is not inside the worktree under review:\n${review}`);
         assert.ok(
-          printedTmpdir.startsWith(`${outReal}/claude-scratch-`)
+          printedTmpdir.startsWith(`${tmpReal}/cs-`)
             || /^\/tmp\/claude-\d+$/.test(printedTmpdir),
-          `the printed TMPDIR is inside the scratch (${outReal}/claude-scratch-*) or /tmp/claude-<uid>:\n${review}`);
+          `the printed TMPDIR is inside the scratch (${tmpReal}/cs-*) or /tmp/claude-<uid>:\n${review}`);
+        // <tmp>/cs-<6 hex> is the tmp path plus 10 characters: within 33, the
+        // shell's TMPDIR must be inside the scratch, never /tmp.
+        if (tmpReal.length + 10 <= 33) {
+          assert.ok(printedTmpdir.startsWith(`${tmpReal}/cs-`),
+            `a scratch of ${tmpReal.length + 10} characters keeps the shell TMPDIR in it:\n${review}`);
+        }
       } finally {
         server.closeAllConnections?.();
         await new Promise((resolve) => server.close(resolve));
