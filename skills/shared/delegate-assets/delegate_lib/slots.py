@@ -102,6 +102,18 @@ def runner_gone(slot):
     return bool(runner_start) and process_identity(slot.get("runner_pid")) != runner_start
 
 
+def lost_run_model(slot, profile, executor):
+    """(model, family) of a lost run: the launched model, also for a raw run with no profile."""
+    if profile in MODELS:
+        return (slot.get("model") or model_for(profile) or MODELS[profile][1], MODELS[profile][2])
+    model = slot.get("model")
+    if not model:
+        return None, None
+    # Imported here: model_policy imports availability, which imports this module.
+    from delegate_lib.model_policy import model_family
+    return model, model_family(executor, model)
+
+
 def record_lost_runner(path, slot, remote=False):
     """Log a run whose runner died before it could write its own record.
 
@@ -136,9 +148,7 @@ def record_lost_runner(path, slot, remote=False):
     except (TypeError, ValueError):
         duration = 0
     profile = slot.get("profile")
-    model, family = ((slot.get("model") or model_for(profile) or MODELS[profile][1],
-                      MODELS[profile][2])
-                     if profile in MODELS else (None, None))
+    model, family = lost_run_model(slot, profile, path.name.split("-")[0])
     variant = model_variant(model, slot.get("role"))
     method = review_method(family, slot.get("role"), slot.get("review_method", "first"))
     rec = {

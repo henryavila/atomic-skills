@@ -1121,6 +1121,34 @@ assert rec['family'] == 'gemini', rec
     assert.equal(res.status, 0, res.stderr);
   });
 
+  it('R12 a runner_lost record of a raw run with no profile keeps the launched model', () => {
+    const res = pythonHarness(`
+class P: pid = os.getpid()
+setup = type('Setup', (), {})()
+setup.task_id = 'SLOT-RAW'
+setup.project = 'repo'
+setup.role = 'implement'
+setup.cwd = str(d.RUNNING)
+setup.options = type('Options', (), {'review_method': 'first'})()
+setup.identity = type('Identity', (), {
+    'executor': 'agy', 'profile': None, 'family': 'gemini',
+    'model': 'gemini-5-hydrogen-high'})()
+run = type('Run', (), {})()
+run.setup, run.p, run.slot_file, run.slot_data = setup, P(), None, None
+run.started = d.now().isoformat(timespec='microseconds')
+d.RUNNING.mkdir(parents=True)
+d._publish_slot(run)
+data = json.loads(run.slot_file.read_text())
+d.record_lost_runner(run.slot_file, data)
+rec = json.loads(d.LOG.read_text().splitlines()[-1])
+assert rec['failure'] == 'runner_lost', rec
+assert rec['profile'] is None, rec
+assert rec['model'] == 'gemini-5-hydrogen-high', rec
+assert rec['family'] == 'gemini', rec
+`);
+    assert.equal(res.status, 0, res.stderr);
+  });
+
   it('R12 a remote runner_lost record separates detection time from executor time', () => {
     const res = pythonHarness(`
 started = (d.now() - d.dt.timedelta(seconds=5)).isoformat(timespec='microseconds')

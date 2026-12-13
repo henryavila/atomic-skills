@@ -90,8 +90,9 @@ def run_pipeline_review(st):
         return
     skipped_reviewers = []
     # A reviewer the catalogue dropped is skipped even when an earlier one runs.
-    gone = not_offered_entries(
-        [p for p in st.review_route if MODELS[p][2] != executor_family])
+    # Only the reviewers the class keeps count: one outside it is skipped for
+    # the class, whatever the catalogue says.
+    gone = not_offered_entries(candidates)
     st.skipped_not_offered.extend(gone)
     st.skipped_not_offered_review.extend(gone)
     not_offered_reviewers = [entry["profile"] for entry in gone]

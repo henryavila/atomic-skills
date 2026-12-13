@@ -205,6 +205,28 @@ describe('delegate.py Antigravity model catalogue', () => {
     assert.equal(review[0].model, HYDROGEN_XHIGH);
   });
 
+  it('a fidelity review leaves a not offered reviewer to the class, not to the catalogue', () => {
+    // codex-review, the only reviewer a fidelity review takes, is cooling, so the
+    // loop reaches agy-argon-review: the class skips it before the catalogue does.
+    const logDir = join(atomicHome, 'delegate');
+    mkdirSync(logDir, { recursive: true });
+    const completed = new Date(Date.now() - 60000).toISOString().replace('Z', '+00:00');
+    writeFileSync(join(logDir, 'runs.jsonl'), JSON.stringify({
+      kind: 'run', id: 'OLD', role: 'review', executor: 'codex', model: 'gpt-6.1-sol',
+      family: 'openai', started: completed, completed, duration_s: 1, failure: 'provider_limit',
+    }) + '\n');
+    const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }], { FAKE_AGY_MODELS: TODAY });
+    const res = runDelegate([...pipelineArgs('flash', 'agy-argon-review,codex-review'),
+      '--review-class', 'fidelity'], env);
+    assert.equal(res.status, 1, res.stderr + res.stdout);
+    const pipe = readLogRecords(atomicHome).find(r => r.kind === 'pipeline');
+    assert.equal(pipe.outcome, 'review_pending');
+    assert.deepEqual(pipe.skipped_review_class, ['agy-argon-review']);
+    assert.equal(pipe.skipped_not_offered, undefined,
+      'a reviewer the class leaves out is not reported as dropped by the catalogue');
+    assert.doesNotMatch(readFileSync(join(outDir, 'P1.summary.md'), 'utf8'), /agy-argon-review \(not offered/);
+  });
+
   it('a pipeline whose whole executor route is gone ends no_executor without a run', () => {
     const env = steps([], { FAKE_AGY_MODELS: TODAY });
     const res = runDelegate(pipelineArgs('agy-argon'), env);

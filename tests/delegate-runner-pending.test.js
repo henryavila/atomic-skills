@@ -211,6 +211,50 @@ print(json.dumps({'code': code, 'outcome': rec.get('outcome'), 'error': rec.get(
     assert.equal(result.error, 'reviewers of another family not offered: agy-argon-review');
   });
 
+  it('review-pending drops a not-offered reviewer from Hy4 flash, Savant and Haiku routes', () => {
+    // The route of a pending review after the catalogue: the dropped profile is
+    // recorded, the others keep the order of their availability, and the cheap
+    // Claude reviewer stays last.
+    const script = `
+import importlib.util, json, sys, types
+spec = importlib.util.spec_from_file_location('delegate', sys.argv[1])
+sys.path.insert(0, str(__import__('pathlib').Path(spec.origin).parent))
+d = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(d)
+import delegate_lib.pending_review as pr
+def entry(found=True, cooling=None, offered=True):
+    return {'found': found, 'cooling_until': cooling, 'offered': offered, 'executor': 'x'}
+avail = {name: entry() for name in pr.MODELS}
+avail['agy-argon-review'] = entry(offered=False)
+avail['savant-review'] = entry(cooling='2099-01-01T00:00:00+00:00')
+pr.availability = lambda: avail
+pr.check_claude_login = lambda: None
+a = types.SimpleNamespace(reviewer=None, allow_claude_review=True)
+out = {}
+for family, route in (
+        ('deepseek', ['hy4-flash-review', 'savant-review', 'agy-argon-review', 'agy-review',
+                      'claude-haiku-review']),
+        ('tencent', ['claude-haiku-review', 'flash-review', 'savant-review', 'agy-argon-review'])):
+    ctx = types.SimpleNamespace(p={'review_route': route, 'host': None}, executor_family=family)
+    out[family] = {'route': pr.pending_route(a, ctx),
+                   'dropped': [e['profile'] for e in ctx.skipped_not_offered]}
+print(json.dumps(out))
+`;
+    const res = spawnSync(PYTHON3, ['-B', '-c', script, DELEGATE_PY], {
+      env: { ...process.env, ...baseEnv }, encoding: 'utf8',
+    });
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout.trim().split('\n').at(-1));
+    assert.deepEqual(out.deepseek, {
+      route: ['hy4-flash-review', 'agy-review', 'savant-review', 'claude-haiku-review'],
+      dropped: ['agy-argon-review'],
+    });
+    assert.deepEqual(out.tencent, {
+      route: ['flash-review', 'savant-review', 'claude-haiku-review'],
+      dropped: ['agy-argon-review'],
+    });
+  });
+
   it('review-pending finishes the review, records it and removes the pending file', () => {
     leavePending();
     const before = readLogRecords(atomicHome).length;
