@@ -13,7 +13,7 @@ scripts/validate-skills.js::*	100
 scripts/verify-ci-candidate.js::*	23.5
 scripts/verify-installed-runtime.js::*	35.9
 scripts/verify-upstream-receipt.js::*	24.8
-src/install.js::*	21.7
+src/install.js::*	21.1
 src/runtime-locks.js::*	33.6
 src/runtime-paths.js::*	100
-src/ui.js::*	46.4
+src/ui.js::*	46.2
