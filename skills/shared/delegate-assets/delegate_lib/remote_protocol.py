@@ -117,7 +117,7 @@ def remote_access_policy(executor, role, strict=False):
         executor, role, REMOTE_POLICY_ROOT + "/tree",
         out_path=REMOTE_POLICY_ROOT + "/run", strict=strict,
         common_dir=REMOTE_POLICY_ROOT + "/tree/.git",
-        home_dirs=[REMOTE_POLICY_ROOT + "/run"]))
+        home_dirs=[REMOTE_POLICY_ROOT + "/run"], remote=True))
     policy["argv"] = remoteify(policy["argv"])
     policy["env"] = remoteify(policy["env"])
     policy["access"] = remoteify(policy["access"])

@@ -47,7 +47,7 @@ const OLD_WRONG_TOTAL = 'R01 | medium | a.js:3 | issue | saw | fix\nTOTAL major=
 const CHECKS = [
   '## Checks you run',
   '',
-  "Before you answer, run the tests the author's card names (its \"How to check\" lines, or the test command of the area it touches) and any command that proves or disproves a finding. Before the `FINDINGS` line write one line for each command you ran, in this format: `RAN | <command> | <exit code and the line that shows the result>`. If your sandbox cannot run commands, or the card names no test, write one line `RAN none | <why>` instead. Never state that a test, a function or a file did not change without finding it in the file at HEAD by its line number.",
+  "Before you answer, run the tests the author's card names (its \"How to check\" lines, or the test command of the area it touches) and any command that proves or disproves a finding. Before the `FINDINGS` line write one line for each command you ran, in this format: `RAN | <command> | <exit code and the line that shows the result>`. If your sandbox cannot run commands, or the card names no test, write one line `RAN none | <why>` instead. When the environment variable `DELEGATE_SCRATCH` is set, it is the only directory your sandbox can write: run each command that needs a temporary directory as `TMPDIR=\"$DELEGATE_SCRATCH\" <command>`, because a shell startup file may set TMPDIR to a directory you cannot write. Never state that a test, a function or a file did not change without finding it in the file at HEAD by its line number.",
 ].join('\n');
 // The follow-up review after the one fix round of NEW_REVIEW's only major.
 const FIXED_F02 = 'MAJOR F02 fixed | README.md:4 says --every now\nFINDINGS 0\n';
