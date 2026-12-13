@@ -660,7 +660,11 @@ spec.loader.exec_module(d)
 
       const plain = runDelegate(['status'], env);
       assert.equal(plain.status, 0, plain.stderr);
-      assert.deepEqual(plain.stdout.trim().split('\n'), [
+      const plainLines = plain.stdout.trim().split('\n');
+      // The second line names the runner's code (A3.4); its text depends on the checkout.
+      assert.match(plainLines[1], /^runner: /);
+      plainLines.splice(1, 1);
+      assert.deepEqual(plainLines, [
         'active',
         `T-OLD | test-proj | flash | implement | ${machine} | 5m | idle 5m`,
         'T-NEW | test-proj | codex | implement | this-mac | 4m | idle 1m',
@@ -669,7 +673,10 @@ spec.loader.exec_module(d)
 
       const json = runDelegate(['status', '--json'], env);
       assert.equal(json.status, 0, json.stderr);
-      assert.deepEqual(JSON.parse(json.stdout), {
+      const parsed = JSON.parse(json.stdout);
+      assert.match(parsed.runner.code, /^[0-9a-f]{16}$/);
+      delete parsed.runner;
+      assert.deepEqual(parsed, {
         paused: false,
         active: [
           // A slot from a runner that knew neither field has both as null.
@@ -701,8 +708,9 @@ spec.loader.exec_module(d)
     runDelegate(['pause'], baseEnv);
     const json = runDelegate(['status', '--json'], { ...baseEnv, DELEGATE_CPU_COUNT: '8' });
     assert.equal(json.status, 0, json.stderr);
-    assert.deepEqual(JSON.parse(json.stdout),
-      { paused: true, active: [], gates: [], load: { local_runs: 0, cores: 8 } });
+    const { runner, ...rest } = JSON.parse(json.stdout);
+    assert.match(runner.code, /^[0-9a-f]{16}$/);
+    assert.deepEqual(rest, { paused: true, active: [], gates: [], load: { local_runs: 0, cores: 8 } });
   });
 
   it('drops a remote active file that names no live runner without logging it twice', () => {

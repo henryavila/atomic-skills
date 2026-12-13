@@ -172,7 +172,7 @@ describe('delegate.py work outside the executor worktree', () => {
       'files_changed', 'dirty_before', 'dirty_after', 'uncommitted', 'card',
       'stdout', 'stderr', 'attempt', 'prompt', 'access', 'diff_bytes',
       'diff_decoded_replaced', 'attached', 'attached_bytes', 'card_bytes',
-      'prompt_bytes', 'orphans', 'machine', 'repo', 'milestone',
+      'prompt_bytes', 'orphans', 'machine', 'repo', 'milestone', 'runner',
     ]);
   });
 

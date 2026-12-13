@@ -91,6 +91,7 @@ from delegate_lib.findings import (
     finding_dup_target, finding_dup_circular, finding_dup_reason, classify_finding, classify_findings,
     computed_summary, reviewer_finding, parse_review,
 )
+from delegate_lib.runner_version import unreleased_warning
 from delegate_lib.gate_host import (
     GateSpec, run_gate,
 )
@@ -129,7 +130,7 @@ from delegate_lib.prompts import (
     read_severity_rubric, fenced, read_attachment, diff_exclude_arg, compose_prompt,
 )
 from delegate_lib.records import (
-    cmd_record, cmd_report,
+    EXCEPTION_KINDS, cmd_exception, cmd_record, cmd_report,
 )
 from delegate_lib.remote_protocol import (
     RemoteError, remote_runner_cmd, remote_cli, remote_doctor, remote_checks,
@@ -384,6 +385,19 @@ def add_record_parser(sub):
     v.set_defaults(f=cmd_record)
 
 
+def add_exception_parser(sub):
+    e = sub.add_parser("exception", help="record work done without the runner, or with an unreleased runner")
+    e.add_argument("--id", required=True, help="the task the exception covers")
+    e.add_argument("--reason", required=True, help="why the work did not go through the runner")
+    e.add_argument("--kind", choices=EXCEPTION_KINDS, default="no_runner",
+                   help="no_runner (default): the session implemented it itself; unreleased_runner: "
+                        "a runner that is not a published release ran it; other")
+    e.add_argument("--task", help="what the work was")
+    e.add_argument("--implemented-by", help="who did the work: a model or a person")
+    e.add_argument("--cwd", help="the repository the exception belongs to; default: the current directory")
+    e.set_defaults(f=cmd_exception)
+
+
 def add_report_parser(sub):
     sub.add_parser("report").set_defaults(f=cmd_report)
 
@@ -515,6 +529,7 @@ def main():
     add_kill_parser(sub)
     add_record_parser(sub)
     add_report_parser(sub)
+    add_exception_parser(sub)
     add_peak_parser(sub)
     add_review_pending_parser(sub)
     add_route_parser(sub)
@@ -526,6 +541,10 @@ def main():
     add_watch_parser(sub)
     install_signal_handlers()
     a = ap.parse_args()
+    if a.cmd in ("run", "pipeline", "review-pending"):
+        warning = unreleased_warning()
+        if warning:
+            print(warning, file=sys.stderr)
     normalize_timeout_args(a)
     apply_cheap_review_grant(a)
     try:

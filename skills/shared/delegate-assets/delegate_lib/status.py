@@ -13,6 +13,7 @@ from delegate_lib.markers import (
 from delegate_lib.access import (
     AccessRequest, access_policy,
 )
+from delegate_lib.runner_version import describe, runner_info
 from delegate_lib.availability import (
     agy_claude_model, cpu_count, oversubscription_warning,
 )
@@ -184,13 +185,15 @@ def cmd_status(a):
     local_runs = sum(1 for run in runs if not run["remote"])
     if getattr(a, "json", False):
         print(json.dumps({"paused": PAUSED.exists(), "active": runs, "gates": gates,
-                          "load": {"local_runs": local_runs, "cores": cores}},
+                          "load": {"local_runs": local_runs, "cores": cores},
+                          "runner": runner_info()},
                          ensure_ascii=False, indent=1))
         return
     if PAUSED.exists():
         print("paused")
     else:
         print("active")
+    print("runner: " + describe(runner_info()))
 
     now_dt = now()
     for run in runs:

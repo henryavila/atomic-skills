@@ -39,12 +39,31 @@ def cmd_record(a):
     print("recorded", a.id)
 
 
+# Why a session did work without the runner (A3.6). The kinds of exception
+# are closed: `free` text goes in --reason.
+EXCEPTION_KINDS = ("no_runner", "unreleased_runner", "other")
+
+
+def cmd_exception(a):
+    """Record that a session did delegable work outside the runner, or ran a
+    runner that is not a published release, and why."""
+    if not a.reason or not a.reason.strip():
+        usage_error("--reason must say why the work did not go through the runner")
+    rec = {"kind": "exception", "id": a.id, "at": now().isoformat(timespec="seconds"),
+           "repo": repo_identity(getattr(a, "cwd", None) or os.getcwd()),
+           "exception": a.kind, "reason": a.reason.strip(), "task": a.task,
+           "implemented_by": a.implemented_by}
+    append({k: v for k, v in rec.items() if v is not None})
+    print("recorded exception", a.id)
+
+
 def cmd_report(a):
     if not LOG.exists():
         sys.exit("delegate: no log yet")
     runs: dict[str, list] = {}
     verdicts: dict[str, list] = {}
     pipelines: dict[tuple, list] = {}
+    exceptions: list = []
     for line in LOG.read_text().splitlines():
         try:
             r = json.loads(line)
@@ -58,6 +77,8 @@ def cmd_report(a):
         elif kind == "pipeline":
             pair = (r.get("executor_profile"), r.get("reviewer_profile"))
             pipelines.setdefault(pair, []).append(r)
+        elif kind == "exception":
+            exceptions.append(r)
 
     groups: dict[tuple, list] = {}
     for task_id, rs in runs.items():
@@ -96,6 +117,8 @@ def cmd_report(a):
         outcomes_str = ", ".join(f"{k} {v}" for k, v in sorted(outcomes.items()))
         print(f"- pipeline | {ex_prof} -> {rev_prof}: n={n}; {outcomes_str}")
     print_hit_rates(verdicts)
+    for r in exceptions:
+        print(f"- exception | {r.get('id')} | {r.get('exception')} | {r.get('repo') or '-'}: {r.get('reason')}")
 
 
 def major_hit_rates(verdicts):
