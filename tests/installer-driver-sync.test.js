@@ -11,7 +11,7 @@ import * as engine from '@henryavila/minimalist-installer';
  * must be re-reviewed when the pin moves.
  */
 it('R1-R05 installed driver keeps the reviewed compatibility hunks', () => {
-  const pin = 'e37ae7f3d70c96ab3d920522ba739da5fb324a03';
+  const pin = '647628263274840def4ff94adbf91a2fc6ea2dff';
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
   assert.equal(pkg.dependencies['@henryavila/minimalist-installer'], `github:henryavila/minimalist-installer#${pin}`,
     'A pin bump requires re-syncing and reviewing this adapter');
