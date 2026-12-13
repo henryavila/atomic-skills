@@ -13,7 +13,8 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { initGitRepo, runDelegate, runDelegateAsync } from './helpers/delegate-runner-kit.js';
+import { spawn } from 'node:child_process';
+import { PYTHON3, initGitRepo, runDelegate, runDelegateAsync } from './helpers/delegate-runner-kit.js';
 
 const GH_SCRIPT = `#!/usr/bin/env node
 const fs = require('fs');
@@ -499,5 +500,52 @@ describe('delegate.py workstream batch (leva)', () => {
     assert.match(closed.stdout,
       /package PR not checked: batch 1 was opened without --package-branch/);
     assert.match(closed.stdout, CLOSE_LINE);
+  });
+
+  it('two concurrent batch opens leave one batch: the check runs under the lock', async () => {
+    init('WS');
+    const lockFile = join(repoDir, '.git', 'atomic-skills-ws-WS.lock');
+    const siteDir = join(root, 'site');
+    const marks = join(root, 'marks');
+    mkdirSync(siteDir);
+    mkdirSync(marks);
+    writeFileSync(join(siteDir, 'sitecustomize.py'), [
+      'import fcntl, os',
+      '_real = fcntl.flock',
+      'def _flock(fd, op):',
+      '    try:',
+      '        return _real(fd, op | fcntl.LOCK_NB)',
+      '    except BlockingIOError:',
+      `        open(os.path.join(${JSON.stringify(marks)}, str(os.getpid())), "w").close()`,
+      '        return _real(fd, op)',
+      'fcntl.flock = _flock',
+      '',
+    ].join('\n'));
+    const holder = spawn(PYTHON3, ['-c', [
+      'import fcntl, sys',
+      `handle = open(${JSON.stringify(lockFile)}, "a")`,
+      'fcntl.flock(handle.fileno(), fcntl.LOCK_EX)',
+      'print("held", flush=True)',
+      'sys.stdin.read()',
+    ].join('\n')], { stdio: ['pipe', 'pipe', 'inherit'] });
+    await new Promise((held) => holder.stdout.once('data', held));
+    const env = { ...baseEnv, PYTHONPATH: [siteDir, process.env.PYTHONPATH].filter(Boolean).join(':') };
+    const args = ['workstream', 'batch', 'open', '--state', '/state/ESTADO.md', '--weekly-pct', '40'];
+    let first;
+    let second;
+    try {
+      first = runDelegateAsync([...args.slice(0, 3), '1', ...args.slice(3)], env, repoDir);
+      second = runDelegateAsync([...args.slice(0, 3), '2', ...args.slice(3)], env, repoDir);
+      const deadline = Date.now() + 20000;
+      while (readdirSync(marks).length < 2) {
+        assert.ok(Date.now() < deadline, 'the opens never waited for the lock');
+        await new Promise((next) => setImmediate(next));
+      }
+    } finally {
+      holder.stdin.end();
+    }
+    const results = [await first.done, await second.done];
+    assert.deepEqual(results.map((res) => res.status).sort(), [0, 2], JSON.stringify(results));
+    assert.equal(events('WS').filter((event) => event.type === 'batch_opened').length, 1);
   });
 });

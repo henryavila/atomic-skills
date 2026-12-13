@@ -72,27 +72,36 @@ def _adopted(events, items, extra):
     return adopted + [item_id for item_id in extra if item_id not in adopted]
 
 
-def cmd_batch_open(a):
-    slug, ws_id, home, events = _target(a)
-    if not valid_id(a.batch):
-        usage_error("invalid batch id: use 1 to 64 letters, digits, dots, underscores or hyphens")
+def _opening(a, home, ws_id, fixed):
+    """The `batch_opened` data, from events read again under the lock.
+
+    `fixed` holds the `start` point and the `budget`, checked before the lock.
+    """
+    events, _ = read_events(home, ws_id)
     current = open_batch(events)
     if current:
         usage_error('batch "%s" is still open; close it first' % current["id"])
     if any(batch["id"] == a.batch for batch in batches(events)):
         usage_error('batch "%s" was already used in this workstream' % a.batch)
-    start = _point_values(a)
-    budget = _budget(a)
     _, items = fold_events(events)
-    data = {
+    return {
         "batch": a.batch,
         "state_file": a.state,
         "package_branch": a.package_branch,
-        "budget": budget,
+        "budget": fixed["budget"],
         "items": _adopted(events, items, a.item or []),
-        "start": start,
+        "start": fixed["start"],
     }
-    write_event(home, ws_id, "batch_opened", data, write_status_file)
+
+
+def cmd_batch_open(a):
+    _, ws_id, home, _ = _target(a)
+    if not valid_id(a.batch):
+        usage_error("invalid batch id: use 1 to 64 letters, digits, dots, underscores or hyphens")
+    fixed = {"start": _point_values(a), "budget": _budget(a)}
+    with workstream_lock(home, ws_id):
+        data = _opening(a, home, ws_id, fixed)
+        write_event(home, ws_id, "batch_opened", data, write_status_file)
     _record_usage(a, a.batch, "start")
     print("batch %s opened in workstream %s" % (a.batch, ws_id))
     if data["items"]:
