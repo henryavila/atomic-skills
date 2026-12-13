@@ -430,9 +430,12 @@ def availability(now_dt=None):
         pool = agy_pool(model) if executor == "agy" else None
         live = quota.get(pool)
         limit = limits.get(limit_key(executor, model))
-        if live is not None:
-            # What Antigravity reports now replaces what the log inferred.
-            limit = {"until": live["until"], "source": "quota"} if live["until"] else None
+        if live is not None and live["until"] and (limit is None or live["until"] > limit["until"]):
+            # What Antigravity reports now adds to what the log inferred and
+            # never clears it: a group whose quota reads as left can still
+            # refuse a run (a sub-limit the quota does not show), and the run
+            # that hit it is what the log remembers. The later reset wins.
+            limit = {"until": live["until"], "source": "quota"}
         path = find_optional(executor)
         incompatible = None
         if path and executor == "opencode":

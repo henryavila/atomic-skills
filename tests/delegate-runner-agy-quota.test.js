@@ -211,11 +211,29 @@ describe('delegate.py Antigravity quota groups', () => {
     assert.equal(out.quota['claude-gpt'].remaining, 1);
   });
 
-  it('the live quota replaces an older limit read from the log, in both directions', () => {
+  it('the live quota never clears a limit read from the log; the later reset wins (A2.5)', () => {
     writeLog([record('agy', HYDROGEN_HIGH, '2026-11-20T14:00:00+00:00', 'provider_limit', LIMIT_TEXT)]);
-    assert.equal(route({ FAKE_AGY_QUOTA: quota({ gemini: 0.4 }) }).profiles.agy.cooling_until, null);
+    // Quota left now: the log's limit (reset printed by the provider) holds.
+    const left = route({ FAKE_AGY_QUOTA: quota({ gemini: 0.4 }) });
+    assert.equal(left.profiles.agy.cooling_until, '2026-11-21T00:00:00+00:00');
+    assert.equal(left.profiles.agy.reset_source, 'provider');
+    assert.equal(left.profiles.agy.quota_remaining, 0.4);
+    // A live reset later than the log's replaces it.
     const later = route({ FAKE_AGY_QUOTA: quota({ gemini: 0, geminiReset: '2026-11-28T15:53:46Z' }) });
     assert.equal(later.profiles.agy.cooling_until, '2026-11-28T15:53:46+00:00');
+    assert.equal(later.profiles.agy.reset_source, 'quota');
+    // A live reset earlier than the log's does not shorten it.
+    const earlier = route({ FAKE_AGY_QUOTA: quota({ gemini: 0, geminiReset: '2026-11-20T18:00:00Z' }) });
+    assert.equal(earlier.profiles.agy.cooling_until, '2026-11-21T00:00:00+00:00');
+    assert.equal(earlier.profiles.agy.reset_source, 'provider');
+  });
+
+  it('a later run under the same group that reached the provider still clears the log limit', () => {
+    writeLog([
+      record('agy', HYDROGEN_HIGH, '2026-11-20T14:00:00+00:00', 'provider_limit', LIMIT_TEXT),
+      record('agy', HYDROGEN_XHIGH, '2026-11-20T14:30:00+00:00', 'none'),
+    ]);
+    assert.equal(route({ FAKE_AGY_QUOTA: quota({ gemini: 0.4 }) }).profiles.agy.cooling_until, null);
   });
 
   it('a disabled bucket and a reset already past do not count as exhausted', () => {
