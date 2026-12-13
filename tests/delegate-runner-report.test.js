@@ -882,4 +882,46 @@ assert not path.exists(), 'the active file outlived its run'
     const [rec] = readLogRecords(atomicHome);
     assert.equal(rec.dirty_after, true); assert.equal(rec.failure, 'provider_limit');
   });
+
+  it('record keeps the judged majors and report gives the hit rate per reviewer, the last judgement of a task winning', () => {
+    const record = (id, by, major, confirmed, falsePositives) => runDelegate(['record', '--id', id,
+      '--gate-host', 'pass', '--delivered', 'yes', '--review-by', by, '--findings-major', String(major),
+      '--majors-confirmed', String(confirmed), '--majors-false', String(falsePositives)], baseEnv);
+    for (const res of [record('J1', 'codex-review', 3, 1, 2), record('J1', 'codex-review', 3, 2, 1),
+      record('J2', 'codex-review', 1, 0, 1), record('J3', 'claude-review', 2, 2, 0)]) {
+      assert.equal(res.status, 0, res.stderr);
+    }
+    const verdict = readLogRecords(atomicHome).filter((r) => r.kind === 'verdict' && r.id === 'J3').at(-1);
+    assert.equal(verdict.majors_confirmed, 2);
+    assert.equal(verdict.majors_false, 0);
+    const res = runDelegate(['report'], baseEnv);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /^- reviewer \| claude-review: majors judged 2; confirmed 2; false 0; hit rate 100%$/m);
+    assert.match(res.stdout, /^- reviewer \| codex-review: majors judged 4; confirmed 2; false 2; hit rate 50%$/m);
+  });
+
+  it('report prints no reviewer line when no major was judged', () => {
+    const recorded = runDelegate(['record', '--id', 'J9', '--gate-host', 'pass', '--delivered', 'yes',
+      '--review-by', 'codex-review', '--findings-major', '1'], baseEnv);
+    assert.equal(recorded.status, 0, recorded.stderr);
+    const res = runDelegate(['report'], baseEnv);
+    assert.equal(res.status, 0, res.stderr);
+    assert.doesNotMatch(res.stdout, /^- reviewer \|/m);
+  });
+
+  it('record refuses judged majors without a reviewer, below zero or above the majors found', () => {
+    const base = ['record', '--id', 'J5', '--gate-host', 'pass', '--delivered', 'yes'];
+    const cases = [
+      [['--majors-confirmed', '1'], /need --review-by: the hit rate is per reviewer/],
+      [['--review-by', 'codex-review', '--majors-false', '-1'], /0 or more/],
+      [['--review-by', 'codex-review', '--findings-major', '2', '--majors-confirmed', '2', '--majors-false', '1'],
+        /--majors-confirmed 2 plus --majors-false 1 is more than --findings-major 2/],
+    ];
+    for (const [extra, message] of cases) {
+      const res = runDelegate([...base, ...extra], baseEnv);
+      assert.equal(res.status, 2, res.stdout);
+      assert.match(res.stderr, message);
+    }
+    assert.equal(existsSync(join(atomicHome, 'delegate', 'runs.jsonl')), false, 'nothing was recorded');
+  });
 });

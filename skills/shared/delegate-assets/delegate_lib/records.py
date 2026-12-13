@@ -6,17 +6,34 @@ from delegate_lib.config import (
     LOG,
 )
 from delegate_lib.core import (
-    append, now, repo_identity,
+    append, now, repo_identity, usage_error,
 )
 
 
+def check_major_judgement(a):
+    """Refuse judged majors that cannot be read back per reviewer."""
+    confirmed, false = getattr(a, "majors_confirmed", None), getattr(a, "majors_false", None)
+    if confirmed is None and false is None:
+        return
+    if (confirmed or 0) < 0 or (false or 0) < 0:
+        usage_error("--majors-confirmed and --majors-false count findings: 0 or more")
+    if not a.review_by:
+        usage_error("--majors-confirmed and --majors-false need --review-by: the hit rate is per reviewer")
+    if a.findings_major is not None and (confirmed or 0) + (false or 0) > a.findings_major:
+        usage_error(f"--majors-confirmed {confirmed or 0} plus --majors-false {false or 0} is more "
+                    f"than --findings-major {a.findings_major}")
+
+
 def cmd_record(a):
+    check_major_judgement(a)
     rec = {"kind": "verdict", "id": a.id, "at": now().isoformat(timespec="seconds"),
            "repo": repo_identity(getattr(a, "cwd", None) or os.getcwd()),
            "gate_host": a.gate_host, "gate_executor_claim": a.gate_claim,
            "delivered": a.delivered, "review_by": a.review_by,
            "review_rounds": a.review_rounds, "findings_major": a.findings_major,
            "findings_medium": a.findings_medium, "findings_minor": a.findings_minor,
+           "majors_confirmed": getattr(a, "majors_confirmed", None),
+           "majors_false": getattr(a, "majors_false", None),
            "orchestrator_rework": a.rework, "deviation": a.deviation, "note": a.note}
     append({k: v for k, v in rec.items() if v is not None})
     print("recorded", a.id)
@@ -78,3 +95,30 @@ def cmd_report(a):
             outcomes[o] = outcomes.get(o, 0) + 1
         outcomes_str = ", ".join(f"{k} {v}" for k, v in sorted(outcomes.items()))
         print(f"- pipeline | {ex_prof} -> {rev_prof}: n={n}; {outcomes_str}")
+    print_hit_rates(verdicts)
+
+
+def major_hit_rates(verdicts):
+    """{reviewer: (confirmed, false)} from the last judged verdict of each task.
+
+    A task can be recorded more than once; only its last verdict that carries a
+    judgement counts, so a correction replaces the first count.
+    """
+    rates: dict[str, list] = {}
+    for records in verdicts.values():
+        judged = [v for v in records if "majors_confirmed" in v or "majors_false" in v]
+        if not judged:
+            continue
+        last = judged[-1]
+        pair = rates.setdefault(last.get("review_by") or "unknown", [0, 0])
+        pair[0] += last.get("majors_confirmed") or 0
+        pair[1] += last.get("majors_false") or 0
+    return {reviewer: tuple(pair) for reviewer, pair in rates.items()}
+
+
+def print_hit_rates(verdicts):
+    for reviewer, (confirmed, false) in sorted(major_hit_rates(verdicts).items()):
+        judged = confirmed + false
+        rate = f"{100 * confirmed / judged:.0f}%" if judged else "n/a"
+        print(f"- reviewer | {reviewer}: majors judged {judged}; confirmed {confirmed}; "
+              f"false {false}; hit rate {rate}")

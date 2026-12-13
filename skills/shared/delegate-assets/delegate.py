@@ -367,6 +367,11 @@ def add_record_parser(sub):
     v.add_argument("--review-by"); v.add_argument("--review-rounds", type=int)
     v.add_argument("--findings-major", type=int); v.add_argument("--findings-medium", type=int)
     v.add_argument("--findings-minor", type=int)
+    v.add_argument("--majors-confirmed", type=int,
+                   help="how many major findings of --review-by the orchestrator confirmed in the code")
+    v.add_argument("--majors-false", type=int,
+                   help="how many major findings of --review-by were false positives; "
+                        "`report` gives the hit rate per reviewer")
     v.add_argument("--rework", choices=["none", "small", "large"], default="none")
     v.add_argument("--deviation"); v.add_argument("--note")
     v.set_defaults(f=cmd_record)
