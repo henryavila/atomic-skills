@@ -49,6 +49,7 @@ def short_review_route(author_family, route, usable_now=None):
     if claude is None or len(families) >= MIN_FAMILIES_BEFORE_CLAUDE:
         return None
     named = ", ".join(families) if families else "none"
+    others = [p for p in route if MODELS[p][2] not in (CLAUDE_FAMILY, author_family)]
     if usable_now is None:
         left_out = [p for p in REVIEW_ROUTES.get(author_family, [])
                     if MODELS[p][2] not in (CLAUDE_FAMILY, author_family, *families)]
@@ -57,8 +58,13 @@ def short_review_route(author_family, route, usable_now=None):
         advice = f"; add {', '.join(left_out)} before it, or say why the route stays short"
         now = ""
     else:
-        idle = [p for p in route[:route.index(claude)]
-                if MODELS[p][2] not in (CLAUDE_FAMILY, author_family) and not usable_now(p)]
+        # The route `route` prints is reordered by quota, so a profile out of
+        # use can stand after the Claude reviewer: look at the whole route.
+        # A route that cannot reach two families even with every profile
+        # usable (Codex work: Gemini only) is short by design.
+        if len({MODELS[p][2] for p in others}) < MIN_FAMILIES_BEFORE_CLAUDE:
+            return None
+        idle = [p for p in others if not usable_now(p)]
         if not idle:
             return None
         advice = f"; out of use now: {', '.join(idle)}"

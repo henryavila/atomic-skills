@@ -380,6 +380,7 @@ describe('delegate.py pending reviews', () => {
       [['--drop', 'NOPE', '--reason', 'gone'], /no pending review for NOPE/],
       [['--drop', 'P1', '--id', 'P1', '--reason', 'gone'], /--drop and --id do not go together/],
       [['--reason', 'gone'], /--reason goes with --drop/],
+      [['--reason', ''], /--reason goes with --drop/],
     ];
     for (const [extra, message] of cases) {
       const res = runDelegate(['review-pending', ...extra], baseEnv);

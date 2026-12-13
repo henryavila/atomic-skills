@@ -147,4 +147,24 @@ print(json.dumps([
     assert.equal(out[3], null, 'the default route of Codex work has no other family to add');
     assert.equal(out[4], null, 'no Claude reviewer in the route');
   });
+
+  it('route reads the whole reordered route and leaves a route short by design alone', () => {
+    const code = `import json, sys
+sys.path.insert(0, sys.argv[1])
+from delegate_lib.review_coverage import short_review_route
+usable = {"codex-review", "agy-sonnet-review", "claude-haiku-review"}
+print(json.dumps([
+  short_review_route("deepseek", ["codex-review", "agy-sonnet-review", "hy4-flash-review", "savant-review",
+                                  "agy-review", "claude-haiku-review"], lambda p: p in usable),
+  short_review_route("openai", ["agy-review", "agy-sonnet-review", "claude-haiku-review"],
+                     lambda p: p == "claude-haiku-review"),
+]))
+`;
+    const out = JSON.parse(execFileSync(PYTHON3, ['-c', code, join(REPO_ROOT, 'skills/shared/delegate-assets')],
+      { encoding: 'utf8' }));
+    assert.equal(out[0], 'short review route for deepseek work: 1 non-Claude family usable now (openai) '
+      + 'before agy-sonnet-review; out of use now: hy4-flash-review, savant-review, agy-review',
+    'a reviewer out of use that the quota order put after the Claude reviewer still counts');
+    assert.equal(out[1], null, 'Codex work has only Gemini besides Claude: nothing to wait for');
+  });
 });

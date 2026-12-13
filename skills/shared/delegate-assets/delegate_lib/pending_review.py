@@ -362,7 +362,7 @@ def cmd_review_pending(a):
     if getattr(a, "drop", None):
         drop_pending_review(a)
         return
-    if a.reason:
+    if a.reason is not None:
         usage_error("--reason goes with --drop")
     if not a.id:
         list_pending_reviews(a)
