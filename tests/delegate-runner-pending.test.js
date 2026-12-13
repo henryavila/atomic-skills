@@ -309,7 +309,8 @@ describe('delegate.py pending reviews', () => {
   it('review-pending keeps the scope rules of the pending task for its fix round', () => {
     mkdirSync(join(repoDir, 'src'), { recursive: true });
     mkdirSync(join(repoDir, 'docs'), { recursive: true });
-    const major = 'F01 | a.js:1 | origin=diff | dup=none | card=none | kind=behaviour | '
+    const major = 'RAN | node --test x.test.js | exit 1, the flag is ignored\n'
+      + 'F01 | a.js:1 | origin=diff | dup=none | card=none | kind=behaviour | '
       + 'reach=normal | proof=shown | the flag is ignored | ran the cli: no effect\nFINDINGS 1\n';
     const left = runDelegate(
       pipelineArgs(['--files', 'src/*', '--files', 'docs/*', '--forbidden-path', 'docs/*']),

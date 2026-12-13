@@ -27,7 +27,7 @@ import {
 // no `--files` pattern, or one that matches a `--forbidden-path`.
 const CLEAN = 'RAN | node --test x.test.js | exit 0\nRead the diff and ran the tests; nothing wrong.\nFINDINGS 0\n';
 const MAJOR_LINE = 'F01 | a.js:1 | origin=diff | dup=none | card=none | kind=behaviour | reach=normal | proof=shown | the flag is ignored | ran the cli: no effect';
-const WITH_MAJOR = [MAJOR_LINE, 'FINDINGS 1'].join('\n') + '\n';
+const WITH_MAJOR = ['RAN | node --test x.test.js | exit 1, the flag is ignored', MAJOR_LINE, 'FINDINGS 1'].join('\n') + '\n';
 
 describe('delegate.py pipeline scope check', () => {
   let root;
