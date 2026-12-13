@@ -36,7 +36,7 @@ The workstream's `--home` must be a worktree of its own for the orchestration, n
    The items the last leva carried are adopted; `--item` adopts another open one. An item added while the leva is open belongs to it.
 5. Stop the turn and wait for the owner's explicit yes. Then `workstream approve` the route with the message that carries the yes, and run the cards as `atomic-skills:delegate` says.
 
-During the leva, a finding from outside its cards goes to the inbox or to the living state's "next leva" section; it never blocks the close. `python3 {{ASSETS_PATH}}/delegate.py workstream batch usage --weekly-pct <n> [...]` records a reading between the two ends, and `status` and `next` say when the leva spent more than its budget. The budget never blocks anything: it tells you to stop adding.
+During the leva, a finding from outside its cards goes to the living state's "next leva" section, where it never blocks the close; an `inbox` item added now belongs to the leva, so `next` asks for its triage first and the close waits for it. `python3 {{ASSETS_PATH}}/delegate.py workstream batch usage --weekly-pct <n> [...]` records a reading between the two ends, and `status` and `next` say when the leva spent more than its budget. The budget never blocks anything: it tells you to stop adding.
 
 ## Close
 
