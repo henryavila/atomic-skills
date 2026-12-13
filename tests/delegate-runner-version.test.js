@@ -106,6 +106,19 @@ describe('delegate.py runner version and exception records', () => {
     assert.match(warningOf(assets)[0], /uncommitted changes/);
   });
 
+  it('warns only on the commands that launch: run, pipeline and review-pending --id', () => {
+    const assets = join(checkout('launch'), 'skills/shared/delegate-assets');
+    const warns = (args) => delegate(assets, args).stderr.includes('not a published release');
+    assert.equal(warns(['review-pending', '--id', 'P1']), true);
+    assert.equal(warns(['pipeline', '--id', 'P2', '--task', 't', '--role', 'implement', '--route', 'flash',
+      '--cwd', root, '--card', join(root, 'card.md')]), true);
+    for (const args of [['review-pending'], ['review-pending', '--drop', 'P1', '--reason', 'gone'],
+      ['review-pending', '--id', 'P1', '--drop', 'P1', '--reason', 'gone'], ['status'], ['status', '--json'],
+      ['route', '--role', 'implement'], ['report'], ['usage']]) {
+      assert.equal(warns(args), false, args.join(' '));
+    }
+  });
+
   it('an installed copy names the commit of the checkout it came from, by the code hash', () => {
     const dir = checkout('source', 'v9.9.9');
     const copy = installed(dir);
