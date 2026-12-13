@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-12
+
 ### Changed
 
 - **Delegate: Hy4 flash is the default executor, Flash the second and SubQ Savant the automatic reserve.** Every executor route is `hy4-flash, flash, savant, codex, agy`, at any hour; peak hours no longer put Muse first, and open-design cards start the same way. New profiles: `hy4-flash`, `hy4-flash-review` (`tencent`), `savant`, `savant-review` (`subquadratic`). Savant is not zero-data-retention: every Savant launch and its `profiles` line say so.
@@ -604,7 +606,8 @@ before the paid codex pass, and so codex sees a CLEANED artifact without
 anchoring on local findings (reverse order would let self-preference bias
 contaminate the cross-model invariant).
 
-[Unreleased]: https://github.com/henryavila/atomic-skills/compare/v2.6.1...HEAD
+[Unreleased]: https://github.com/henryavila/atomic-skills/compare/v2.7.0...HEAD
+[2.7.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.7.0
 [2.6.1]: https://github.com/henryavila/atomic-skills/releases/tag/v2.6.1
 [2.6.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.6.0
 [2.5.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.5.0
