@@ -501,6 +501,57 @@ describe('delegate.py workstream batch (leva)', () => {
       /package PR not checked: batch 1 was opened without --package-branch/);
     assert.match(closed.stdout, CLOSE_LINE);
   });
+  it('next inside a batch acts first on the triage that blocks the close or the Stop', () => {
+    init('WS');
+    open('1');
+    ok(['add', 'inbox', '--id', 'IN', '--title', 'tip', '--text', 'a tip']);
+    let next = JSON.parse(ok(['next', '--json']).stdout);
+    assert.equal(next.action.kind, 'triage');
+    assert.equal(next.action.item, 'IN');
+    assert.equal(ws(['batch', 'close', '--weekly-pct', '41']).status, 1);
+    ok(['triage', 'IN', '--no-demand']);
+    const message = capture('one more thing');
+    next = JSON.parse(ok(['next', '--json']).stdout);
+    assert.equal(next.action.kind, 'triage');
+    assert.equal(next.action.item, message);
+    assert.equal(next.idle, null);
+    assert.equal(stop().decision, 'block');
+    const pendingDir = join(atomicHome, 'delegate', 'pending', 'repo');
+    mkdirSync(pendingDir, { recursive: true });
+    writeFileSync(join(pendingDir, 'T1.json'), JSON.stringify({ id: 'T1', project: 'repo', cwd: repoDir }));
+    next = JSON.parse(ok(['next', '--json']).stdout);
+    assert.equal(next.action.kind, 'triage_loose');
+    assert.equal(next.action.item, 'pending:T1');
+  });
+
+  it('next inside a batch lists the triage and operator entries outside it as outside', () => {
+    init('WS');
+    ok(['add', 'inbox', '--id', 'OUTIN', '--title', 'old tip', '--text', 'a tip']);
+    ok(['add', 'decision', '--id', 'OUT', '--title', 'ship?', '--option', 'yes', '--option', 'no',
+      '--recommendation', 'yes']);
+    open('1');
+    addCard('C1');
+    ok(['drop', 'C1', '--reason', 'not needed']);
+    const next = JSON.parse(ok(['next', '--json']).stdout);
+    assert.equal(next.action, null);
+    assert.deepEqual(next.operator, []);
+    assert.match(next.idle, /run workstream batch close/);
+    assert.ok(next.outside.some((entry) => entry.kind === 'triage' && entry.item === 'OUTIN'));
+    assert.ok(next.outside.some((entry) => entry.kind === 'decision' && entry.item === 'OUT'));
+    assert.match(ok(['batch', 'close', '--weekly-pct', '41']).stdout, CLOSE_LINE);
+  });
+
+  it('next never points at batch close while the close would refuse', () => {
+    init('WS');
+    open('1', ['--package-branch', 'pkg/leva-1']);
+    addCard('C1');
+    ok(['drop', 'C1', '--reason', 'not needed']);
+    const next = JSON.parse(ok(['next', '--json']).stdout);
+    assert.equal(next.action, null);
+    assert.doesNotMatch(next.idle, /run workstream batch close/);
+    assert.match(next.idle, /batch close would refuse: package PR of pkg\/leva-1/);
+    assert.equal(ws(['batch', 'close', '--weekly-pct', '41']).status, 1);
+  });
 
   it('two concurrent batch opens leave one batch: the check runs under the lock', async () => {
     init('WS');

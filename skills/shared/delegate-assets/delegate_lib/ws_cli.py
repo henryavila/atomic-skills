@@ -191,17 +191,23 @@ def current_loose_ends(events):
     return loose_ends(events, repo_identity(os.getcwd()))
 
 
-def next_payload(slug, ws_id, loaded, states):
-    """The `next` answer, for the command and for a refusal that prints it."""
-    events, definition, items = loaded
+def next_payload(target, loaded, states, refresh=False):
+    """The `next` answer, for the command and for a refusal that prints it.
+
+    `target` is `(slug, ws_id, home)` and `loaded` is `(events, skipped,
+    definition, items)`. With an open batch, `refresh` lets the command ask
+    `gh` for its package PR, as `batch close` does.
+    """
+    slug, ws_id, _ = target
+    events, skipped, definition, items = loaded
+    ctx = {"ws_id": ws_id, "events": events, "inbox": read_inbox(slug, ws_id),
+           "loose_ends": current_loose_ends(events), "scope": None}
     batch = open_batch(events)
-    return next_result(definition, items, states, {
-        "ws_id": ws_id,
-        "events": events,
-        "inbox": read_inbox(slug, ws_id),
-        "loose_ends": current_loose_ends(events),
-        "scope": None if batch is None else [item.get("id") for item in members(batch, items)],
-    })
+    if batch is not None:
+        ctx["scope"] = [item.get("id") for item in members(batch, items)]
+        value = batch_value(target, (events, skipped), items, refresh)
+        ctx["close_reasons"] = value["reasons"] if value else []
+    return next_result(definition, items, states, ctx)
 
 
 def _item(items, item_id):
@@ -432,9 +438,10 @@ def status_view(slug, ws_id, home, with_pr=False):
 
 def next_view(slug, ws_id, home, with_pr=False):
     """The `workstream next` answer for one workstream."""
-    events, _, definition, items, states = load_workstream(
+    events, skipped, definition, items, states = load_workstream(
         slug, home, ws_id, with_pr=with_pr)
-    return next_payload(slug, ws_id, (events, definition, items), states)
+    return next_payload((slug, ws_id, home), (events, skipped, definition, items), states,
+                        refresh=with_pr)
 
 
 def cmd_status(a):
@@ -486,7 +493,7 @@ def cmd_next(a):
     home = Path(home)
     result = next_view(slug, ws_id, home, with_pr=True)
     read = read_events(home, ws_id)
-    batch = batch_value((slug, ws_id, home), read, fold_events(read[0])[1], refresh=True)
+    batch = batch_value((slug, ws_id, home), read, fold_events(read[0])[1])
     if batch:
         result["batch"] = batch
     if a.json:
@@ -507,7 +514,7 @@ def cmd_advance(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, _, definition, items, states = load_workstream(
+    events, skipped, definition, items, states = load_workstream(
         slug, home, ws_id, with_pr=True)
     item = _require_item(items, a.item)
     if item.get("type") != "card":
@@ -516,7 +523,7 @@ def cmd_advance(a):
     step = advance_step(info, definition)
     if step is None:
         next_text = render_next_text(
-            next_payload(slug, ws_id, (events, definition, items), states))
+            next_payload((slug, ws_id, home), (events, skipped, definition, items), states))
         _refuse_advance('item "%s" in state %s calls for no step' % (a.item, info.get("state")),
                         next_text)
     result = advance_card(step, {"item": item, "info": info, "home": home,

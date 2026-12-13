@@ -270,14 +270,21 @@ def _idle_reason(items, states, operator):
 
 
 def _first_action(definition, inside, states, ctx):
-    """Loose ends, then triage, then a card to advance; only the first two when unscoped."""
-    if ctx.get("scope") is None:
-        action = _loose_action(ctx.get("loose_ends") or [])
-        if action is not None:
-            return action
-        triage_ids = _oldest_ids(ctx["events"], inside, ctx["inbox"], states)
-        if triage_ids:
-            return _triage_action(triage_ids)
+    """Loose ends, then triage, then a card to advance.
+
+    Inside a batch only what blocks the `Stop` (pending reviews, captured
+    messages) or the close (the batch's own inbox items) is triage here; the
+    rest is listed under `outside`.
+    """
+    loose = ctx.get("loose_ends") or []
+    if ctx.get("scope") is not None:
+        loose = [entry for entry in loose if entry.get("kind") == "pending"]
+    action = _loose_action(loose)
+    if action is not None:
+        return action
+    triage_ids = _oldest_ids(ctx["events"], inside, ctx["inbox"], states)
+    if triage_ids:
+        return _triage_action(triage_ids)
     return _first_advance(inside, states, definition, delegate_path(), ctx["ws_id"])
 
 
@@ -290,28 +297,61 @@ def _answer(definition, pool, states, ctx):
         action = approve
     elif action is None and parallel:
         action = parallel.pop(0)
-    operator = _operator_entries(items, states)
+    operator = _operator_entries(inside, states)
     idle = None if action is not None else _idle_reason(inside, states, operator)
     return {"action": action, "parallel": parallel,
             "blocked": blocked_cards(items, states),
             "operator": operator, "idle": idle}
 
 
+def _operator_info(entry):
+    return {"item": entry["item"], "actor": "operator", "kind": entry["kind"],
+            "text": entry["title"], "command": None}
+
+
+def _outside(definition, pool, states, ctx):
+    """What the workstream holds outside the open batch, as information.
+
+    `pool` is `(items, outside)`. It lists the loose ends that block nothing,
+    the inbox items outside the batch, the cards that could advance or start
+    and what waits for the operator.
+    """
+    _, outside = pool
+    loose = [entry for entry in ctx.get("loose_ends") or [] if entry.get("kind") != "pending"]
+    triage_ids = _oldest_ids(ctx["events"], outside, [], states)
+    parallel, approve = _parallel_candidates(
+        pool, states, definition, ctx["ws_id"], latest_approval(ctx["events"]))
+    entries = [_loose_action(loose),
+               _triage_action(triage_ids) if triage_ids else None,
+               _first_advance(outside, states, definition, delegate_path(), ctx["ws_id"]),
+               approve]
+    entries.extend(parallel)
+    entries.extend(_operator_info(entry) for entry in _operator_entries(outside, states))
+    return [entry for entry in entries if entry is not None]
+
+
+def _closed_batch_idle(reasons):
+    if reasons:
+        return "all items of the batch closed; batch close would refuse: " + "; ".join(reasons)
+    return "all items of the batch closed: run workstream batch close"
+
+
 def next_result(definition, items, states, ctx):
     """The fixed-order answer of `workstream next`.
 
-    With `ctx["scope"]` (the item ids of the open batch) the action and the
-    parallel cards come only from those items; what the whole workstream would
-    recommend for an item outside it is listed under `outside`, as information.
+    With `ctx["scope"]` (the item ids of the open batch) the action, the
+    parallel cards and the operator entries come only from those items, after
+    the triage that blocks the `Stop` or the close; the rest of the workstream
+    is listed under `outside`, as information. `ctx["close_reasons"]` is why
+    `batch close` would refuse: `next` never points at it while there is one.
     """
-    full = _answer(definition, (items, items), states, ctx)
     scope = ctx.get("scope")
     if scope is None:
-        return full
+        return _answer(definition, (items, items), states, ctx)
     inside = [item for item in items if item.get("id") in scope]
+    outside = [item for item in items if item.get("id") not in scope]
     result = _answer(definition, (items, inside), states, ctx)
     if result["idle"] == ALL_CLOSED:
-        result["idle"] = "all items of the batch closed: run workstream batch close"
-    result["outside"] = [entry for entry in [full["action"]] + full["parallel"]
-                         if entry is not None and entry.get("item") not in scope]
+        result["idle"] = _closed_batch_idle(ctx.get("close_reasons") or [])
+    result["outside"] = _outside(definition, (items, outside), states, ctx)
     return result
