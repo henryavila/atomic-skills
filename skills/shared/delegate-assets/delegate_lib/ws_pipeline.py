@@ -153,13 +153,13 @@ def prepare_workstream_pipeline(a):
                 _open_next_text(slug))
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, _, definition, items, states = load_workstream(slug, home, ws_id)
+    events, skipped, definition, items, states = load_workstream(slug, home, ws_id)
     info = states.get(a.item) or {}
     state_of = {item_id: value.get("state") for item_id, value in states.items()}
     by_id = {found["id"]: found for found in items if found.get("id")}
     item = by_id.get(a.item)
     next_text = render_next_text(
-        next_payload(slug, ws_id, (events, definition, items), states))
+        next_payload((slug, ws_id, home), (events, skipped, definition, items), states))
     if item is None:
         _refuse('item "%s" names no item in this workstream' % a.item, next_text)
     if item.get("type") != "card":

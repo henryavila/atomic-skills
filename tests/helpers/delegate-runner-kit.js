@@ -717,13 +717,13 @@ function setCreatedAt(repoDir, at, id = 'WS') {
   throw new Error(`workstream_created event not found for ${id}`);
 }
 
-function runDelegateAsync(args, env = {}) {
+function runDelegateAsync(args, env = {}, cwd = undefined) {
   const childEnv = { ...process.env, ...env };
   for (const [key, value] of Object.entries(childEnv)) {
     if (value === undefined) delete childEnv[key];
   }
   const child = spawn(PYTHON3, [DELEGATE_PY, ...allowShortTimeout(args, env)], {
-    env: childEnv, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '';
   let stderr = '';

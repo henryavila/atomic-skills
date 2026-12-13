@@ -59,7 +59,7 @@
   },
   "dependencies": {
     "@clack/prompts": "^1.2.0",
-    "@henryavila/minimalist-installer": "github:henryavila/minimalist-installer#e37ae7f3d70c96ab3d920522ba739da5fb324a03",
+    "@henryavila/minimalist-installer": "github:henryavila/minimalist-installer#647628263274840def4ff94adbf91a2fc6ea2dff",
     "@iarna/toml": "^2.2.5",
     "ajv": "^8.20.0",
     "picocolors": "^1.1.1",

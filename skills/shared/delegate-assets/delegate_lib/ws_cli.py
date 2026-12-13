@@ -12,6 +12,7 @@ from delegate_lib.ws_approval import (
     approval_profiles, latest_approval, message_sha256, message_text,
 )
 from delegate_lib.ws_advance import advance_card, advance_step
+from delegate_lib.ws_batch import batch_value, members, open_batch, summary_lines
 from delegate_lib.ws_items import ITEM_ID_RE, build_item, fold_events, item_problems
 from delegate_lib.ws_loose import loose_ends
 from delegate_lib.ws_next import next_result
@@ -23,7 +24,8 @@ from delegate_lib.ws_state import (
 )
 from delegate_lib.ws_store import (
     read_events, read_inbox, read_registry, registry_dir, registry_root, repo_slug,
-    unpushed_count, workstream_folder, write_event, write_events, write_registry,
+    unpushed_count, workstream_folder, workstream_lock, write_event, write_events,
+    write_registry,
 )
 
 
@@ -130,6 +132,12 @@ def cmd_add(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
+    # Under the lock: the open batch read here is still open when the item is written.
+    with workstream_lock(home, ws_id):
+        _add_item(a, home, ws_id)
+
+
+def _add_item(a, home, ws_id):
     events, _ = read_events(home, ws_id)
     definition, items = fold_events(events)
     problems = item_problems(a, a.item_type, items)
@@ -142,6 +150,9 @@ def cmd_add(a):
         sys.exit(2)
     _copy_cards(home, ws_id, a)
     item = build_item(a, a.item_type)
+    batch = open_batch(events)
+    if batch:
+        item["batch"] = batch["id"]
     writes = [("item_created", {"item": item})]
     if item.get("origin"):
         writes.append(("triaged", {"ids": [str(item["origin"])],
@@ -180,15 +191,23 @@ def current_loose_ends(events):
     return loose_ends(events, repo_identity(os.getcwd()))
 
 
-def next_payload(slug, ws_id, loaded, states):
-    """The `next` answer, for the command and for a refusal that prints it."""
-    events, definition, items = loaded
-    return next_result(definition, items, states, {
-        "ws_id": ws_id,
-        "events": events,
-        "inbox": read_inbox(slug, ws_id),
-        "loose_ends": current_loose_ends(events),
-    })
+def next_payload(target, loaded, states, refresh=False):
+    """The `next` answer, for the command and for a refusal that prints it.
+
+    `target` is `(slug, ws_id, home)` and `loaded` is `(events, skipped,
+    definition, items)`. With an open batch, `refresh` lets the command ask
+    `gh` for its package PR, as `batch close` does.
+    """
+    slug, ws_id, _ = target
+    events, skipped, definition, items = loaded
+    ctx = {"ws_id": ws_id, "events": events, "inbox": read_inbox(slug, ws_id),
+           "loose_ends": current_loose_ends(events), "scope": None}
+    batch = open_batch(events)
+    if batch is not None:
+        ctx["scope"] = [item.get("id") for item in members(batch, items)]
+        value = batch_value(target, (events, skipped), items, refresh)
+        ctx["close_reasons"] = value["reasons"] if value else []
+    return next_result(definition, items, states, ctx)
 
 
 def _item(items, item_id):
@@ -364,6 +383,12 @@ def cmd_close(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
+    with workstream_lock(home, ws_id):
+        _close(slug, ws_id, home)
+
+
+def _close(slug, ws_id, home):
+    """Check and record the close under the lock, so no event lands in between."""
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
     if any(event.get("type") == "workstream_closed" for event in events):
         usage_error('workstream "%s" is already closed' % ws_id)
@@ -419,9 +444,10 @@ def status_view(slug, ws_id, home, with_pr=False):
 
 def next_view(slug, ws_id, home, with_pr=False):
     """The `workstream next` answer for one workstream."""
-    events, _, definition, items, states = load_workstream(
+    events, skipped, definition, items, states = load_workstream(
         slug, home, ws_id, with_pr=with_pr)
-    return next_payload(slug, ws_id, (events, definition, items), states)
+    return next_payload((slug, ws_id, home), (events, skipped, definition, items), states,
+                        refresh=with_pr)
 
 
 def cmd_status(a):
@@ -454,12 +480,17 @@ def cmd_status(a):
         "untriaged_messages": [str(message["id"]) for message in untriaged],
         "loose_ends": current_loose_ends(events),
     })
+    batch = batch_value((slug, ws_id, home), (events, skipped), items, refresh=True)
+    if batch:
+        value["batch"] = batch
     if a.json:
         print(json.dumps(value, ensure_ascii=False))
         return
     print(render_status_text(definition, items, states, {
         "untriaged": untriaged, "skipped": skipped, "loose_ends": value["loose_ends"],
         "approval": approval}))
+    if batch:
+        print("\n".join(summary_lines(batch)))
 
 
 def cmd_next(a):
@@ -467,10 +498,16 @@ def cmd_next(a):
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
     result = next_view(slug, ws_id, home, with_pr=True)
+    read = read_events(home, ws_id)
+    batch = batch_value((slug, ws_id, home), read, fold_events(read[0])[1])
+    if batch:
+        result["batch"] = batch
     if a.json:
         print(json.dumps(result, ensure_ascii=False))
         return
     print(render_next_text(result))
+    if batch:
+        print("\n".join(summary_lines(batch)))
 
 
 def _refuse_advance(message, next_text):
@@ -483,7 +520,7 @@ def cmd_advance(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, _, definition, items, states = load_workstream(
+    events, skipped, definition, items, states = load_workstream(
         slug, home, ws_id, with_pr=True)
     item = _require_item(items, a.item)
     if item.get("type") != "card":
@@ -492,7 +529,7 @@ def cmd_advance(a):
     step = advance_step(info, definition)
     if step is None:
         next_text = render_next_text(
-            next_payload(slug, ws_id, (events, definition, items), states))
+            next_payload((slug, ws_id, home), (events, skipped, definition, items), states))
         _refuse_advance('item "%s" in state %s calls for no step' % (a.item, info.get("state")),
                         next_text)
     result = advance_card(step, {"item": item, "info": info, "home": home,
@@ -597,6 +634,14 @@ def add_workstream_parser(sub):
     advance.set_defaults(f=cmd_advance)
     add_wait_parser(commands)
     add_hook_parsers(commands)
+    add_batch_parsers(commands)
+
+
+def add_batch_parsers(commands):
+    """Register `batch`; imported here because ws_batch_cli reads this module's resolvers."""
+    from delegate_lib.ws_batch_cli import add_batch_parser
+
+    add_batch_parser(commands)
 
 
 def add_wait_parser(commands):

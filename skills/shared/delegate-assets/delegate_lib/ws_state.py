@@ -224,7 +224,7 @@ def last_run(runs, item_id):
     return last
 
 
-def _run_state(run):
+def run_state(run):
     machine = run.get("machine")
     if machine and machine != local_machine():
         return "running_elsewhere"
@@ -244,7 +244,7 @@ def _card_state(item, events, ctx, state_of):
     # at the integration ref: a runner that died left a trace and must be
     # resumed, not read as integrated work.
     if last and last.get("event") == "run_started":
-        return _run_state(last)
+        return run_state(last)
     integrated = is_integrated(
         ctx["home"], item, ctx.get("integration_ref"),
         ctx.get("milestone_map"), ctx.get("subjects"))

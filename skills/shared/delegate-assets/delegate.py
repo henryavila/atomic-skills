@@ -445,6 +445,16 @@ def add_review_pending_parser(sub):
     p_pending.set_defaults(f=cmd_review_pending)
 
 
+def launches(a):
+    """True for the commands that launch an executor or a reviewer: `run`,
+    `pipeline` and `review-pending --id`. Listing or dropping pending reviews,
+    `status` (which has its own `runner:` line) and the other reads do not
+    print the unreleased-runner warning."""
+    if a.cmd in ("run", "pipeline"):
+        return True
+    return a.cmd == "review-pending" and bool(a.id) and not a.drop
+
+
 def add_route_parser(sub):
     p_route = sub.add_parser("route")
     p_route.add_argument("--role", required=True, choices=sorted(EXECUTOR_ROUTES))
@@ -556,7 +566,7 @@ def main():
     add_watch_parser(sub)
     install_signal_handlers()
     a = ap.parse_args()
-    if a.cmd in ("run", "pipeline", "review-pending"):
+    if launches(a):
         warning = unreleased_warning()
         if warning:
             print(warning, file=sys.stderr)
