@@ -47,6 +47,7 @@ from delegate_lib.scope import (
 from delegate_lib.slots import (
     PausedError, check_paused, exception_reason, process_identity,
 )
+from delegate_lib.queues import check_pipeline_limit
 from delegate_lib.ws_pipeline import prepare_pipeline
 from delegate_lib.ws_render import write_status_file
 from delegate_lib.ws_store import append_run, write_event
@@ -469,7 +470,8 @@ def cmd_pipeline(a):
     if st.ws:
         _start_run(st)
     c = None
-    with tracked(PIPELINES, st.project, st.task_id, cwd=st.cwd):
+    orchestrator = check_pipeline_limit(st.project, st.task_id)
+    with tracked(PIPELINES, st.project, st.task_id, cwd=st.cwd, orchestrator=orchestrator):
         c = _run_and_record(st)
     if c["outcome"] == "paused":
         print("delegate: paused", file=sys.stderr)

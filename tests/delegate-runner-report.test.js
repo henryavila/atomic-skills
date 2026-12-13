@@ -676,6 +676,10 @@ spec.loader.exec_module(d)
       const parsed = JSON.parse(json.stdout);
       assert.match(parsed.runner.code, /^[0-9a-f]{16}$/);
       delete parsed.runner;
+      assert.deepEqual(parsed.queues, {});
+      assert.deepEqual(parsed.long_limits, []);
+      delete parsed.queues;
+      delete parsed.long_limits;
       assert.deepEqual(parsed, {
         paused: false,
         active: [
@@ -708,7 +712,8 @@ spec.loader.exec_module(d)
     runDelegate(['pause'], baseEnv);
     const json = runDelegate(['status', '--json'], { ...baseEnv, DELEGATE_CPU_COUNT: '8' });
     assert.equal(json.status, 0, json.stderr);
-    const { runner, ...rest } = JSON.parse(json.stdout);
+    const { runner, queues, long_limits: longLimits, ...rest } = JSON.parse(json.stdout);
+    assert.deepEqual([queues, longLimits], [{}, []]);
     assert.match(runner.code, /^[0-9a-f]{16}$/);
     assert.deepEqual(rest, { paused: true, active: [], gates: [], load: { local_runs: 0, cores: 8 } });
   });

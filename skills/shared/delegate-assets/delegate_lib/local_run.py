@@ -24,6 +24,7 @@ from delegate_lib.failures import (
     FailureInput, agy_denied_permission, check_claude_login, child_environment, classify_failure,
     claude_login_help, claude_login_missing, error_exit_fields, review_severity_fields,
 )
+from delegate_lib.queues import waiting_marker
 from delegate_lib.outside import (
     outside_changes, outside_snapshot,
 )
@@ -88,46 +89,48 @@ def _acquire_and_wait(run):
             setup.policy["env"]["GIT_CONFIG_GLOBAL"] = str(run.git_global)
             setup.policy["access"]["limits"].append(AGY_GIT_GLOBAL_LIMIT)
     with open(setup.stdout, "w") as so, open(setup.stderr, "w") as se:
-        while True:
-            check_paused()
-            if os.getppid() != parent_pid:
-                raise ParentGone()
-            with SlotLock():
-                active = _get_active_slots(executor)
-                if len(active) < run.max_slots:
-                    check_paused()
-                    run.snap0 = tree_snapshot(cwd)
-                    # SlotLock is held here and flock is not re-entrant.
-                    run.outside0 = (outside_snapshot(cwd, slots_locked=True)
-                                    if setup.role != "review" else {})
-                    run.head0 = run.snap0[0]
-                    run.dirty_before = bool(run.snap0[1])
-                    run.started = now().isoformat(timespec="microseconds")
-                    run.t0 = time.monotonic()
-                    run.wait_duration_s = run.t0 - run.queued_at
-                    # A policy that names a scratch directory (the Claude
-                    # reviewer) runs the child there: the sandbox always lets
-                    # a command write its working directory and $TMPDIR, so
-                    # the runner makes that directory and lets PWD name it.
-                    launch_cwd = setup.policy.get("launch_cwd") or cwd
-                    scratch = setup.policy.get("scratch")
-                    if scratch:
-                        Path(scratch).mkdir(parents=True, exist_ok=True)
-                    child_env = child_environment(executor, os.environ, setup.policy["env"],
-                                                 launch_cwd)
-                    run.p = subprocess.Popen(
-                        run.argv, cwd=launch_cwd, stdout=so, stderr=se,
-                        stdin=run.si if run.si is not None else subprocess.DEVNULL,
-                        start_new_session=True, env=child_env,
-                    )
-                    setup.tracker.watch(run.p.pid)
-                    _publish_slot(run)
-                    break
+        # While it waits, the run shows in its executor's queue (`status`).
+        with waiting_marker(identity, setup):
+            while True:
+                check_paused()
+                if os.getppid() != parent_pid:
+                    raise ParentGone()
+                with SlotLock():
+                    active = _get_active_slots(executor)
+                    if len(active) < run.max_slots:
+                        check_paused()
+                        run.snap0 = tree_snapshot(cwd)
+                        # SlotLock is held here and flock is not re-entrant.
+                        run.outside0 = (outside_snapshot(cwd, slots_locked=True)
+                                        if setup.role != "review" else {})
+                        run.head0 = run.snap0[0]
+                        run.dirty_before = bool(run.snap0[1])
+                        run.started = now().isoformat(timespec="microseconds")
+                        run.t0 = time.monotonic()
+                        run.wait_duration_s = run.t0 - run.queued_at
+                        # A policy that names a scratch directory (the Claude
+                        # reviewer) runs the child there: the sandbox always lets
+                        # a command write its working directory and $TMPDIR, so
+                        # the runner makes that directory and lets PWD name it.
+                        launch_cwd = setup.policy.get("launch_cwd") or cwd
+                        scratch = setup.policy.get("scratch")
+                        if scratch:
+                            Path(scratch).mkdir(parents=True, exist_ok=True)
+                        child_env = child_environment(executor, os.environ, setup.policy["env"],
+                                                     launch_cwd)
+                        run.p = subprocess.Popen(
+                            run.argv, cwd=launch_cwd, stdout=so, stderr=se,
+                            stdin=run.si if run.si is not None else subprocess.DEVNULL,
+                            start_new_session=True, env=child_env,
+                        )
+                        setup.tracker.watch(run.p.pid)
+                        _publish_slot(run)
+                        break
 
-            if time.time() >= run.deadline:
-                raise SlotTimeoutError(executor)
-            remaining = run.deadline - time.time()
-            time.sleep(min(5.0, max(0.05, remaining)))
+                if time.time() >= run.deadline:
+                    raise SlotTimeoutError(executor)
+                remaining = run.deadline - time.time()
+                time.sleep(min(5.0, max(0.05, remaining)))
 
         try:
             # Built inside the try: it runs git, and a stop signal that lands

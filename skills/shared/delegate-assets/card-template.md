@@ -8,6 +8,8 @@ Work **only** inside this worktree. Commit your work as you go; you have network
 
 Read first: the project's instruction file (CLAUDE.md / AGENTS.md) and its quality rules.
 
+A decision this card does not give is not yours to make, and never the owner's to have made: do not write in code, comments, documentation, tests or commit messages that the owner, the operator or the user decided, asked for or approved anything this card does not say. When the work needs a decision the card leaves open (a behaviour, a text, a choice between options), take the most conservative option, mark it in the code as yours, and end your report with one line per open decision: `QUESTION | <what the card does not say> | <the options you saw> | <the one you took>`. The orchestrator answers it; it is a question, not a fact.
+
 If this card asks for documentation, check every statement about behaviour (command, flag, default, file path, exit code) against the code before you write it. Do not document what you have not verified.
 
 ## The decision

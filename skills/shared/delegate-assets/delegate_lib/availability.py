@@ -17,6 +17,7 @@ from delegate_lib.failures import (
     claude_login, claude_login_help, claude_login_problem,
 )
 from delegate_lib.opencode_version import incompatible_message, opencode_version
+from delegate_lib.queues import long_limit_lines, long_limits, print_lines
 from delegate_lib.review_coverage import short_review_routes
 from delegate_lib.process import (
     duration_arg,
@@ -552,7 +553,8 @@ def cmd_route(a):
         payload = {"role": a.role, "route": route, "peak": peak, "review_routes": review_routes,
                    "review_class": a.review_class,
                    **reserve_payload(cheap, risk, a.orchestrator_family),
-                   "profiles": avail, "quota": quota, "warnings": warnings}
+                   "profiles": avail, "quota": quota, "warnings": warnings,
+                   "long_limits": long_limits(avail)}
         if bad_names:
             payload["incompatible"] = {"profiles": bad_names, "opencode": bad_version,
                                        "fix": incompatible_message(bad_version)}
@@ -560,6 +562,7 @@ def cmd_route(a):
         return
     print("route: " + ",".join(route))
     print(f"review class: {a.review_class}")
+    print_lines(long_limit_lines(avail))
     if load_warning:
         print(load_warning)
     if bad_names:
