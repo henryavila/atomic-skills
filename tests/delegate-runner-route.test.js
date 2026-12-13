@@ -1,8 +1,12 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { parse as parseYaml } from 'yaml';
 import {
   makeFakeBin,
   runDelegate,
@@ -329,5 +333,30 @@ describe('delegate.py route and availability', () => {
       assert.match(runDelegate(['route', '--role', 'implement'], { ...baseEnv, ...env }).stdout,
         /^incompatible: .* \(opencode unknown\) — opencode unknown is not supported/m);
     }
+  });
+});
+
+describe('the delegate documentation follows the default routes', () => {
+  const repo = join(fileURLToPath(new URL('.', import.meta.url)), '..');
+
+  it('names Hy4 flash the default executor and Flash its reviewer in the catalog', () => {
+    const catalog = parseYaml(readFileSync(join(repo, 'meta/catalog.yaml'), 'utf8'));
+    const entry = catalog.core.delegate;
+    assert.match(entry.description, /Hy4 flash/);
+    assert.match(entry.description, /default executor/);
+    assert.match(entry.description, /Flash the second executor/);
+    assert.match(entry.description, /SubQ Savant 1\.4 Free/);
+    assert.match(entry.description, /automatic reserve/);
+    assert.doesNotMatch(entry.description, /DeepSeek V4\.1 Flash via OpenCode for every card/);
+    const example = entry.examples.find(e => e.command.includes('T-12'));
+    assert.match(example.description, /on Hy4 flash with a Flash review/);
+  });
+
+  it('does not call codex-review the first reviewer of Flash work', () => {
+    const skill = readFileSync(join(repo, 'skills/core/delegate.md'), 'utf8');
+    const row = skill.split('\n').find(line => line.startsWith('| `codex-review`'));
+    assert.ok(row, 'the codex-review row of the profile table is missing');
+    assert.match(row, /first default reviewer of `agy` work/);
+    assert.doesNotMatch(row, /first default reviewer of `flash`/);
   });
 });
