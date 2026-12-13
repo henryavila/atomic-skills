@@ -383,6 +383,12 @@ def cmd_close(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
+    with workstream_lock(home, ws_id):
+        _close(slug, ws_id, home)
+
+
+def _close(slug, ws_id, home):
+    """Check and record the close under the lock, so no event lands in between."""
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
     if any(event.get("type") == "workstream_closed" for event in events):
         usage_error('workstream "%s" is already closed' % ws_id)

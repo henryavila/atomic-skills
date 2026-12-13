@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { PYTHON3, initGitRepo, runDelegate, runDelegateAsync } from './helpers/delegate-runner-kit.js';
 
 const GH_SCRIPT = `#!/usr/bin/env node
@@ -112,6 +112,53 @@ describe('delegate.py workstream batch (leva)', () => {
     if (!existsSync(path)) return [];
     return readFileSync(path, 'utf8').trim().split('\n').filter(Boolean)
       .map((line) => JSON.parse(line)).filter((rec) => rec.kind === 'usage');
+  }
+
+  // Runs `args` until it asks for the workstream lock, runs `between` while it
+  // waits there, then lets it take the lock and returns its result.
+  async function pausedAtLock(args, between) {
+    const siteDir = join(root, 'gate-site');
+    const mark = join(root, 'gate-mark');
+    const fifo = join(root, 'gate-fifo');
+    mkdirSync(siteDir);
+    execFileSync('mkfifo', [fifo]);
+    writeFileSync(join(siteDir, 'sitecustomize.py'), [
+      'import fcntl, os',
+      '_real = fcntl.flock',
+      '_env = os.environ',
+      '_paused = []',
+      'def _flock(fd, op):',
+      '    number = fd if isinstance(fd, int) else fd.fileno()',
+      '    lock = _env.get("WS_GATE_LOCK")',
+      '    if (op & fcntl.LOCK_EX and not _paused and lock and os.path.exists(lock)',
+      '            and os.fstat(number).st_ino == os.stat(lock).st_ino):',
+      '        _paused.append(True)',
+      '        open(_env["WS_GATE_MARK"], "w").close()',
+      '        with open(_env["WS_GATE_FIFO"]) as gate:',
+      '            gate.read()',
+      '    return _real(fd, op)',
+      'fcntl.flock = _flock',
+      '',
+    ].join('\n'));
+    const env = {
+      ...baseEnv,
+      PYTHONPATH: [siteDir, process.env.PYTHONPATH].filter(Boolean).join(':'),
+      WS_GATE_LOCK: join(repoDir, '.git', 'atomic-skills-ws-WS.lock'),
+      WS_GATE_MARK: mark,
+      WS_GATE_FIFO: fifo,
+    };
+    const run = runDelegateAsync(['workstream', ...args], env, repoDir);
+    const deadline = Date.now() + 20000;
+    while (!existsSync(mark)) {
+      assert.ok(Date.now() < deadline, `${args.join(' ')} never asked for the lock`);
+      await new Promise((next) => setImmediate(next));
+    }
+    try {
+      between();
+    } finally {
+      writeFileSync(fifo, 'go');
+    }
+    return run.done;
   }
 
   function init(id) {
@@ -598,5 +645,23 @@ describe('delegate.py workstream batch (leva)', () => {
     const results = [await first.done, await second.done];
     assert.deepEqual(results.map((res) => res.status).sort(), [0, 2], JSON.stringify(results));
     assert.equal(events('WS').filter((event) => event.type === 'batch_opened').length, 1);
+  });
+  it('a batch open that waits for the lock while the workstream closes refuses it', async () => {
+    init('WS');
+    const opened = await pausedAtLock(
+      ['batch', 'open', '1', '--state', '/state/ESTADO.md', '--weekly-pct', '40'],
+      () => ok(['close']));
+    assert.equal(opened.status, 2, JSON.stringify(opened));
+    assert.match(opened.stderr, /workstream "WS" is closed/);
+    assert.equal(events('WS').filter((event) => event.type === 'batch_opened').length, 0);
+  });
+
+  it('workstream close checks under the lock: an item added while it waits keeps it open', async () => {
+    init('WS');
+    const closed = await pausedAtLock(['close'],
+      () => ok(['add', 'inbox', '--id', 'LATE', '--title', 'late', '--text', 'a late tip']));
+    assert.equal(closed.status, 1, JSON.stringify(closed));
+    assert.match(closed.stdout, /open items: LATE/);
+    assert.equal(events('WS').filter((event) => event.type === 'workstream_closed').length, 0);
   });
 });
