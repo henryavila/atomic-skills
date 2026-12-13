@@ -367,6 +367,11 @@ def add_record_parser(sub):
     v.add_argument("--review-by"); v.add_argument("--review-rounds", type=int)
     v.add_argument("--findings-major", type=int); v.add_argument("--findings-medium", type=int)
     v.add_argument("--findings-minor", type=int)
+    v.add_argument("--majors-confirmed", type=int,
+                   help="how many major findings of --review-by the orchestrator confirmed in the code")
+    v.add_argument("--majors-false", type=int,
+                   help="how many major findings of --review-by were false positives; "
+                        "`report` gives the hit rate per reviewer")
     v.add_argument("--rework", choices=["none", "small", "large"], default="none")
     v.add_argument("--deviation"); v.add_argument("--note")
     v.set_defaults(f=cmd_record)
@@ -383,6 +388,10 @@ def add_peak_parser(sub):
 def add_review_pending_parser(sub):
     p_pending = sub.add_parser("review-pending")
     p_pending.add_argument("--id", help="finish the review of this task; without it, list what is pending")
+    p_pending.add_argument("--drop", metavar="ID",
+                           help="give up the pending review of this task: the file goes and the log "
+                                "keeps a pending_dropped record with --reason")
+    p_pending.add_argument("--reason", help="why the pending review is dropped (required with --drop)")
     p_pending.add_argument("--project")
     p_pending.add_argument("--confirmed", action="store_true",
                            help="the review route was approved with the pipeline that left it pending")

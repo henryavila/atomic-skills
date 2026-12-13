@@ -24,6 +24,7 @@ import {
   sep,
 } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { withoutNpmConfig } from './helpers/npm-child-env.js'
 
 const SOURCE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const FIXTURE_ROOT = join(SOURCE_ROOT, 'tests', 'fixtures', 'consumer-runtime')
@@ -60,7 +61,7 @@ describe('packed consumer runtime works without the source checkout', { concurre
     const result = spawnSync(command, args, {
       cwd,
       env: {
-        ...process.env,
+        ...withoutNpmConfig(process.env),
         HOME: home,
         USERPROFILE: home,
         npm_config_audit: 'false',

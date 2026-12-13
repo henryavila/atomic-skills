@@ -38,6 +38,7 @@ from delegate_lib.review_routes import (
 from delegate_lib.slots import (
     SlotTimeoutError, check_paused, exception_reason,
 )
+from delegate_lib.review_coverage import short_review_routes
 from delegate_lib.scope import (
     scope_violations,
 )
@@ -99,6 +100,7 @@ class PipelineState:
     skipped_cooling: list = dataclasses.field(default_factory=list)
     skipped_cooling_review: list = dataclasses.field(default_factory=list)
     skipped_review_class: list = dataclasses.field(default_factory=list)
+    route_warnings: list = dataclasses.field(default_factory=list)
     outcome: object = None
     error: str = ""
     step: str = "executor"
@@ -187,6 +189,10 @@ def build_pipeline_state(a):
     out.mkdir(parents=True, exist_ok=True)
     route, review_route = pipeline_route_pair(a)
     check_pipeline_routes(a, role, route, review_route)
+    # The route as the operator gave it, before the reorder by quota.
+    route_warnings = short_review_routes(route, review_route)
+    for warning in route_warnings:
+        print(f"delegate: warning: {warning}", file=sys.stderr)
     # The review needs the rubric: refuse now rather than after the executor ran.
     read_severity_rubric()
     route, review_route, given, reordered = order_pipeline_routes(route, review_route)
@@ -199,7 +205,7 @@ def build_pipeline_state(a):
                          out=out, attempt_root=attempt_root, base_commit=base_commit,
                          route=route, review_route=review_route, given=given, reordered=reordered,
                          t0=t0, gate_log=out / f"{task_id}.gate.log",
-                         commit_log=attempt_root / "commit.log")
+                         commit_log=attempt_root / "commit.log", route_warnings=route_warnings)
 
 
 def pipeline_attempt(st, request):

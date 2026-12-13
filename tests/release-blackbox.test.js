@@ -25,6 +25,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { PUBLIC_IDE_IDS, getSkillPath } from '../src/config.js';
+import { withoutNpmConfig } from './helpers/npm-child-env.js';
 
 const SOURCE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FIXTURE_ROOT = join(SOURCE_ROOT, 'tests', 'fixtures', 'release-consumer');
@@ -57,7 +58,7 @@ describe('F6 release black-box (packed tarball)', { concurrency: false }, () => 
     const result = spawnSync(command, args, {
       cwd,
       env: {
-        ...process.env,
+        ...withoutNpmConfig(process.env),
         HOME: home,
         USERPROFILE: home,
         ATOMIC_SKILLS_SKIP_GROK_HOST: '1',

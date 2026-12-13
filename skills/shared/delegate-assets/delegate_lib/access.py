@@ -95,7 +95,12 @@ def _claude_access(context):
     #   /tmp/claude-<uid>). Either way the shell can write only there and in
     #   the scratch. The runner therefore sets CLAUDE_CODE_TMPDIR (and TMPDIR)
     #   to a per-run scratch directory, so Claude Code's own files stay in
-    #   that scratch and are removed with it. The policy env lands after
+    #   that scratch and are removed with it. The scratch is a short name
+    #   (cs-<6 hex>) in the runner's own temporary directory ($TMPDIR), not
+    #   under --out: the user's $TMPDIR is where temporary files belong, and a
+    #   short $TMPDIR (21 characters for /Volumes/External/tmp) keeps the
+    #   whole path within 33 characters, so the shell's TMPDIR stays in the
+    #   scratch too instead of falling back to /tmp. The policy env lands after
     #   child_environment removes the inherited CLAUDE* variables, so the
     #   scratch reaches the child. The child starts in the scratch and the
     #   worktree is added for reading with `--add-dir`.
@@ -107,8 +112,7 @@ def _claude_access(context):
     #   not in the worktree.
     # Policy and strict stay the same policy: strict only removes grants, and
     # there is nothing here to remove.
-    scratch = str(Path(context.out_path or tempfile.gettempdir())
-                  / f"claude-scratch-{os.getpid()}-{secrets.token_hex(4)}")
+    scratch = str(Path(os.path.realpath(tempfile.gettempdir())) / f"cs-{secrets.token_hex(3)}")
     deny_write = [context.cwd]
     if context.common and context.common != context.cwd:
         deny_write.append(context.common)

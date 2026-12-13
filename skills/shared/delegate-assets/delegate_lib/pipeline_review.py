@@ -268,6 +268,7 @@ def pipeline_summary(st, c, head):
         lines.append("- review pending: every reviewer was out of quota or had no free slot; the work "
                      f"passed the gate. Finish with `review-pending --id {st.task_id} --confirmed` "
                      f"({first_reviewer_back(MODELS[st.executor_profile][2], st.review_route, availability())}).")
+    lines += [f"- warning: {warning}" for warning in st.route_warnings]
     if st.reordered:
         lines.append("- tried last (provider limit or missing CLI): " + ", ".join(st.reordered))
     if st.skipped_cooling:
@@ -324,6 +325,7 @@ def pipeline_record(st, c, head, summary_file):
         "error": st.error, "attempts": st.attempts, "summary": str(summary_file),
         "review_class": getattr(st.a, "review_class", "logic"),
         "risk": getattr(st.a, "risk", "normal"),
+        **({"short_review_route": True} if st.route_warnings else {}),
     }
     if st.a.files or st.a.forbidden_path:
         seen = scope_violations(st.cwd, st.base_commit, st.a.files, st.a.forbidden_path)
