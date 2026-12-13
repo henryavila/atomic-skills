@@ -352,4 +352,35 @@ describe('delegate.py workstream batch (leva)', () => {
     assert.equal(stop(), null);
     assert.equal(stop({ stop_hook_active: true }), null);
   });
+
+  function sessionStart(session, source) {
+    const res = runDelegate(['workstream', 'hook'], baseEnv, repoDir, JSON.stringify({
+      hook_event_name: 'SessionStart', session_id: session, cwd: repoDir, source }));
+    assert.equal(res.status, 0, res.stderr);
+    return res.stdout;
+  }
+
+  it('SessionStart names the living state of the open or last batch and /leva, for any source', () => {
+    init('WS');
+    assert.doesNotMatch(sessionStart('s0', 'startup'), /leva/);
+    open('4');
+    for (const source of ['startup', 'resume', 'clear']) {
+      assert.match(sessionStart(`new-${source}`, source),
+        /^leva 4 open; living state: \/state\/ESTADO\.md; resume with \/leva$/m);
+    }
+    ok(['batch', 'close', '--weekly-pct', '41']);
+    assert.match(sessionStart('after-close', 'clear'),
+      /^leva 4 closed; living state: \/state\/ESTADO\.md; next leva: \/leva$/m);
+  });
+
+  it('SessionStart of an unbound session with several workstreams still names each batch', () => {
+    init('WS1');
+    init('WS2');
+    ok(['batch', 'open', '7', '--state', '/state/WS1.md', '--weekly-pct', '1',
+      '--workstream', 'WS1']);
+    const out = sessionStart('fresh-after-clear', 'clear');
+    assert.match(out, /^open workstreams: WS1, WS2$/m);
+    assert.match(out, /^WS1: leva 7 open; living state: \/state\/WS1\.md; resume with \/leva$/m);
+    assert.doesNotMatch(out, /^WS2: /m);
+  });
 });

@@ -27,7 +27,7 @@ from pathlib import Path
 
 from delegate_lib.config import HOME
 from delegate_lib.core import now, repo_identity, usage_error
-from delegate_lib.ws_batch_hook import stop_notice
+from delegate_lib.ws_batch_hook import session_batch_line, stop_notice
 from delegate_lib.ws_cli import valid_id, current_loose_ends, next_view, open_candidates, status_view
 from delegate_lib.ws_loose import pending_loose_ends
 from delegate_lib.ws_render import render_next_text, render_status_text
@@ -112,6 +112,21 @@ def bind_hint(candidates):
     ])
 
 
+def unbound_start(slug, candidates):
+    """The bind hint, plus the batch line of every candidate that has one.
+
+    A session that starts after `/clear` may carry a new id with no binding;
+    the living state path must reach it all the same.
+    """
+    lines = [bind_hint(candidates)] if candidates else []
+    for ws_id in candidates:
+        home = _registered_home(slug, ws_id)
+        line = session_batch_line(Path(home), ws_id) if home else ""
+        if line:
+            lines.append("%s: %s" % (ws_id, line))
+    return "\n".join(lines)
+
+
 def capture_message(slug, ws_id, session, text):
     """Append one message to the local inbox under a lock and return it."""
     folder = local_folder(slug, ws_id)
@@ -181,6 +196,9 @@ def session_output(slug, ws_id, home, session, env_file):
         render_status_text(definition, items, states, facts),
         render_next_text(next_view(slug, ws_id, home)),
     ]
+    batch_line = session_batch_line(home, ws_id)
+    if batch_line:
+        lines.append(batch_line)
     append_exports(env_file, session, ws_id)
     return "\n".join(lines) + "\n"
 
@@ -218,7 +236,7 @@ def dispatch(payload):
     ws_id, home, candidates = resolve_target(slug, session)
     if event == SESSION_START:
         if not ws_id:
-            return bind_hint(candidates)
+            return unbound_start(slug, candidates)
         return session_output(slug, ws_id, home, session, os.environ.get("CLAUDE_ENV_FILE"))
     if event == USER_PROMPT:
         prompt = payload.get("prompt")
