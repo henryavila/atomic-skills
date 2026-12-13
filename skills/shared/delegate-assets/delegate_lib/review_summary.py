@@ -157,10 +157,10 @@ def left_findings(reviews, open_majors):
 
 def conclude(outcome, first, fix):
     """What a pipeline leaves for the operator: its outcome after the fix round,
-    the final state (clean, delivered_with_findings, gate_failed,
-    review_pending, not_reviewed or not_delivered), the counts every later step
-    reads, the majors still open, the mediums and minors left and the findings
-    still open as the record carries them."""
+    the final state (clean, reviewed_without_execution, delivered_with_findings,
+    gate_failed, review_pending, not_reviewed or not_delivered), the counts
+    every later step reads, the majors still open, the mediums and minors left
+    and the findings still open as the record carries them."""
     counts = dict.fromkeys(COUNTED, 0)
     open_majors, reviews = [], []
     if first is not None:
@@ -194,10 +194,15 @@ def conclude(outcome, first, fix):
         counts["major"] = len(open_majors)
         if outcome == "reviewed":
             outcome = {"gate_failed": "gate_failed", "fix_failed": "fix_failed", "paused": "paused",
-                       "stopped": "fix_failed"}.get(state) or ("open_majors" if open_majors else "fixed")
+                       "stopped": "fix_failed",
+                       "scope_violation": "scope_violation"}.get(state) or (
+                "open_majors" if open_majors else "fixed")
     left, findings_left = left_findings(reviews, open_majors)
     if outcome in ("reviewed", "fixed", "open_majors"):
         final = "delivered_with_findings" if open_majors or counts["medium"] or counts["minor"] else "clean"
+        # "Nothing found" by a reviewer that ran no command is not evidence.
+        if final == "clean" and any(not review.get("ran") for review in reviews):
+            final = "reviewed_without_execution"
     else:
         final = {"gate_failed": "gate_failed", "review_pending": "review_pending",
                  "no_reviewer": "not_reviewed"}.get(outcome, "not_delivered")
@@ -211,7 +216,7 @@ def conclude(outcome, first, fix):
             "deviation": deviation}
 
 
-def final_lines(c, fix):
+def final_lines(c, fix, error=""):
     """The first lines of a summary: the final state, the majors still open,
     and the mediums and minors left for the batch's cleanup card."""
     final, counts = c["final"], c["counts"]
@@ -224,6 +229,9 @@ def final_lines(c, fix):
     elif final == "clean":
         text = ("clean: the fix round closed every major and nothing else was found" if fix
                 else "clean: the review found nothing")
+    elif final == "reviewed_without_execution":
+        text = ("reviewed without execution: the fix round closed every major, but a reviewer ran no command" if fix
+                else "reviewed without execution: the reviewer ran no command, so finding nothing is not evidence")
     elif final == "gate_failed":
         text = "gate failed after the fix round" if fix and fix.get("state") == "gate_failed" else "gate failed"
     elif final == "review_pending":
@@ -233,6 +241,8 @@ def final_lines(c, fix):
     else:
         text = f"not delivered ({c['outcome']})"
     lines = [f"- final: {text}"]
+    if c["outcome"] == "scope_violation":
+        lines.append(f"- scope: {error or (fix or {}).get('error') or ''}")
     for m in c["open_majors"][:10]:
         said = m["line"]
         repeated = f"major | {m['id']} | {m['location']} | "

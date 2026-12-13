@@ -30,18 +30,39 @@ NO_CAPACITY = ("provider_limit", "slot_timeout")
 # does not know them and treats such a day as a normal weekday.
 DEFAULT_PEAK_WINDOWS = "01:00-04:00,06:00-10:00"
 CODEX_MODEL = os.environ.get("DELEGATE_CODEX_MODEL") or "gpt-6.1-sol"
-# OpenCode runs two models: Flash, and Muse Spark as the executor during peak
-# hours and a reviewer of Flash work. The variable can only pin Flash to its own
-# value; with any other value check_model_allowed refuses the Flash profiles
-# before anything is launched. Nothing overrides the Muse model.
+# OpenCode runs four models: Hy4 flash, the default executor for every role; Flash,
+# its reviewer and the second executor; SubQ Savant 1.4 Free, the automatic reserve
+# as executor and reviewer (see SAVANT_WARNING); and Muse Spark, which no route
+# names and which runs only when the operator asked for it by name (--allow-muse;
+# see MUSE_WARNING). The variable can only pin Flash to its own value; with any
+# other value check_model_allowed refuses the Flash profiles before anything is
+# launched. Nothing overrides the Hy4 flash, Savant or Muse models.
+HY4_FLASH_MODEL = "opencode-go/hy4-flash"
 FLASH_MODEL = "opencode-go/deepseek-v4.1-flash"
+SAVANT_MODEL = "opencode-go/subq-savant-1.4-free"
 MUSE_MODEL = "opencode-go/muse-spark-1.3-contributor"
-OPENCODE_MODELS = (FLASH_MODEL, MUSE_MODEL)
+OPENCODE_MODELS = (FLASH_MODEL, HY4_FLASH_MODEL, SAVANT_MODEL, MUSE_MODEL)
 # The family of an OpenCode model, whatever profile or override named it.
-OPENCODE_FAMILIES = {FLASH_MODEL: "deepseek", MUSE_MODEL: "meta"}
+OPENCODE_FAMILIES = {FLASH_MODEL: "deepseek", HY4_FLASH_MODEL: "tencent",
+                     SAVANT_MODEL: "subquadratic", MUSE_MODEL: "meta"}
 # Models whose provider trains on request data, and who: Muse answers only
 # while the OpenCode console allows paid endpoints that train on it.
 TRAINS_ON_REQUESTS = {MUSE_MODEL: "Meta"}
+# Printed on stderr before every Muse run, and the refusal of a Muse run the
+# operator did not ask for. Measured on 2026-12-11 (runs.jsonl): as a reviewer
+# Muse reported a major or medium finding in 12% of its reviews against 55% for
+# Codex, and on 12 of the 32 diffs it passed clean another reviewer found a
+# major; as an executor its gate failed in 25% of 59 pipelines (Flash 11%) and
+# its first review had a major in 78% (Flash 38%).
+MUSE_WARNING = ("Muse Spark (muse, muse-review) is never used by default: its measured quality is "
+                "low (as a reviewer it passed clean 32 of 39 diffs, and on 12 of those another "
+                "reviewer found a major; as an executor its gate failed in 25% of pipelines, Flash "
+                "11%), and Meta trains on the prompts and answers sent to it")
+# Printed on stderr before every Savant run. Savant is never refused: it is the
+# automatic reserve in the default routes, on both sides.
+SAVANT_WARNING = ("SubQ Savant 1.4 Free is not zero-data-retention: OpenCode keeps its requests and "
+                  "may review them for misuse (it states they are not used to train models); it is "
+                  "free for a limited time, with a daily request limit OpenCode does not publish")
 OPENCODE_MODEL = os.environ.get("DELEGATE_OPENCODE_MODEL") or FLASH_MODEL
 # Muse never runs below `high`: the operator fixed the level on 2026-11-29. A
 # review runs at `xhigh`, every other role at `high`. OpenCode takes the level
@@ -68,10 +89,38 @@ LIMIT_RE = re.compile(r"usage limit|rate limit|quota|too many requests|\b429\b",
 AGY_DENIED_RE = re.compile(r"required the \W*([\w-]+)\W* permission that headless mode cannot prompt for"
                            r".{0,40}?auto-denied")
 
-# The fallback reviewer. It is used only when the operator said yes to it
-# (--allow-claude-review) and never for work written by a Claude model.
+# The cheap reviewers: the reserve when every default reviewer is out of quota.
+# They run only when the operator said yes to them (--allow-claude-review, or a
+# grant from `cheap-review allow`), never for work written by a Claude model,
+# and one at a time: a review route names at most one of them.
 CLAUDE_MODEL = os.environ.get("DELEGATE_CLAUDE_MODEL") or "claude-sonnet-5-5"
+CLAUDE_HAIKU_MODEL = os.environ.get("DELEGATE_CLAUDE_HAIKU_MODEL") or "claude-haiku-5-5"
 CLAUDE_REVIEW = "claude-review"
+CLAUDE_HAIKU_REVIEW = "claude-haiku-review"
+CLAUDE_REVIEWS = (CLAUDE_REVIEW, CLAUDE_HAIKU_REVIEW)
+# The cheap reviewer by the family of the orchestrator and the risk of the card:
+# a lighter model of the orchestrator's own family, through its local CLI. A
+# `high` card (open design, concurrency, security, a migration, data, or a diff
+# above CHEAP_REVIEW_LARGE_DIFF_LINES) gets the stronger one, every other card
+# the lighter one. A family with no entry has no cheap reviewer: its review
+# waits as `review_pending` until a default reviewer has quota again.
+CHEAP_REVIEWERS = {"anthropic": {"high": CLAUDE_REVIEW, "normal": CLAUDE_HAIKU_REVIEW}}
+CHEAP_REVIEW_LARGE_DIFF_LINES = 300
+RISKS = ("normal", "high")
+# What kind of review a card needs. A fidelity review screens work against an
+# approved design (a screen against a design, a document against its source), so
+# the reviewer must run the checks: only a profile whose policy gives it a shell
+# can take it. Codex reviews with a shell; a Claude Code reviewer gets only the
+# read-only Read, Grep and Glob tools (no shell, no git), and an Antigravity
+# reviewer may run only read-only git commands, so neither can run a test.
+# `logic` is today's behaviour, `mechanical` a logic review whose route puts the
+# cheap reviewer first.
+REVIEW_CLASSES = ("fidelity", "logic", "mechanical")
+SHELL_REVIEWERS = ("codex-review",)
+# A grant from `cheap-review allow` lasts this long unless --hours says less.
+CHEAP_REVIEW_GRANTS = HOME / "delegate" / "cheap-review"
+CHEAP_REVIEW_GRANT_DEFAULT_H = 12
+CHEAP_REVIEW_GRANT_MAX_H = 24
 # Claude Code prints its session limit on stdout and exits 0:
 #   "You've hit your session limit · resets 5:10pm (America/Sao_Paulo)"
 CLAUDE_LIMIT_RE = re.compile(
@@ -82,6 +131,10 @@ RESET_ZONE_RE = re.compile(r"resets(?:\s+at)?\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)
 MODELS = {
     "flash": ("opencode", OPENCODE_MODEL, "deepseek"),
     "flash-review": ("opencode", OPENCODE_MODEL, "deepseek"),
+    "hy4-flash": ("opencode", HY4_FLASH_MODEL, "tencent"),
+    "hy4-flash-review": ("opencode", HY4_FLASH_MODEL, "tencent"),
+    "savant": ("opencode", SAVANT_MODEL, "subquadratic"),
+    "savant-review": ("opencode", SAVANT_MODEL, "subquadratic"),
     "muse": ("opencode", MUSE_MODEL, "meta"),
     "muse-review": ("opencode", MUSE_MODEL, "meta"),
     "codex": ("codex", CODEX_MODEL, "openai"),
@@ -95,7 +148,10 @@ MODELS = {
     "agy-sonnet-review": ("agy", "claude-sonnet-5-5-medium", "anthropic"),
     "agy-opus-review": ("agy", "claude-opus-5-5-medium", "anthropic"),
     CLAUDE_REVIEW: ("claude", CLAUDE_MODEL, "anthropic"),
+    CLAUDE_HAIKU_REVIEW: ("claude", CLAUDE_HAIKU_MODEL, "anthropic"),
 }
+MUSE_PROFILES = ("muse", "muse-review")
+SAVANT_PROFILES = ("savant", "savant-review")
 # Antigravity's independent quota groups, as `agy -p /quota` lists them. Models of
 # a group share its limits; a model outside this list keeps a limit of its own.
 AGY_POOLS = ("gemini", "claude-gpt", "argon")
@@ -167,6 +223,10 @@ ORPHAN_SAMPLE_CHARS = 80
 # the longest stretch without any sign of progress.
 DEFAULT_TIMEOUT_S = 240 * 60
 DEFAULT_IDLE_TIMEOUT_S = 20 * 60
+# The host gate's own cap, apart from --timeout: a gate blocked on a child (a
+# `psql DROP DATABASE` waiting on a stuck checkpointer, on 2026-12-11) shows no
+# progress the idle limit could see, and waited out the 240-minute cap.
+DEFAULT_GATE_TIMEOUT_S = 90 * 60
 MIN_TIMEOUT_S = 60
 # How often the runner looks for progress (output size, HEAD, working tree).
 try:
@@ -187,45 +247,56 @@ RUN_OUTPUT_SUFFIXES = (".out.md", ".err", ".last.md", ".prompt.md")
 ALIASES = {
     "deepseek-light": "flash",
 }
-# A reviewer route that names `flash` means `flash-review`, and `muse` means
-# `muse-review`: the only rule for a
-# reviewer is that it is not of the family that wrote the code.
-REVIEW_PROFILES = {"flash": "flash-review", "muse": "muse-review"}
+# A reviewer route that names `flash` means `flash-review`, `hy4-flash` means
+# `hy4-flash-review`, `savant` means `savant-review` and `muse` means
+# `muse-review`: the only rule for a reviewer is that it is not of the family
+# that wrote the code.
+REVIEW_PROFILES = {"flash": "flash-review", "hy4-flash": "hy4-flash-review",
+                   "savant": "savant-review", "muse": "muse-review"}
 FLASH_PROFILES = ("flash", "flash-review")
-FAMILIES = ["deepseek", "meta", "openai", "gemini", "anthropic"]
+FAMILIES = ["deepseek", "tencent", "subquadratic", "meta", "openai", "gemini", "anthropic"]
 FAMILIES_TEXT = ", ".join(FAMILIES[:-1]) + " or " + FAMILIES[-1]
 # Removed on 2026-11-18, when OpenCode ran a single model (Flash). Old log lines may
 # still name these profiles, their models and their families; readers must keep
 # showing them, but no new run may be launched with one.
 REMOVED_PROFILES = ("hy4-review", "glm-flash", "kimi")
 REMOVED_PROFILE_MESSAGE = ("delegate: profile {name} was removed; valid profiles: "
-                           "flash, flash-review, codex, codex-review, agy, agy-review, agy-argon, "
+                           "flash, flash-review, hy4-flash, hy4-flash-review, savant, savant-review, "
+                           "codex, codex-review, agy, agy-review, agy-argon, "
                            "agy-argon-review, agy-sonnet-review, agy-opus-review, claude-review, "
-                           "muse, muse-review")
+                           "claude-haiku-review, muse, muse-review")
 # Fixed routes, the same as the skill's "Routing by role" table. `route` and
 # `pipeline` only reorder them by availability; they never add a profile.
+# Hy4 flash implements every card, at any hour (the operator's rule of
+# 2026-12-12); Flash is its reviewer and the second executor, and SubQ Savant
+# 1.4 Free the automatic reserve. No route names Muse, and DeepSeek peak hours
+# change no route.
 EXECUTOR_ROUTES = {
-    "mechanical": ["flash", "codex", "agy-argon"],
-    "test": ["flash", "codex", "agy-argon"],
-    "implement": ["flash", "codex", "agy-argon"],
-    "fix": ["flash", "codex", "agy-argon"],
+    "mechanical": ["hy4-flash", "flash", "savant", "codex", "agy"],
+    "test": ["hy4-flash", "flash", "savant", "codex", "agy"],
+    "implement": ["hy4-flash", "flash", "savant", "codex", "agy"],
+    "fix": ["hy4-flash", "flash", "savant", "codex", "agy"],
 }
-# Implement or fix with open design decisions, concurrency, security or migrations.
-OPEN_DESIGN_ROUTE = ["codex", "agy-argon", "agy"]
-# Goes in front of an EXECUTOR_ROUTES route while in_peak() is true: DeepSeek
-# costs double then.
-PEAK_EXECUTOR = "muse"
-# Reviewers by the family that wrote the code; never that family itself. Opus is
+# Implement or fix with open design decisions, concurrency, security or
+# migrations: the same executors; the risk only picks the stronger cheap reviewer.
+OPEN_DESIGN_ROUTE = ["hy4-flash", "flash", "savant", "codex", "agy"]
+# The default reviewers by the family that wrote the code: first the reviewer
+# that pairs with the author (Flash reviews Hy4 flash work, Hy4 flash reviews
+# Flash work), then the automatic reserve SubQ Savant 1.4 Free, then Codex and
+# Antigravity (Gemini, then Claude Sonnet), never the author's family. Opus is
 # in no fixed route: it is named for a small item, with the operator's yes.
-# Muse reviews Flash work last, after every reviewer of another family: on a
-# measured diff with a race it reported nothing in six reviews, while Codex
-# reported the race in one. A clean review from Muse is not evidence.
+# Argon is in none either: Antigravity no longer serves gemini-4-argon-high. No
+# route names Muse. When every reviewer here is out of quota the cheap reviewer
+# (CHEAP_REVIEWERS) is the reserve.
 REVIEW_ROUTES = {
-    "deepseek": ["codex-review", "agy-sonnet-review", "agy-argon-review", "agy-review", "muse-review"],
-    # Muse writes code during peak hours, when a Flash review costs double.
-    "meta": ["codex-review", "agy-sonnet-review", "agy-argon-review", "agy-review", "flash-review"],
-    "openai": ["flash-review", "agy-sonnet-review", "agy-argon-review", "agy-review"],
-    "gemini": ["codex-review", "flash-review", "agy-sonnet-review"],
+    "tencent": ["flash-review", "savant-review", "codex-review", "agy-review", "agy-sonnet-review"],
+    "deepseek": ["hy4-flash-review", "savant-review", "codex-review", "agy-review", "agy-sonnet-review"],
+    "subquadratic": ["hy4-flash-review", "flash-review", "codex-review", "agy-review",
+                     "agy-sonnet-review"],
+    # Muse writes code only when the operator asked for it by name.
+    "meta": ["codex-review", "agy-review", "agy-sonnet-review"],
+    "openai": ["agy-review", "agy-sonnet-review"],
+    "gemini": ["codex-review", "agy-sonnet-review"],
 }
 # Provider limit messages, as printed by the CLIs (read from real run outputs):
 #   Codex:       "... or try again at 12:28 PM."   (wall-clock time, machine time zone)
@@ -377,4 +448,5 @@ NOT_CLOSED = {
     "gate_failed": ("not fixed", "the gate failed after the fix"),
     "not_reviewed": ("not verified", "no follow-up review read the fix"),
     "reviewed": ("not answered", "the follow-up review did not answer it"),
+    "scope_violation": ("not verified", "the fix round changed a file outside the card"),
 }

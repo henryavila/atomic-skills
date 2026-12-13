@@ -291,7 +291,7 @@ spec.loader.exec_module(d)
     }
   });
 
-  it('profiles lists exactly the thirteen supported profiles in order and marks executors absent from PATH as missing when DELEGATE_NO_FALLBACK_PATHS=1', () => {
+  it('profiles lists exactly the eighteen supported profiles in order and marks executors absent from PATH as missing when DELEGATE_NO_FALLBACK_PATHS=1', () => {
     const partialDir = join(root, 'partial');
     const { binDir: partialBin } = makeFakeBin(partialDir, ['opencode', 'agy']);
     const res = runDelegate(['profiles'], {
@@ -303,25 +303,31 @@ spec.loader.exec_module(d)
 
     assert.equal(res.status, 0, res.stderr);
     const lines = res.stdout.trim().split('\n');
-    assert.equal(lines.length, 36);
+    assert.equal(lines.length, 50);
     assert.deepEqual(lines.filter((line) => !line.startsWith('  ')), [
       'flash | opencode | opencode-go/deepseek-v4.1-flash | deepseek | found',
       'flash-review | opencode | opencode-go/deepseek-v4.1-flash | deepseek | found',
-      'muse | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=high | WARNING: trains on request data (Meta)',
-      'muse-review | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=xhigh | WARNING: trains on request data (Meta)',
+      'hy4-flash | opencode | opencode-go/hy4-flash | tencent | found',
+      'hy4-flash-review | opencode | opencode-go/hy4-flash | tencent | found',
+      'savant | opencode | opencode-go/subq-savant-1.4-free | subquadratic | found | WARNING: not zero-data-retention (OpenCode keeps the requests)',
+      'savant-review | opencode | opencode-go/subq-savant-1.4-free | subquadratic | found | WARNING: not zero-data-retention (OpenCode keeps the requests)',
+      'muse | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=high | WARNING: trains on request data (Meta) | not by default: low measured quality; runs only with --allow-muse',
+      'muse-review | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=xhigh | WARNING: trains on request data (Meta) | not by default: low measured quality; runs only with --allow-muse',
       'codex | codex | gpt-6.1-sol | openai | missing',
       'codex-review | codex | gpt-6.1-sol | openai | missing',
       'agy | agy | gemini-4-hydrogen-high | gemini | found',
       'agy-review | agy | gemini-4-hydrogen-xhigh | gemini | found',
-      'agy-argon | agy | gemini-4-argon-high | gemini | found',
-      'agy-argon-review | agy | gemini-4-argon-high | gemini | found',
+      'agy-argon | agy | gemini-4-argon-high | gemini | found | in no route: Antigravity no longer serves this model',
+      'agy-argon-review | agy | gemini-4-argon-high | gemini | found | in no route: Antigravity no longer serves this model',
       'agy-sonnet-review | agy | claude-sonnet-5-5-medium | anthropic | found',
       'agy-opus-review | agy | claude-opus-5-5-medium | anthropic | found',
-      'claude-review | claude | claude-sonnet-5-5 | anthropic | missing',
+      'claude-review | claude | claude-sonnet-5-5 | anthropic | missing | cheap reviewer: only when every default reviewer is out of quota',
+      'claude-haiku-review | claude | claude-haiku-5-5 | anthropic | missing | cheap reviewer: only when every default reviewer is out of quota',
     ]);
-    assert.equal(lines.filter((line) => line.startsWith('  ')).length, 23);
+    assert.equal(lines.filter((line) => line.startsWith('  ')).length, 32);
     assert.match(res.stdout, /network=yes \| git_write=yes/);
-    assert.match(res.stdout, /network=yes \| git_write=no/);
+    assert.match(res.stdout, /network=no \| git_write=no/);
+    assert.doesNotMatch(res.stdout, /network=yes \| git_write=no/);
     assert.match(res.stdout, /limits=/);
   });
 
@@ -330,8 +336,15 @@ spec.loader.exec_module(d)
     assert.equal(res.status, 0, res.stderr);
     const lines = res.stdout.trim().split('\n').filter((line) => !line.startsWith('  '));
     const warned = lines.filter((line) => line.includes('WARNING'));
-    assert.deepEqual(warned.map((line) => line.split(' | ')[0]), ['muse', 'muse-review']);
-    for (const line of warned) assert.match(line, / \| WARNING: trains on request data \(Meta\)$/);
+    assert.deepEqual(warned.map((line) => line.split(' | ')[0]),
+      ['savant', 'savant-review', 'muse', 'muse-review']);
+    for (const line of warned) {
+      if (line.startsWith('savant')) {
+        assert.match(line, / \| WARNING: not zero-data-retention \(OpenCode keeps the requests\)$/);
+      } else {
+        assert.match(line, / \| WARNING: trains on request data \(Meta\) \| not by default: low measured quality; runs only with --allow-muse$/);
+      }
+    }
   });
 
   it('profiles shows the Flash model and marks OpenCode entries refused when DELEGATE_OPENCODE_MODEL names another model', () => {
@@ -343,7 +356,7 @@ spec.loader.exec_module(d)
 
     assert.equal(res.status, 0, res.stderr);
     const lines = res.stdout.trim().split('\n');
-    assert.equal(lines.length, 36);
+    assert.equal(lines.length, 50);
     assert.ok(
       lines.includes('flash | opencode | opencode-go/deepseek-v4.1-flash | deepseek | refused'),
       res.stdout,
@@ -352,9 +365,12 @@ spec.loader.exec_module(d)
       lines.includes('flash-review | opencode | opencode-go/deepseek-v4.1-flash | deepseek | refused'),
       res.stdout,
     );
-    assert.ok(lines.includes('muse | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=high | WARNING: trains on request data (Meta)'), res.stdout);
-    assert.ok(lines.includes('muse-review | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=xhigh | WARNING: trains on request data (Meta)'), res.stdout);
-    assert.doesNotMatch(res.stdout, /hy4/);
+    assert.ok(lines.includes('hy4-flash | opencode | opencode-go/hy4-flash | tencent | found'), res.stdout);
+    assert.ok(lines.includes('hy4-flash-review | opencode | opencode-go/hy4-flash | tencent | found'), res.stdout);
+    assert.ok(lines.includes('savant | opencode | opencode-go/subq-savant-1.4-free | subquadratic | found | WARNING: not zero-data-retention (OpenCode keeps the requests)'), res.stdout);
+    assert.ok(lines.includes('savant-review | opencode | opencode-go/subq-savant-1.4-free | subquadratic | found | WARNING: not zero-data-retention (OpenCode keeps the requests)'), res.stdout);
+    assert.ok(lines.includes('muse | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=high | WARNING: trains on request data (Meta) | not by default: low measured quality; runs only with --allow-muse'), res.stdout);
+    assert.ok(lines.includes('muse-review | opencode | opencode-go/muse-spark-1.3-contributor | meta | found | level=xhigh | WARNING: trains on request data (Meta) | not by default: low measured quality; runs only with --allow-muse'), res.stdout);
   });
 
   it('profiles falls back to ~/.local/bin when codex is absent from PATH', () => {
@@ -375,7 +391,7 @@ spec.loader.exec_module(d)
 
     assert.equal(res.status, 0, res.stderr);
     const lines = res.stdout.trim().split('\n');
-    assert.equal(lines.length, 36);
+    assert.equal(lines.length, 50);
     assert.ok(lines.includes('codex | codex | gpt-6.1-sol | openai | found'));
     assert.ok(lines.includes('codex-review | codex | gpt-6.1-sol | openai | found'));
   });
@@ -664,6 +680,7 @@ spec.loader.exec_module(d)
           { id: 'T-FAR', project: 'far-proj', profile: 'flash', role: 'review', machine: 'ultron',
             repo: 'far-repo', milestone: null, remote: true, started: '2026-11-18T10:02:00+00:00', age_s: 180, idle_s: null, runner_gone: false },
         ],
+        gates: [],
         load: { local_runs: 2, cores: 8 },
       });
 
@@ -685,7 +702,7 @@ spec.loader.exec_module(d)
     const json = runDelegate(['status', '--json'], { ...baseEnv, DELEGATE_CPU_COUNT: '8' });
     assert.equal(json.status, 0, json.stderr);
     assert.deepEqual(JSON.parse(json.stdout),
-      { paused: true, active: [], load: { local_runs: 0, cores: 8 } });
+      { paused: true, active: [], gates: [], load: { local_runs: 0, cores: 8 } });
   });
 
   it('drops a remote active file that names no live runner without logging it twice', () => {

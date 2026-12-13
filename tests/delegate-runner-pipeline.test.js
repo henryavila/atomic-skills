@@ -193,7 +193,7 @@ spec.loader.exec_module(d)
     assert.notEqual(res.status, 0);
     assert.equal(res.stderr.trim().split('\n').length, 1, res.stderr);
     assert.match(res.stderr, /delegate: profile hy4-review was removed/);
-    assert.match(res.stderr, /valid profiles: flash, flash-review, codex, codex-review, agy, agy-review/);
+    assert.match(res.stderr, /valid profiles: flash, flash-review, hy4-flash, hy4-flash-review, savant, savant-review, codex, codex-review, agy, agy-review/);
     assert.throws(() => readFileSync(join(seqDir, 'count')), { code: 'ENOENT' });
   });
 
@@ -366,6 +366,51 @@ spec.loader.exec_module(d)
     assert.equal(pipeRec.kind, 'pipeline');
     assert.equal(pipeRec.outcome, 'reviewed');
     assert.equal(pipeRec.executor_profile, 'codex');
+  });
+
+  it('the default routes fall back from Hy4 flash to Flash and review with Hy4 flash', () => {
+    const reviewOutput = 'All good.\nTOTAL major=0 medium=0 minor=0\n';
+    const env = steps([
+      // The limit ends when the run does: the run record says provider_limit,
+      // but the same executor and model (hy4-flash-review) is not cooling when
+      // the review step reads the route.
+      { FAKE_EXIT: '1', FAKE_STDERR: 'Error: usage limit reached. Resets in 0h0m0s.\n' },
+      { FAKE_COMMIT_FILE: 'feature.txt', FAKE_EXIT: '0' },
+      { FAKE_STDOUT: reviewOutput, FAKE_LAST_MESSAGE: reviewOutput },
+    ]);
+    const res = runDelegate([
+      'pipeline',
+      '--id', 'T-HY4-FALLBACK',
+      '--task', 'Hy4 flash fallback',
+      '--role', 'implement',
+      '--cwd', repoDir,
+      '--card', cardPath,
+      '--route', 'hy4-flash,flash,savant,codex,agy',
+      '--gate', 'true',
+      '--review-card', reviewCardPath,
+      '--review-route', 'hy4-flash-review,flash-review,savant-review,codex-review,agy-review,agy-sonnet-review',
+      '--out', outDir,
+      '--confirmed',
+    ], env);
+
+    assert.equal(res.status, 0, res.stderr);
+    const records = readLogRecords(atomicHome);
+    const runs = records.filter(r => r.kind === 'run');
+    assert.equal(runs.length, 3);
+    assert.equal(runs[0].role, 'implement');
+    assert.equal(runs[0].model, 'opencode-go/hy4-flash');
+    assert.equal(runs[0].failure, 'provider_limit');
+    assert.equal(runs[1].role, 'implement');
+    assert.equal(runs[1].model, 'opencode-go/deepseek-v4.1-flash');
+    assert.equal(runs[1].failure, 'none');
+    assert.equal(runs[2].role, 'review');
+    assert.equal(runs[2].model, 'opencode-go/hy4-flash');
+    assert.equal(runs[2].failure, 'none');
+    const pipeRec = records.at(-1);
+    assert.equal(pipeRec.kind, 'pipeline');
+    assert.equal(pipeRec.outcome, 'reviewed');
+    assert.equal(pipeRec.executor_profile, 'flash');
+    assert.equal(pipeRec.reviewer_profile, 'hy4-flash-review');
   });
 
   it('pipeline skips a profile that is already cooling instead of spending an attempt', () => {
@@ -788,7 +833,7 @@ spec.loader.exec_module(d)
           '--review-card', reviewCardPath,
           '--review-route', reviewRoute,
           '--out', outDir,
-          '--confirmed',
+          '--confirmed', ...(/muse/.test(route + reviewRoute) ? ['--allow-muse'] : []),
         ],
         { ...baseEnv, FAKE_SEQ_DIR: seqDir },
       );
@@ -819,7 +864,7 @@ spec.loader.exec_module(d)
         'pipeline', '--id', 'T-PIPE-MUSE-REVIEW', '--task', 'muse reviews flash',
         '--role', 'implement', '--cwd', repoDir, '--card', cardPath,
         '--route', 'flash', '--gate', 'true', '--review-card', reviewCardPath,
-        '--review-route', 'muse,codex-review', '--out', outDir, '--confirmed',
+        '--review-route', 'muse,codex-review', '--out', outDir, '--confirmed', '--allow-muse',
       ],
       { ...baseEnv, FAKE_SEQ_DIR: seqDir },
     );
@@ -851,7 +896,7 @@ spec.loader.exec_module(d)
   function musePipelineArgs() {
     return ['pipeline', '--id', 'R1', '--task', 'second pass', '--role', 'implement',
       '--cwd', repoDir, '--card', cardPath, '--route', 'flash', '--gate', 'true',
-      '--review-card', reviewCardPath, '--review-route', 'muse', '--out', outDir, '--confirmed'];
+      '--review-card', reviewCardPath, '--review-route', 'muse', '--out', outDir, '--confirmed', '--allow-muse'];
   }
   function promptRules(rules) {
     return JSON.stringify(rules);
@@ -988,21 +1033,21 @@ spec.loader.exec_module(d)
     assert.match(summary(), /^- second review pass: 2 finding\(s\) added, 0 left out as repeated$/m);
   });
 
-  // DG-5: the fixed deepseek route starts with codex-review and ends with
-  // muse-review, after a measured diff where Muse missed a race six times.
+  // DG-5: the fixed deepseek route starts with codex-review. Since 2026-12-11
+  // no route names Muse; it runs only when the operator asks for it.
   function defaultDeepseekReviewRoute() {
     const res = runDelegate(['route', '--role', 'implement', '--json'], baseEnv);
     assert.equal(res.status, 0, res.stderr);
     return JSON.parse(res.stdout).review_routes.deepseek;
   }
 
-  it('pipeline with a flash executor and the default review route asks codex-review first', () => {
+  it('pipeline with a flash executor and the default review route asks hy4-flash-review first', () => {
     const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]);
     const res = runDelegate(pipelineArgs(['--review-route', defaultDeepseekReviewRoute().join(',')]), env);
     assert.equal(res.status, 0, res.stderr);
     const pipeRec = readLogRecords(atomicHome).at(-1);
     assert.equal(pipeRec.outcome, 'reviewed');
-    assert.equal(pipeRec.reviewer_profile, 'codex-review');
+    assert.equal(pipeRec.reviewer_profile, 'hy4-flash-review');
   });
 
   it('pipeline puts a limited codex-review last and muse-review takes the review', () => {
@@ -1013,7 +1058,7 @@ spec.loader.exec_module(d)
       executor: 'codex', model: 'gpt-6.1-sol', completed, started: completed, duration_s: 1,
       failure: 'provider_limit' }) + '\n');
     const env = steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]);
-    const res = runDelegate(pipelineArgs(['--review-route', 'codex-review,muse-review']), env);
+    const res = runDelegate(pipelineArgs(['--review-route', 'codex-review,muse-review', '--allow-muse']), env);
     assert.equal(res.status, 0, res.stderr);
     const pipeRec = readLogRecords(atomicHome).at(-1);
     assert.equal(pipeRec.outcome, 'reviewed');
@@ -1438,7 +1483,7 @@ except SystemExit as exc: assert exc.code == 1
   });
 
   it('R2 R04 gate timeout reports duration reason and log tail', () => {
-    const res = runDelegate(pipelineArgs(['--gate', 'echo SENTINEL_GATE_OUTPUT; sleep 5', '--timeout', '1']),
+    const res = runDelegate(pipelineArgs(['--gate', 'echo SENTINEL_GATE_OUTPUT; sleep 5', '--gate-timeout', '1']),
       steps([{ FAKE_COMMIT_FILE: 'feature' }]));
     assert.equal(res.status, 1, res.stderr);
     assert.match(summary(), /gate timed out/);

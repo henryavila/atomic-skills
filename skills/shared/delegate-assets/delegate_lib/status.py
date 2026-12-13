@@ -7,6 +7,9 @@ import signal
 import sys
 import time
 
+from delegate_lib.markers import (
+    active_gates,
+)
 from delegate_lib.access import (
     AccessRequest, access_policy,
 )
@@ -14,8 +17,8 @@ from delegate_lib.availability import (
     agy_claude_model, cpu_count, oversubscription_warning,
 )
 from delegate_lib.config import (
-    FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, MUSE_MODEL, PAUSED,
-    TRAINS_ON_REQUESTS, model_variant,
+    CLAUDE_REVIEWS, FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, MUSE_MODEL, MUSE_PROFILES, PAUSED,
+    SAVANT_PROFILES, TRAINS_ON_REQUESTS, model_variant,
 )
 from delegate_lib.core import (
     find_optional, local_machine, now,
@@ -162,12 +165,24 @@ def print_orphan_warning(records):
               "see the `orphans` field of the run records")
 
 
+def print_gate_status(gate):
+    """One running host gate: its age and how long its log has not changed."""
+    log = (f" | log idle {gate['log_idle_s'] // 60}m ({gate['log_bytes']} bytes)"
+           if gate.get("log_idle_s") is not None else "")
+    lost = " | runner gone" if gate["runner_gone"] else ""
+    print(f"{gate['id']} | {gate['project']} | gate | {gate['age_s'] // 60}m{log}{lost}")
+    if lost:
+        print(f"warning: the runner of the gate of {gate['id']} died; its gate process "
+              f"(pid {gate['gate_pid']}) may still run. Check it with `ps -g {gate['gate_pid']}`.")
+
+
 def cmd_status(a):
     runs = active_runs()
+    gates = active_gates()
     cores = cpu_count()
     local_runs = sum(1 for run in runs if not run["remote"])
     if getattr(a, "json", False):
-        print(json.dumps({"paused": PAUSED.exists(), "active": runs,
+        print(json.dumps({"paused": PAUSED.exists(), "active": runs, "gates": gates,
                           "load": {"local_runs": local_runs, "cores": cores}},
                          ensure_ascii=False, indent=1))
         return
@@ -179,6 +194,8 @@ def cmd_status(a):
     now_dt = now()
     for run in runs:
         print_run_status(run)
+    for gate in gates:
+        print_gate_status(gate)
 
     if cores is not None and local_runs > cores:
         print(oversubscription_warning(local_runs, cores))
@@ -255,6 +272,21 @@ def profile_level(name, model):
     return f" | level={model_variant(model, role)}"
 
 
+PROFILE_NOTES = (
+    (SAVANT_PROFILES, "WARNING: not zero-data-retention (OpenCode keeps the requests)"),
+    (MUSE_PROFILES, "not by default: low measured quality; runs only with --allow-muse"),
+    (("agy-argon", "agy-argon-review"), "in no route: Antigravity no longer serves this model"),
+    (CLAUDE_REVIEWS, "cheap reviewer: only when every default reviewer is out of quota"),
+)
+
+
+def profile_notes(name, model):
+    """The warnings and the routing note that end the line of a profile."""
+    notes = [f"WARNING: trains on request data ({TRAINS_ON_REQUESTS[model]})"] if model in TRAINS_ON_REQUESTS else []
+    notes += [note for names, note in PROFILE_NOTES if name in names]
+    return "".join(f" | {note}" for note in notes)
+
+
 def cmd_profiles(a):
     host = getattr(a, "host", None)
     checks, host_error = ({}, None)
@@ -297,8 +329,7 @@ def cmd_profiles(a):
                 fix = remote_ready(checks, host, executor)
                 ready = "ready" if fix is None else f"not-ready ({fix})"
                 remote_state = f" | host={host} {ready}"
-        trains = (f" | WARNING: trains on request data ({TRAINS_ON_REQUESTS[model]})"
-                  if model in TRAINS_ON_REQUESTS else "")
+        trains = profile_notes(name, model)
         print(f"{name} | {executor} | {model} | {family} | {status}"
               f"{profile_level(name, model)}{trains}{remote_state}")
         cwd = str(Path.cwd())

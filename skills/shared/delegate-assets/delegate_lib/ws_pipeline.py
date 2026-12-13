@@ -28,10 +28,15 @@ from delegate_lib.ws_store import (
 
 FILL_OPTIONS = ("id", "task", "role", "cwd", "card", "route", "gate",
                 "review_card", "review_route")
+# The item fills these on the command line too, so giving one explicitly would
+# be silently lost. `--forbidden-path` stays out: a workstream item has no
+# forbidden list, so an explicit one is kept.
+ITEM_OPTIONS = (*FILL_OPTIONS, "files")
 
 
 def _given_fill_options(a):
-    return [flag_name(dest) for dest in FILL_OPTIONS if getattr(a, dest, None) is not None]
+    return [flag_name(dest) for dest in ITEM_OPTIONS
+            if getattr(a, dest, None) not in (None, [])]
 
 
 def _refuse(message, next_text) -> NoReturn:
@@ -121,6 +126,7 @@ def _fill_from_item(a, item, home, ws_id, milestone=None):
     a.route = item.get("route")
     a.gate = item.get("gate")
     a.review_route = item.get("review_route")
+    a.files = list(item.get("files") or [])
     if milestone is not None:
         a.milestone = milestone
     a.cwd = str(worktree_path(home, item.get("worktree")))
@@ -175,6 +181,7 @@ def prepare_workstream_pipeline(a):
                 next_text)
     a.confirmed = True
     a.allow_claude_review = bool(approval.get("allow_claude_review"))
+    a.allow_muse = bool(approval.get("allow_muse"))
     _fill_from_item(a, item, home, ws_id, info.get("milestone"))
     _expect_card(a.card, a.review_card)
     _ensure_worktree(home, item, definition.get("integration_ref"))

@@ -5,7 +5,8 @@ import shutil
 import sys
 from pathlib import Path
 
-from delegate_lib.config import CLAUDE_REVIEW
+from delegate_lib.config import CLAUDE_REVIEWS, MUSE_PROFILES, MUSE_WARNING
+from delegate_lib.model_policy import check_one_cheap_reviewer
 from delegate_lib.core import common_dir_path, git, repo_identity, usage_error
 from delegate_lib.ws_approval import (
     approval_profiles, latest_approval, message_sha256, message_text,
@@ -306,13 +307,19 @@ def cmd_approve(a):
         usage_error('message "%s" is not in the inbox' % a.message)
     route = approval_profiles(a.route)
     review_route = approval_profiles(a.review_route, review=True)
-    if CLAUDE_REVIEW in review_route and not a.allow_claude_review:
+    check_one_cheap_reviewer(review_route)
+    if any(p in CLAUDE_REVIEWS for p in review_route) and not a.allow_claude_review:
         usage_error("claude-review needs --allow-claude-review: pass it only after the "
                     "operator said yes to a Claude review")
+    muse = [p for p in route + review_route if p in MUSE_PROFILES]
+    if muse and not a.allow_muse:
+        usage_error(f"{MUSE_WARNING}. The route names {', '.join(muse)}: approve it only when the "
+                    "operator asked for Muse by name, after showing them this warning, and pass --allow-muse")
     data = {
         "route": route,
         "review_route": review_route,
         "allow_claude_review": bool(a.allow_claude_review),
+        "allow_muse": bool(a.allow_muse),
         "message": {"id": a.message, "sha256": message_sha256(message)},
     }
     policy = definition.get("policy") if isinstance(definition.get("policy"), dict) else {}
@@ -616,6 +623,8 @@ def _add_answer_parsers(commands):
     approve.add_argument("--route", required=True)
     approve.add_argument("--review-route", required=True)
     approve.add_argument("--allow-claude-review", action="store_true")
+    approve.add_argument("--allow-muse", action="store_true",
+                         help="the operator asked for Muse by name after seeing its warning")
     approve.add_argument("--workstream")
     approve.set_defaults(f=cmd_approve)
 
