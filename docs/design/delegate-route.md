@@ -21,8 +21,9 @@ Two conclusions:
 1. A limit hit on the executor step is already cheap. `pipeline` falls back along `--route`
    on `provider_limit`, and a refused run ends in seconds. Choosing a smarter executor
    saves little.
-2. The real loss is the review. Flash writes most of the code, so its reviewer must be
-   Codex or Antigravity, and both run out together. One pipeline in five finishes its
+2. The real loss is the review. The default OpenCode executor writes most of the code, so
+   its reviewer must come from another family, and the Codex and Antigravity quotas run
+   out together. One pipeline in five finishes its
    executor and gate and then has nobody to review it. The orchestrator finds out at the
    end and has to run the review by hand later.
 
@@ -68,12 +69,13 @@ Prints, and with `--json` returns:
 - the review route for each possible executor family, in the same order;
 - one `cooling:` line per limit in force;
 - a warning line when no reviewer outside a family is usable now, with the earliest
-  return time: `flash: no reviewer usable now; first back: codex-review at <time>; a
+  return time: `hy4-flash: no reviewer usable now; first back: flash-review at <time>; a
   pipeline now ends review_pending; claude-review can review with the operator's yes`.
 
-Order among usable profiles is fixed and comes from the skill's current rules (Flash
-first for implement, fix, mechanical and test; the reviewer order per family as written
-today). The command reorders by availability only. It does not rank by past gate rate:
+Order among usable profiles is fixed and comes from the skill's current rules (Hy4 flash,
+then Flash, then SubQ Savant 1.4 Free, then Codex and Antigravity for implement, fix,
+mechanical and test; the reviewer order per family as written today). The command
+reorders by availability only. It does not rank by past gate rate:
 three days of data is too little to rank on, and `report` already shows it to the operator.
 
 The orchestrator pastes the output into the batch table. The operator's yes stays as it is.
@@ -206,9 +208,10 @@ makes no model call and reports three independent groups:
   whose reset is already past counts as refreshed. If the command fails or its output cannot
   be read, the log decides, as before.
 - New profiles: `agy-argon`, `agy-argon-review`, `agy-sonnet-review` and `agy-opus-review`.
-  The Argon and Sonnet reviewers enter the fixed routes ahead of `agy-review`, whose group is
-  the one that runs out. Argon is the third executor of the closed-card routes and the second
-  of the open-design route.
+  Argon is in no fixed route. `agy-sonnet-review` reviews after `agy-review` in the routes
+  that name both, so a full Gemini group still has a reviewer in the Claude and GPT group.
+  The executor routes are Hy4 flash, Flash, SubQ Savant 1.4 Free, Codex and Antigravity, in
+  that order (the same for the open-design route).
 - Claude on Antigravity counts as family `anthropic`. It only reviews, because the
   orchestrator is usually Claude and does not hand implementation to its own family. A
   review needs the author family and is refused for code a Claude model wrote.
