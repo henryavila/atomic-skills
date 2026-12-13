@@ -236,6 +236,27 @@ describe('delegate.py fix round and pipeline verdict', () => {
       assert.equal(verdict.delivered, 'partial');
     });
 
+    // The inverse order: the first review ran no command and the follow-up
+    // did. A first review without RAN cannot open a fix round (its majors fall
+    // to medium), so `conclude` is driven directly: the final state still says
+    // a reviewer ran no command, whichever review it was.
+    it('ends reviewed_without_execution when the first review ran no command and the follow-up did', () => {
+      const code = `import json, sys
+sys.path.insert(0, sys.argv[1])
+from delegate_lib.review_summary import conclude
+major = {"id": "F01", "location": "feature.txt:1", "line": "F01 | feature.txt:1"}
+first = {"counts": {"major": 1, "medium": 0, "minor": 0}, "findings": [], "summary_lines": [], "ran": False}
+followup = {"counts": {"major": 0, "medium": 0, "minor": 0}, "findings": [], "summary_lines": [], "ran": True}
+fix = {"state": "reviewed", "majors": [major], "verdicts": {"F01": ("fixed", "")}, "review": followup}
+c = conclude("reviewed", first, fix)
+print(json.dumps({"outcome": c["outcome"], "final": c["final"], "open": len(c["open_majors"]), "rounds": c["rounds"]}))
+`;
+      const out = execFileSync(PYTHON3, ['-c', code, join(REPO_ROOT, 'skills/shared/delegate-assets')],
+        { encoding: 'utf8' });
+      assert.deepEqual(JSON.parse(out),
+        { outcome: 'fixed', final: 'reviewed_without_execution', open: 0, rounds: 2 });
+    });
+
     it('gives the follow-up review the checks section immediately before the rubric', () => {
       const res = runDelegate(pipelineArgs(), steps([
         { FAKE_COMMIT_FILE: 'feature.txt' }, review(WITH_MAJOR), { FAKE_COMMIT_FILE: 'fix.txt' }, review(FIXED)]));
