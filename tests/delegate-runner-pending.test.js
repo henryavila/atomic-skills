@@ -351,4 +351,41 @@ describe('delegate.py pending reviews', () => {
     assert.equal(readLogRecords(atomicHome).at(-1).outcome, 'no_reviewer');
     assert.equal(existsSync(pendingFile()), false);
   });
+
+  it('review-pending --drop removes the pending review and logs why, launching nothing', () => {
+    leavePending();
+    const runsBefore = readLogRecords(atomicHome).filter((r) => r.kind === 'run').length;
+    const res = runDelegate(['review-pending', '--drop', 'P1', '--reason', 'superseded  by\nP2'], baseEnv);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout.trim(), 'dropped the pending review of P1 (repo): superseded by P2');
+    assert.equal(existsSync(pendingFile()), false);
+    const recs = readLogRecords(atomicHome);
+    assert.equal(recs.filter((r) => r.kind === 'run').length, runsBefore, 'no reviewer ran');
+    const dropped = recs.at(-1);
+    assert.equal(dropped.kind, 'pending_dropped');
+    assert.equal(dropped.id, 'P1');
+    assert.equal(dropped.project, 'repo');
+    assert.equal(dropped.reason, 'superseded by P2');
+    assert.equal(dropped.executor_profile, 'flash');
+    assert.deepEqual(dropped.review_route, ['codex-review', 'agy-review']);
+    assert.equal(dropped.file, pendingFile());
+    assert.equal(runDelegate(['review-pending'], baseEnv).stdout.trim(), 'no pending reviews');
+  });
+
+  it('review-pending --drop needs a reason and a known id, and does not go with --id', () => {
+    leavePending();
+    const cases = [
+      [['--drop', 'P1'], /--drop needs --reason/],
+      [['--drop', 'P1', '--reason', '   '], /--drop needs --reason/],
+      [['--drop', 'NOPE', '--reason', 'gone'], /no pending review for NOPE/],
+      [['--drop', 'P1', '--id', 'P1', '--reason', 'gone'], /--drop and --id do not go together/],
+      [['--reason', 'gone'], /--reason goes with --drop/],
+    ];
+    for (const [extra, message] of cases) {
+      const res = runDelegate(['review-pending', ...extra], baseEnv);
+      assert.equal(res.status, 2, `${extra.join(' ')}: ${res.stdout}`);
+      assert.match(res.stderr, message);
+    }
+    assert.equal(existsSync(pendingFile()), true, 'the pending review is still there');
+  });
 });

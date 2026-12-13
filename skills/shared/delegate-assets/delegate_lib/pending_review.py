@@ -327,7 +327,43 @@ def pending_record(ctx, c, summary_file):
     return rec
 
 
+def drop_pending_review(a):
+    """Remove one pending review and log why, without running anything."""
+    if a.id:
+        usage_error("--drop and --id do not go together: --id finishes a review, --drop gives it up")
+    reason = " ".join((a.reason or "").split())
+    if not reason:
+        usage_error("--drop needs --reason: the log keeps why the review was given up")
+    files = pending_files(a.drop, a.project)
+    if not files:
+        usage_error(f"no pending review for {a.drop}")
+    if len(files) > 1:
+        usage_error(f"{a.drop} is pending in several projects; add --project "
+                    + " or ".join(path.parent.name for path in files))
+    pending_file = files[0]
+    try:
+        p = json.loads(pending_file.read_text())
+    except (ValueError, OSError):
+        p = {}
+    if not isinstance(p, dict):
+        p = {}
+    rec = {"kind": "pending_dropped", "id": p.get("id") or a.drop,
+           "project": p.get("project") or pending_file.parent.name,
+           "at": now().isoformat(timespec="seconds"), "reason": reason,
+           "pending_since": p.get("created"), "executor_profile": p.get("executor_profile"),
+           "review_route": p.get("review_route"), "base": p.get("base"), "head": p.get("head"),
+           "file": str(pending_file)}
+    append({key: value for key, value in rec.items() if value is not None})
+    pending_file.unlink()
+    print(f"dropped the pending review of {rec['id']} ({rec['project']}): {reason}")
+
+
 def cmd_review_pending(a):
+    if getattr(a, "drop", None):
+        drop_pending_review(a)
+        return
+    if a.reason:
+        usage_error("--reason goes with --drop")
     if not a.id:
         list_pending_reviews(a)
         return
