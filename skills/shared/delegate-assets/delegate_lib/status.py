@@ -18,7 +18,7 @@ from delegate_lib.availability import (
 )
 from delegate_lib.config import (
     CLAUDE_REVIEWS, FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, MUSE_MODEL, MUSE_PROFILES, PAUSED,
-    TRAINS_ON_REQUESTS, model_variant,
+    SAVANT_PROFILES, TRAINS_ON_REQUESTS, model_variant,
 )
 from delegate_lib.core import (
     find_optional, local_machine, now,
@@ -273,6 +273,7 @@ def profile_level(name, model):
 
 
 PROFILE_NOTES = (
+    (SAVANT_PROFILES, "WARNING: not zero-data-retention (OpenCode keeps the requests)"),
     (MUSE_PROFILES, "not by default: low measured quality; runs only with --allow-muse"),
     (("agy-argon", "agy-argon-review"), "in no route: Antigravity no longer serves this model"),
     (CLAUDE_REVIEWS, "cheap reviewer: only when every default reviewer is out of quota"),
