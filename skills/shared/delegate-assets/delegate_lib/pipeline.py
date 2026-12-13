@@ -18,7 +18,7 @@ from delegate_lib.failures import (
     attempt_failure, check_claude_login,
 )
 from delegate_lib.fix_round import (
-    GateSpec, StepRequest, run_gate, runner_commit,
+    GateSpec, StepRequest, run_gate, runner_commit, scope_error,
 )
 from delegate_lib.local_run import (
     execute_run,
@@ -37,6 +37,9 @@ from delegate_lib.review_routes import (
 )
 from delegate_lib.slots import (
     SlotTimeoutError, check_paused, exception_reason,
+)
+from delegate_lib.scope import (
+    scope_violations,
 )
 
 
@@ -57,7 +60,8 @@ def pipeline_verdict(v):
     task_id, c, gate_host, reviewer, fix, host = v.task_id, v.c, v.gate_host, v.reviewer, v.fix, v.host
     final = c["final"]
     delivered = ("yes" if final == "clean" or (final == "delivered_with_findings" and not c["open_majors"])
-                 else "partial" if final in ("delivered_with_findings", "not_reviewed") else "no")
+                 else "partial" if final in ("delivered_with_findings", "reviewed_without_execution",
+                                             "not_reviewed") else "no")
     rec = {"kind": "verdict", "id": task_id, "at": now().isoformat(timespec="seconds"),
            "written_by": "pipeline", "gate_host": gate_host, "delivered": delivered,
            "review_by": reviewer, "review_rounds": c["rounds"],
@@ -94,6 +98,7 @@ class PipelineState:
     attempts: list = dataclasses.field(default_factory=list)
     skipped_cooling: list = dataclasses.field(default_factory=list)
     skipped_cooling_review: list = dataclasses.field(default_factory=list)
+    skipped_review_class: list = dataclasses.field(default_factory=list)
     outcome: object = None
     error: str = ""
     step: str = "executor"
@@ -117,6 +122,8 @@ class PipelineState:
     review_passes: object = None
     review_second_line: str = ""
     fix: object = None
+    # What the card's file rules saw, when `--files` or `--forbidden-path` was given.
+    scope: object = None
     # The workstream card this run comes from, when `--workstream` named one.
     ws: object = None
     run_token: object = None
@@ -317,6 +324,17 @@ def run_pipeline_commit(st):
     st.commit_duration_s = round(time.monotonic() - commit_t0)
 
 
+def run_pipeline_scope(st):
+    """Refuse a run whose changed files leave the card's file rules."""
+    st.step = "scope"
+    if not (st.a.files or st.a.forbidden_path):
+        return
+    st.scope = scope_violations(st.cwd, st.base_commit, st.a.files, st.a.forbidden_path)
+    if st.scope["outside"] or st.scope["forbidden"]:
+        st.outcome = "scope_violation"
+        st.error = scope_error(st.scope)
+
+
 def run_pipeline_gate(st):
     """Run the host gate and record what it saw."""
     st.step = "gate"
@@ -345,6 +363,8 @@ def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
         "base": st.base_commit, "head": gated_head,
         "executor_profile": st.executor_profile, "executor_family": executor_family,
         "review_route": st.given[len(st.given) - len(st.review_route):],
+        "review_class": getattr(st.a, "review_class", "logic"),
+        "risk": getattr(st.a, "risk", "normal"),
         "review_card": str(review_card_copy),
         "attachments": [st.a.card, *st.a.review_attach],
         "out": str(st.out), "access": st.a.access, "host": st.a.host,
@@ -355,6 +375,8 @@ def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
         # What the one fix round needs when the finished review has a major.
         "card": st.a.card, "route": st.route, "executor_timeout": st.a.timeout,
         "diff_exclude": st.a.diff_exclude,
+        # The card's file rules, so the resumed fix round checks them too.
+        "files": list(st.a.files), "forbidden_path": list(st.a.forbidden_path),
         "created": now().isoformat(timespec="seconds"),
     }, ensure_ascii=False, indent=1))
     return pending_file

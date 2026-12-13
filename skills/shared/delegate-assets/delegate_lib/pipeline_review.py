@@ -12,6 +12,7 @@ from delegate_lib.availability import (
 )
 from delegate_lib.config import (
     CLAUDE_REVIEWS, MODELS, NO_CAPACITY, OVER_MODEL_CAP, REVIEW_METHODS, REVIEW_RETRY,
+    SHELL_REVIEWERS,
 )
 from delegate_lib.core import (
     append, git, local_machine, now, tree_snapshot,
@@ -25,7 +26,7 @@ from delegate_lib.fix_round import (
 from delegate_lib.pipeline import (
     VerdictInput, build_pipeline_state, cooling_until, pipeline_attempt, pipeline_pending_file,
     pipeline_verdict, review_exhausted_error, run_pipeline_commit, run_pipeline_executor,
-    run_pipeline_gate,
+    run_pipeline_gate, run_pipeline_scope,
 )
 from delegate_lib.review_routes import (
     first_reviewer_back,
@@ -37,12 +38,33 @@ from delegate_lib.review_summary import (
 from delegate_lib.severity_data import (
     COUNTED,
 )
+from delegate_lib.scope import (
+    scope_violations,
+)
 from delegate_lib.slots import (
     PausedError, check_paused, exception_reason, process_identity,
 )
 from delegate_lib.ws_pipeline import prepare_pipeline
 from delegate_lib.ws_render import write_status_file
 from delegate_lib.ws_store import append_run, write_event
+
+
+def fidelity_no_reviewer_error():
+    """Why a fidelity review cannot run: its route holds no reviewer with a shell."""
+    return ("review class fidelity: no reviewer with a shell in the review route "
+            f"({', '.join(SHELL_REVIEWERS)})")
+
+
+def review_class_route(route, review_class):
+    """The review route after the filter of the class, in the route's order.
+
+    A fidelity review screens work against an approved design, so only a
+    reviewer that can run the checks stays. `logic` and `mechanical` take the
+    route as it was given.
+    """
+    if review_class == "fidelity":
+        return [p for p in route if p in SHELL_REVIEWERS]
+    return list(route)
 
 
 def run_pipeline_review(st):
@@ -54,11 +76,26 @@ def run_pipeline_review(st):
     review_card_copy.write_text(Path(st.a.review_card).read_text().replace(
         "{{DIFF_RANGE}}", f"{st.base_commit}...HEAD"))
     executor_family = MODELS[st.executor_profile][2]
+    review_class = getattr(st.a, "review_class", "logic")
+    # A fidelity review screens work against an approved design, so only a
+    # reviewer that can run the checks may take it. With none left after the
+    # family filter the review cannot run at all.
+    class_route = review_class_route(st.review_route, review_class)
+    candidates = [p for p in class_route if MODELS[p][2] != executor_family]
+    if review_class == "fidelity" and not candidates:
+        st.skipped_review_class = [p for p in st.review_route
+                                   if MODELS[p][2] != executor_family and p not in class_route]
+        st.error = fidelity_no_reviewer_error()
+        st.outcome = "no_reviewer"
+        return
     skipped_reviewers = []
     for profile in st.review_route:
         check_paused()
         if MODELS[profile][2] == executor_family:
             skipped_reviewers.append(profile)
+            continue
+        if profile not in class_route:
+            st.skipped_review_class.append(profile)
             continue
         until = cooling_until(profile)
         if until:
@@ -151,9 +188,12 @@ def pipeline_fix_round(st):
                   FixRoundRequest(task_id=st.task_id, task=st.task, cwd=st.cwd, out=st.out,
                                   attempt_root=st.attempt_root, card=st.a.card, route=st.route,
                                   executor_profile=st.executor_profile, gate=st.a.gate,
-                                  gate_timeout=st.a.gate_timeout, review_route=st.review_route,
+                                  gate_timeout=st.a.gate_timeout,
+                                  review_route=review_class_route(
+                                      st.review_route, getattr(st.a, "review_class", "logic")),
                                   first=st.review, first_reviewer=st.reviewer_profile,
-                                  project=st.project))
+                                  project=st.project, base=st.base_commit,
+                                  files=st.a.files, forbidden_path=st.a.forbidden_path))
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         st.fix.update(state="paused" if isinstance(exc, PausedError) else "stopped",
                       error=exception_reason(exc))
@@ -217,7 +257,7 @@ def pipeline_summary(st, c, head):
     details = st.attempt_root / "steps.json"
     details.write_text(json.dumps(st.attempts, ensure_ascii=False, indent=2))
     outcome = c["outcome"]
-    lines = [f"# Pipeline {st.task_id}: {st.task} — {outcome}", *final_lines(c, st.fix),
+    lines = [f"# Pipeline {st.task_id}: {st.task} — {outcome}", *final_lines(c, st.fix, st.error),
              f"- committed: {st.base_commit}..{head}; dirty: {bool(tree_snapshot(st.cwd)[1])}",
              f"- commit: {st.commit_result} | {st.commit_duration_s}s" +
              (f" | log: {st.commit_log}" if st.commit_log.is_file() else "")]
@@ -282,7 +322,13 @@ def pipeline_record(st, c, head, summary_file):
         "duration_s": round(time.monotonic() - st.t0), "base": st.base_commit, "head": head,
         "failed_step": failed_step,
         "error": st.error, "attempts": st.attempts, "summary": str(summary_file),
+        "review_class": getattr(st.a, "review_class", "logic"),
+        "risk": getattr(st.a, "risk", "normal"),
     }
+    if st.a.files or st.a.forbidden_path:
+        seen = scope_violations(st.cwd, st.base_commit, st.a.files, st.a.forbidden_path)
+        rec["scope"] = {"files": list(st.a.files), "forbidden_paths": list(st.a.forbidden_path),
+                        "outside": seen["outside"], "forbidden": seen["forbidden"]}
     if st.review:
         rec.update(review_pipeline_fields(st.review))
     if st.fix:
@@ -304,6 +350,8 @@ def pipeline_record(st, c, head, summary_file):
         rec["reordered"] = st.reordered
     if st.skipped_cooling:
         rec["skipped_cooling"] = st.skipped_cooling
+    if st.skipped_review_class:
+        rec["skipped_review_class"] = st.skipped_review_class
     if st.executor_error_after_commit:
         rec["executor_error_after_commit"] = True
     if st.a.host:
@@ -352,13 +400,15 @@ def run_pipeline_steps(st):
             run_pipeline_commit(st)
             if st.outcome is None:
                 _step_done(st, "commit")
-                run_pipeline_gate(st)
-                # The gate ran even when its exit is the failure this step records.
-                _step_done(st, "gate")
+                run_pipeline_scope(st)
                 if st.outcome is None:
-                    run_pipeline_review(st)
-                    if st.outcome == "reviewed":
-                        _step_done(st, "review")
+                    run_pipeline_gate(st)
+                    # The gate ran even when its exit is the failure this step records.
+                    _step_done(st, "gate")
+                    if st.outcome is None:
+                        run_pipeline_review(st)
+                        if st.outcome == "reviewed":
+                            _step_done(st, "review")
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         st.error = exception_reason(exc)
         st.outcome = "paused" if isinstance(exc, PausedError) else (

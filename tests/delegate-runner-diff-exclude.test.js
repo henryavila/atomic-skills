@@ -114,7 +114,7 @@ describe('delegate.py --diff-exclude', () => {
   describe('in a pipeline', () => {
     const review = (text) => ({ FAKE_STDOUT: text, FAKE_LAST_MESSAGE: text });
     const LIMIT = { FAKE_EXIT: '1', FAKE_STDERR: 'ERROR: usage limit reached. Resets in 2h0m0s.\n' };
-    const MAJOR = 'F01 | app.js:1 | origin=diff | dup=none | card=none | kind=behaviour | reach=normal | proof=shown | wrong answer | ran it\nFINDINGS 1\n';
+    const MAJOR = 'F01 | app.js:1 | origin=diff | dup=none | card=none | kind=behaviour | reach=normal | proof=shown | wrong answer | ran it\nRAN | node app.js | exit 1, wrong answer\nFINDINGS 1\n';
     // The fake executor commits its file and leaves the lockfile for the runner to commit.
     const WORK = { FAKE_COMMIT_FILE: 'app.js', FAKE_TOUCH_FILE: 'package-lock.json' };
     function steps(configs) {

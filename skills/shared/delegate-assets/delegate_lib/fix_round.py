@@ -28,6 +28,9 @@ from delegate_lib.model_policy import (
 from delegate_lib.process import (
     stop_process, wait_for_exit,
 )
+from delegate_lib.scope import (
+    scope_violations,
+)
 from delegate_lib.slots import (
     check_paused,
 )
@@ -73,6 +76,17 @@ def run_gate(spec, result):
     return result
 
 
+def scope_error(result):
+    """The one-line reason a scope check ends a pipeline or a fix round."""
+    parts = []
+    for key, label in (("outside", "files outside the card"),
+                       ("forbidden", "forbidden files changed")):
+        names = result.get(key) or []
+        if names:
+            parts.append(f"{label}: " + ", ".join(names[:10]) + (", …" if len(names) > 10 else ""))
+    return "; ".join(parts)
+
+
 def observed_gate(gate):
     """The gate result the runner saw: pass, fail or not_run."""
     if not gate or not gate.get("ran"):
@@ -103,7 +117,13 @@ def fix_card_text(task_id, task, majors):
              "`git stash`, `reset --hard`, `checkout --` or `clean`.",
              "", "## Major findings", ""]
     lines += [f"- {line}" for line in majors]
-    lines += ["", "## How to work", "",
+    lines += ["", "## Reproduce first", "",
+              "Before you change code for a finding, reproduce it: run the command its proof gives, or write "
+              "the test that shows the defect, and see it fail. If a finding does not reproduce, do not change "
+              "code for it, and write in your report one line `NOT REPRODUCED <id> | <the command you ran> | "
+              "<its output>`. The follow-up review then sees that finding unaddressed and leaves it open for "
+              "the operator.",
+              "", "## How to work", "",
               "For a change of behaviour, write the failing test first, then the code. Run the tests of the "
               "area you touch while you work and the project's full suite once at the end.",
               "",
@@ -184,6 +204,10 @@ class FixRoundRequest:
     first: dict
     first_reviewer: str
     project: object = None
+    # The card's file rules and the task's base commit: None leaves the check off.
+    base: object = None
+    files: object = None
+    forbidden_path: object = None
 
 
 @dataclasses.dataclass
@@ -210,6 +234,8 @@ def fix_round(fix, run_step, request):
     if rec is None:
         return fix
     if _fix_commit(fix, request, rec):
+        return fix
+    if _fix_scope(fix, request):
         return fix
     if _fix_gate(fix, request):
         return fix
@@ -278,6 +304,24 @@ def _fix_commit(fix, request, rec):
         fix["note"] = (f"the fix run ended {rec['failure']} after committing; "
                        "the gate and the follow-up review judge its commits")
     return False
+
+
+def _fix_scope(fix, request):
+    """End the round when the task's commits leave the card's files.
+
+    The check reads the whole task (`<base commit>..HEAD`), not only the fix
+    commits: a file the card may not touch is a violation wherever it changed.
+    """
+    fix["stage"] = "scope"
+    if not (request.files or request.forbidden_path):
+        return False
+    if not request.base:
+        return False
+    result = scope_violations(request.cwd, request.base, request.files, request.forbidden_path)
+    if not result["outside"] and not result["forbidden"]:
+        return False
+    fix.update(state="scope_violation", error=scope_error(result))
+    return True
 
 
 def _fix_gate(fix, request):
