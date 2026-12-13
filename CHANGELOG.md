@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Delegate: Hy4 flash is the default executor, Flash the second and SubQ Savant the automatic reserve.** Every executor route is `hy4-flash, flash, savant, codex, agy`, at any hour; peak hours no longer put Muse first, and open-design cards start the same way. New profiles: `hy4-flash`, `hy4-flash-review` (`tencent`), `savant`, `savant-review` (`subquadratic`). Savant is not zero-data-retention: every Savant launch and its `profiles` line say so.
 - **Delegate: the OpenCode models review each other first.** Hy4 flash work goes to `flash-review`, Flash work to `hy4-flash-review`, Savant work to `hy4-flash-review` and then `flash-review`, each before Savant or Codex; Codex and Antigravity (Gemini, then Sonnet) follow. When all of them are out of quota, one cheap reviewer of the orchestrator's family takes the review: Sonnet for a high-risk card, Haiku otherwise (`route --risk`), never both.
 - **Delegate: a proof needs a command that was run.** A review finding marked `proof=shown` with no `RAN` command is read as `proof=none`, so an unproven major cannot open the fix round; the fix executor reproduces each major first and reports `NOT REPRODUCED` when it cannot. `card=against-source` (the card contradicts its own source) is medium.
-- **Delegate: no reviewer writes git or reaches the network**, whatever its executor; implementers keep their rules.
+- **Delegate: every review policy denies git writes and the network as far as its CLI can express it**, and each review records `git_write: false` and `network: false`. OpenCode has no sandbox: its reviewer's shell rules deny git write commands and the usual network commands, but a shell can still write or reach the network another way, and the `review_wrote` check still guards the tree. Implementers keep their rules.
 - **Delegate: Muse is never used unless asked for.** A Muse run needs `--allow-muse` and always prints a warning about its low measured quality and Meta's training on the data.
 - **Delegate: the yes to the cheap reviewer can cover a whole session or batch** with `cheap-review allow`, recorded in the audit log and limited to 24 hours.
 - Argon is out of every route: Antigravity no longer serves it.
@@ -21,11 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Delegate: the host gate has its own cap, `--gate-timeout`, default 90 minutes.** At the cap the gate and every process it started are stopped.
 - **Delegate: `status` shows a running gate** with its age and how long its log has not changed.
-- **Delegate: the Claude reviewer runs the diff's tests in Claude Code's sandbox.** Bash writes only in its sandbox TMPDIR, cannot write the worktree or git, and reaches no network host; a real-CLI test proves it (`DELEGATE_REAL_CLAUDE=1`).
+- **Delegate: the Claude reviewer runs the diff's tests in Claude Code's sandbox.** Bash writes only in its sandbox TMPDIR and the scratch, cannot write the worktree or git, and reaches no network host; a real-CLI test proves it (`DELEGATE_REAL_CLAUDE=1`).
 - **Delegate: `reviewed_without_execution`.** A review that found nothing but ran no command no longer ends `clean`; the verdict says `delivered: partial` and the exit code is unchanged.
-- **Delegate: `--review-class fidelity|logic|mechanical`** on `route`, `pipeline` and `review-pending`. `fidelity` takes only a reviewer with a shell (`codex-review`), in the first review and in the fix round's follow-up; `mechanical` puts the cheap reviewer first. `pipeline --risk` is recorded.
+- **Delegate: `--review-class fidelity|logic|mechanical`** on `route` and `pipeline`; `review-pending` keeps the class stored with the pending review. `fidelity` takes only a reviewer with a shell (`codex-review`), in the first review and in the fix round's follow-up. With `mechanical`, `route` recommends the cheap reviewer first; `pipeline` behaves as it does for `logic`. `pipeline --risk` is recorded.
 - **Delegate: `pipeline --files` and `--forbidden-path`.** The runner checks the files the commits changed after the commit step and after the fix round; a violation ends `scope_violation` before the gate. A workstream card's `files` are checked, and a pending review keeps the rules.
 - **Delegate: `watch` waits without a model** for the first event worth waking for: a pipeline ending, dying or stalling, a stuck gate, or a pull request's CI finishing.
+
+### Fixed
+
+- **Delegate: a review answer whose quoted `card=` begins with `|`** is read whole again; it used to stop the parsing, so the finding could not open a fix round.
 
 ## [2.6.1] - 2026-12-01
 
