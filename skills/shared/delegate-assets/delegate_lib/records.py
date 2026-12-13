@@ -57,28 +57,94 @@ def cmd_exception(a):
     print("recorded exception", a.id)
 
 
-def cmd_report(a):
-    if not LOG.exists():
-        sys.exit("delegate: no log yet")
-    runs: dict[str, list] = {}
-    verdicts: dict[str, list] = {}
-    pipelines: dict[tuple, list] = {}
-    exceptions: list = []
+def cmd_usage(a):
+    """Record what the orchestrator's plan had spent at one point of a batch,
+    read from the host's own meter (`get_usage` in the Claude desktop app)."""
+    for name in ("weekly_pct", "context_pct"):
+        value = getattr(a, name)
+        if value is not None and not 0 <= value <= 100:
+            usage_error(f"--{name.replace('_', '-')} is a percentage: 0 to 100")
+    rec = {"kind": "usage", "batch": a.batch, "point": a.point, "at": now().isoformat(timespec="seconds"),
+           "repo": repo_identity(getattr(a, "cwd", None) or os.getcwd()),
+           "weekly_pct": a.weekly_pct, "context_pct": a.context_pct,
+           "context_tokens": a.context_tokens, "source": a.source, "note": a.note}
+    append({k: v for k, v in rec.items() if v is not None})
+    print(f"recorded usage {a.batch} {a.point}")
+
+
+def batch_usage_lines(points):
+    """One line per batch: the weekly percentage and the context at its start and end."""
+    lines = []
+    for batch, recs in points.items():
+        start = next((r for r in recs if r.get("point") == "start"), None)
+        end = next((r for r in reversed(recs) if r.get("point") == "end"), None)
+        weekly = ("weekly " + f"{start['weekly_pct']}% -> {end['weekly_pct']}% "
+                  f"(+{end['weekly_pct'] - start['weekly_pct']})"
+                  if start and end and start.get("weekly_pct") is not None and end.get("weekly_pct") is not None
+                  else "weekly: start or end missing")
+        context = "; context " + " -> ".join(
+            f"{r.get('context_pct')}%" for r in (start, end) if r and r.get("context_pct") is not None)
+        lines.append(f"- batch | {batch}: {weekly}{context if context != '; context ' else ''}")
+    return lines
+
+
+def claude_usage_line(runs):
+    """What the Claude reviewer's runs spent, from the `usage` they record."""
+    used = [r["usage"] for rs in runs.values() for r in rs
+            if r.get("executor") == "claude" and isinstance(r.get("usage"), dict)]
+    if not used:
+        return None
+    total = {key: sum(u.get(key) or 0 for u in used)
+             for key in ("input_tokens", "output_tokens", "cache_read_input_tokens", "total_cost_usd")}
+    return (f"- claude review usage: {len(used)} runs; input {total['input_tokens']}, output "
+            f"{total['output_tokens']}, cache read {total['cache_read_input_tokens']} tokens; "
+            f"cost ${total['total_cost_usd']:.2f}")
+
+
+# Where `report` files each kind of record: the key it groups by, or None for a list.
+REPORT_GROUPS = {
+    "run": lambda r: r.get("id", ""),
+    "verdict": lambda r: r.get("id", ""),
+    "pipeline": lambda r: (r.get("executor_profile"), r.get("reviewer_profile")),
+    "exception": None,
+    "usage": lambda r: r.get("batch", ""),
+}
+
+
+def read_report_log():
+    """Every record `report` reads, by kind: {kind: {key: [records]}} or {kind: [records]}."""
+    found = {kind: ([] if key is None else {}) for kind, key in REPORT_GROUPS.items()}
     for line in LOG.read_text().splitlines():
         try:
             r = json.loads(line)
         except ValueError:
             continue
-        kind = r.get("kind")
-        if kind == "run":
-            runs.setdefault(r.get("id", ""), []).append(r)
-        elif kind == "verdict":
-            verdicts.setdefault(r.get("id", ""), []).append(r)
-        elif kind == "pipeline":
-            pair = (r.get("executor_profile"), r.get("reviewer_profile"))
-            pipelines.setdefault(pair, []).append(r)
-        elif kind == "exception":
-            exceptions.append(r)
+        kind = r.get("kind") if isinstance(r, dict) else None
+        if kind not in REPORT_GROUPS:
+            continue
+        key = REPORT_GROUPS[kind]
+        if key is None:
+            found[kind].append(r)
+        else:
+            found[kind].setdefault(key(r), []).append(r)
+    return found
+
+
+def print_report_tail(found):
+    """The lines after the pipelines: hit rates, exceptions, batch usage, Claude usage."""
+    print_hit_rates(found["verdict"])
+    for r in found["exception"]:
+        print(f"- exception | {r.get('id')} | {r.get('exception')} | {r.get('repo') or '-'}: {r.get('reason')}")
+    for line in batch_usage_lines(found["usage"]) + [claude_usage_line(found["run"])]:
+        if line:
+            print(line)
+
+
+def cmd_report(a):
+    if not LOG.exists():
+        sys.exit("delegate: no log yet")
+    found = read_report_log()
+    runs, verdicts, pipelines = found["run"], found["verdict"], found["pipeline"]
 
     groups: dict[tuple, list] = {}
     for task_id, rs in runs.items():
@@ -116,9 +182,7 @@ def cmd_report(a):
             outcomes[o] = outcomes.get(o, 0) + 1
         outcomes_str = ", ".join(f"{k} {v}" for k, v in sorted(outcomes.items()))
         print(f"- pipeline | {ex_prof} -> {rev_prof}: n={n}; {outcomes_str}")
-    print_hit_rates(verdicts)
-    for r in exceptions:
-        print(f"- exception | {r.get('id')} | {r.get('exception')} | {r.get('repo') or '-'}: {r.get('reason')}")
+    print_report_tail(found)
 
 
 def major_hit_rates(verdicts):

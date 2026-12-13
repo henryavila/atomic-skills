@@ -156,6 +156,8 @@ class LocalRun:
     t0: float = 0.0
     wait_duration_s: float = 0.0
     progress: Optional[ProgressWatch] = None
+    # What a Claude reviewer spent, from its JSON result (claude_output.py).
+    claude_usage: Optional[dict] = None
 
 
 @dataclass

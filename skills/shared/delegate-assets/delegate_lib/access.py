@@ -572,10 +572,12 @@ def build_argv(request):
         #   to load (user, project, local)". The empty list loads none, so an
         #   apiKeyHelper or endpoint in a settings file cannot route the
         #   review through an API: only the CLI's own login is left.
+        # "--output-format json": one result object with the answer and the
+        #   run's usage; claude_output.py splits the two.
         argv = [find("claude"), "--safe-mode", "-p", "--setting-sources", "",
                 "--model", model, "--effort", "high"]
         return guard_argv(argv + policy["argv"] + [
-            "--no-session-persistence", "--disable-slash-commands", "--output-format", "text"], executor)
+            "--no-session-persistence", "--disable-slash-commands", "--output-format", "json"], executor)
     if executor == "agy":
         # The runner writes the prompt on stdin, so a composed prompt is not
         # an argv element. With stdin not a terminal agy runs the prompt once

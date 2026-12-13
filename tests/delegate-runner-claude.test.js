@@ -219,7 +219,7 @@ spec.loader.exec_module(d)
     assert.deepEqual(addDirs.slice(1), [realpathSync(join(repoDir, '.git')),
       join(atomicHome, 'delegate', 'cards'), join(atomicHome, 'delegate', 'out'), realpathSync(outDir)]);
     assert.deepEqual(argv.slice(-4), ['--no-session-persistence', '--disable-slash-commands',
-      '--output-format', 'text']);
+      '--output-format', 'json']);
     const settings = claudeSettings(argv);
     assert.equal(settings.sandbox.enabled, true);
     assert.equal(settings.sandbox.autoAllowBashIfSandboxed, true);
@@ -313,6 +313,62 @@ print(d.parse_reset("resets 5:10pm (Not/AZone)", at))
     assert.equal(parsed.status, 0, parsed.stderr);
     assert.deepEqual(parsed.stdout.trim().split('\n'),
       ['2026-11-20T20:10:00+00:00', '2026-11-21T09:00:00+00:00', 'None']);
+  });
+
+  // What Claude Code prints with --output-format json (A1.2).
+  function claudeJson(result, extra = {}) {
+    return JSON.stringify({ type: 'result', subtype: 'success', is_error: false, duration_ms: 9000,
+      duration_api_ms: 8000, num_turns: 4, result, session_id: 's', total_cost_usd: 0.1234,
+      usage: { input_tokens: 1200, cache_creation_input_tokens: 300, cache_read_input_tokens: 45000,
+        output_tokens: 800, service_tier: 'standard' },
+      permission_denials: [{ tool_name: 'Bash' }], ...extra });
+  }
+
+  it('the JSON result splits into the answer the review is read from and the usage it records', () => {
+    const range = commitFeature();
+    const answer = 'RAN | node --test x.test.js | exit 0\nnothing wrong.\nFINDINGS 0\n';
+    const out = claudeJson(answer);
+    const res = runDelegate(reviewArgs(['--diff-range', range, '--allow-claude-review', '--author-family', 'deepseek']),
+      env({ FAKE_STDOUT: out, FAKE_LAST_MESSAGE: out }));
+    assert.equal(res.status, 0, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.failure, 'none');
+    assert.equal(readFileSync(rec.last_message, 'utf8'), answer);
+    assert.deepEqual(rec.usage, { input_tokens: 1200, output_tokens: 800, cache_read_input_tokens: 45000,
+      cache_creation_input_tokens: 300, total_cost_usd: 0.1234, num_turns: 4, duration_api_ms: 8000,
+      permission_denials: 1 });
+    assert.equal(rec.severity_source, 'computed');
+    assert.deepEqual(rec.review_ran, ['node --test x.test.js']);
+    const report = runDelegate(['report'], env());
+    assert.match(report.stdout, /^- claude review usage: 1 runs; input 1200, output 800, cache read 45000 tokens; cost \$0\.12$/m);
+  });
+
+  it('a session limit inside the JSON result is a provider limit; a review that quotes it is not', () => {
+    const range = commitFeature();
+    const banner = "You've hit your session limit · resets 5:10pm (America/Sao_Paulo)";
+    const limited = claudeJson(banner, { is_error: true });
+    let res = runDelegate(reviewArgs(['--diff-range', range, '--allow-claude-review', '--author-family', 'deepseek']),
+      env({ FAKE_STDOUT: limited, FAKE_LAST_MESSAGE: limited }));
+    assert.equal(res.status, 1, res.stderr);
+    let rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.failure, 'provider_limit');
+    assert.equal(rec.usage.is_error, true);
+    const quoted = claudeJson(`The card mentions "${banner}".\nFINDINGS 0\n`);
+    res = runDelegate(reviewArgs(['--diff-range', range, '--allow-claude-review', '--author-family', 'deepseek',
+      '--attempt', '2']), env({ FAKE_STDOUT: quoted, FAKE_LAST_MESSAGE: quoted }));
+    assert.equal(res.status, 0, res.stderr);
+    rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.failure, 'none');
+  });
+
+  it('output that is not the JSON result is kept as the answer, with no usage', () => {
+    const range = commitFeature();
+    const res = runDelegate(reviewArgs(['--diff-range', range, '--allow-claude-review', '--author-family', 'deepseek']),
+      env());
+    assert.equal(res.status, 0, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(readFileSync(rec.last_message, 'utf8'), baseEnv.FAKE_STDOUT);
+    assert.equal('usage' in rec, false);
   });
 
   it('an exhausted balance is a provider limit, whatever the exit code', () => {

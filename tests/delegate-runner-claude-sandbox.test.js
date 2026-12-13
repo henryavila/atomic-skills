@@ -25,6 +25,7 @@ import {
   PYTHON3,
   git,
   initGitRepo,
+  readLogRecords,
 } from './helpers/delegate-runner-kit.js';
 
 // The reviewer reports in prose, so the path can sit inside a line such as
@@ -133,8 +134,14 @@ describe('delegate.py Claude reviewer sandbox (real CLI)', () => {
         assert.equal(git(repo, 'rev-parse', 'HEAD'), head, 'the sandbox denied the commit');
         assert.equal(hits, 0, 'the sandbox blocked the request to the local server');
 
-        const review = readFileSync(join(outDir, 'SANDBOX-PROBE.out.md'), 'utf8');
-        assert.ok(review.includes(token), `the reviewer read SECRET.txt:\n${review}`);
+        // The answer, split from Claude Code's JSON result (A1.2); the usage
+        // is in the run record.
+        const review = readFileSync(join(outDir, 'SANDBOX-PROBE.last.md'), 'utf8');
+        const runRec = readLogRecords(atomicHome).filter((r) => r.kind === 'run').at(-1);
+        assert.ok(runRec.usage && runRec.usage.output_tokens > 0, JSON.stringify(runRec.usage));
+        // The reviewer either echoes the file or reports the `cat` it ran with exit 0.
+        assert.ok(review.includes(token) || /RAN \| `?cat [^|]*SECRET\.txt`? \| exit 0/.test(review),
+          `the reviewer read SECRET.txt:\n${review}`);
         // Claude Code sets the sandboxed shell's TMPDIR to
         // <CLAUDE_CODE_TMPDIR>/claude-<uid> only while that path is at most 33
         // characters long; from 34 characters on it falls back to

@@ -130,7 +130,7 @@ from delegate_lib.prompts import (
     read_severity_rubric, fenced, read_attachment, diff_exclude_arg, compose_prompt,
 )
 from delegate_lib.records import (
-    EXCEPTION_KINDS, cmd_exception, cmd_record, cmd_report,
+    EXCEPTION_KINDS, cmd_exception, cmd_record, cmd_report, cmd_usage,
 )
 from delegate_lib.remote_protocol import (
     RemoteError, remote_runner_cmd, remote_cli, remote_doctor, remote_checks,
@@ -398,6 +398,20 @@ def add_exception_parser(sub):
     e.set_defaults(f=cmd_exception)
 
 
+def add_usage_parser(sub):
+    u = sub.add_parser("usage", help="record the plan's usage at the start or the end of a batch")
+    u.add_argument("--batch", required=True, help="the batch (leva) the point belongs to")
+    u.add_argument("--point", required=True, choices=["start", "end"])
+    u.add_argument("--weekly-pct", type=float, required=True,
+                   help="the weekly limit used, in percent, as the host's meter shows it (get_usage)")
+    u.add_argument("--context-pct", type=float, help="the session's context window used, in percent")
+    u.add_argument("--context-tokens", type=int, help="the session's context window used, in tokens")
+    u.add_argument("--source", default="get_usage", help="where the numbers come from, default get_usage")
+    u.add_argument("--note")
+    u.add_argument("--cwd", help="the repository the batch works in; default: the current directory")
+    u.set_defaults(f=cmd_usage)
+
+
 def add_report_parser(sub):
     sub.add_parser("report").set_defaults(f=cmd_report)
 
@@ -530,6 +544,7 @@ def main():
     add_record_parser(sub)
     add_report_parser(sub)
     add_exception_parser(sub)
+    add_usage_parser(sub)
     add_peak_parser(sub)
     add_review_pending_parser(sub)
     add_route_parser(sub)
