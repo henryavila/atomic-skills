@@ -156,7 +156,7 @@ describe('delegate.py Codex reviewer scratch', () => {
     assert.equal(JSON.parse(readFileSync(seenFile, 'utf8')).delegate_scratch, null);
   });
 
-  it('a scratch path with a character outside the BMP still makes valid TOML for the profile', () => {
+  it('a scratch path with a character outside the BMP, DEL, a quote and a backslash still makes valid TOML for the profile', () => {
     const out = execFileSync(PYTHON3, ['-c', [
       'import sys, tempfile; sys.path.insert(0, sys.argv[1])',
       'import delegate_lib.access as a',
@@ -171,7 +171,7 @@ describe('delegate.py Codex reviewer scratch', () => {
       '    print("NO_TOMLLIB"); sys.exit(0)',
       'v = tomllib.loads(arg)["permissions"]["delegate_review"]["filesystem"]',
       'print("OK" if v == {":root": "read", p["scratch"]: "write"} else "BAD " + repr(v))',
-    ].join('\n'), LIB, join(root, 'tmp-😀'), repoDir], { encoding: 'utf8' });
+    ].join('\n'), LIB, join(root, 'tmp-😀\u007f"\\'), repoDir], { encoding: 'utf8' });
     if (out.trim() === 'NO_TOMLLIB') return;
     assert.equal(out.trim(), 'OK');
   });

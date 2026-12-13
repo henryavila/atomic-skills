@@ -176,6 +176,22 @@ def _strict_codex_access(context):
     return result
 
 
+
+def toml_string(text):
+    """A TOML basic string. TOML refuses a raw control character (U+0000 to
+    U+001F and U+007F) and the surrogate pairs json.dumps writes outside the
+    BMP, so only those, the quote and the backslash are escaped."""
+    out = []
+    for ch in text:
+        if ch in '"\\':
+            out.append("\\" + ch)
+        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
+            out.append(f"\\u{ord(ch):04X}")
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
 def _codex_review_scratch(context, result):
     """Give a local Codex reviewer a scratch it can write, when the CLI allows it.
 
@@ -204,10 +220,7 @@ def _codex_review_scratch(context, result):
                       "writes nowhere, so a test that needs a temporary directory fails")
         return
     scratch = str(Path(os.path.realpath(tempfile.gettempdir())) / f"cx-{secrets.token_hex(3)}")
-    # TOML basic strings take JSON's escapes except the surrogate pairs that
-    # json.dumps writes for a character outside the BMP: keep those raw.
-    filesystem = ("{" + json.dumps(":root") + '="read",'
-                  + json.dumps(scratch, ensure_ascii=False) + '="write"}')
+    filesystem = "{" + toml_string(":root") + '="read",' + toml_string(scratch) + '="write"}'
     result["argv"] += ["-c", f"permissions.{CODEX_REVIEW_PROFILE}.filesystem={filesystem}",
                        "-c", f'default_permissions="{CODEX_REVIEW_PROFILE}"']
     result["env"].update({"TMPDIR": scratch, "DELEGATE_SCRATCH": scratch})
