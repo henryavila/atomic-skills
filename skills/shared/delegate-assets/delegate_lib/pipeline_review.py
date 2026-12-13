@@ -357,7 +357,7 @@ def pipeline_record(st, c, head, summary_file):
     else:
         failed_step = st.step if outcome not in ("reviewed", "no_changes") else None
     rec = {
-        "kind": "pipeline", "id": st.task_id, "project": st.project, "outcome": outcome,
+        "kind": "pipeline", "id": st.task_id, "project": st.project, "cwd": st.cwd, "outcome": outcome,
         "at": now().isoformat(timespec="seconds"),
         "final": c["final"], "executor_profile": st.executor_profile,
         "reviewer_profile": st.reviewer_profile,

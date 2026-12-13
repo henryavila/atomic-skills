@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
 import { setTimeout as pause } from 'node:timers/promises';
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -143,6 +144,48 @@ describe('delegate.py work outside the executor worktree', () => {
     const rec = readLogRecords(atomicHome).at(-1);
     assert.equal(rec.failure, 'none', res.stderr);
     assert.equal('outside_cwd' in rec, false);
+  });
+
+  it('a branch and a new worktree of a pipeline running now are not counted (A3.5)', () => {
+    const pipelinesDir = join(atomicHome, 'delegate', 'pipelines');
+    mkdirSync(pipelinesDir, { recursive: true });
+    // Markers of two pipelines of the same runner: one in the linked worktree,
+    // one whose orchestrator adds its worktree while this run works.
+    for (const [id, cwd] of [['P-LINKED', linkedDir], ['P-EXTRA', extraDir]]) {
+      writeFileSync(join(pipelinesDir, `repo__${id}.json`), JSON.stringify({
+        id, project: 'repo', cwd, started: '2026-12-12T10:00:00+00:00',
+      }));
+    }
+    const res = runDelegate(runArgs('OUT9', repoDir), {
+      ...baseEnv,
+      FAKE_GIT_CMDS: JSON.stringify([
+        ['-C', linkedDir, 'commit', '--allow-empty', '-m', 'moved by another pipeline'],
+        ['-C', repoDir, 'worktree', 'add', '-q', '-b', 'y', extraDir],
+      ]),
+    });
+    assert.equal(res.status, 0, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.failure, 'none', res.stderr);
+    assert.equal('outside_cwd' in rec, false, JSON.stringify(rec.outside_cwd));
+  });
+
+  it('a pipeline whose record was written during the run is not counted; an older one is', () => {
+    const logFile = join(atomicHome, 'delegate', 'runs.jsonl');
+    mkdirSync(join(atomicHome, 'delegate'), { recursive: true });
+    const moved = JSON.stringify([['-C', linkedDir, 'commit', '--allow-empty', '-m', 'moved']]);
+    writeFileSync(logFile, JSON.stringify({ kind: 'pipeline', id: 'P-OLD', cwd: linkedDir,
+      at: '2020-01-01T00:00:00+00:00' }) + '\n');
+    const old = runDelegate(runArgs('OUT10', repoDir), { ...baseEnv, FAKE_GIT_CMDS: moved });
+    assert.equal(old.status, 1, old.stderr);
+    const oldRec = readLogRecords(atomicHome).at(-1);
+    assert.equal(oldRec.failure, 'wrote_outside_cwd');
+    assert.deepEqual(oldRec.outside_cwd.branches_moved, ['feat/cwd']);
+    // A record written after the run started (its time is later than the start).
+    appendFileSync(logFile, JSON.stringify({ kind: 'pipeline', id: 'P-NEW', cwd: linkedDir,
+      at: '2099-01-01T00:00:00+00:00' }) + '\n');
+    const res = runDelegate(runArgs('OUT11', repoDir), { ...baseEnv, FAKE_GIT_CMDS: moved });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal('outside_cwd' in readLogRecords(atomicHome).at(-1), false);
   });
 
   it('records outside_cwd immediately after uncommitted', () => {
