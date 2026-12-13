@@ -1,12 +1,13 @@
 import sys
+from fnmatch import fnmatchcase
 
 from delegate_lib.availability import (
     agy_claude_model,
 )
 from delegate_lib.config import (
-    CLAUDE_REVIEW, CLAUDE_REVIEWS, FAMILIES_TEXT, FLASH_MODEL, FLASH_PROFILES, HY4_FLASH_MODEL,
-    MODELS, MUSE_MODEL, MUSE_WARNING, OPENCODE_FAMILIES, OPENCODE_MODELS, SAVANT_MODEL,
-    SAVANT_WARNING,
+    AGY_MODEL_FAMILIES, CLAUDE_REVIEW, CLAUDE_REVIEWS, FAMILIES_TEXT, FLASH_MODEL, FLASH_PROFILES,
+    HY4_FLASH_MODEL, MODELS, MUSE_MODEL, MUSE_WARNING, OPENCODE_FAMILIES, OPENCODE_MODELS,
+    SAVANT_MODEL, SAVANT_WARNING,
 )
 from delegate_lib.core import (
     usage_error,
@@ -38,14 +39,36 @@ def check_model_allowed(role, executor, model, profile=None):
         sys.exit(2)
 
 
+def model_family(executor, model, family=None):
+    """The family a model belongs to, from its id when no table names it.
+
+    OpenCode and Antigravity launch ids a profile table does not know; their
+    family comes from the same patterns the routes use, never from an exact id.
+    None means unknown, and an unknown family is never used for a review.
+    """
+    if executor == "opencode":
+        return OPENCODE_FAMILIES.get(model, family)
+    if executor == "agy":
+        return next((f for pattern, f in AGY_MODEL_FAMILIES if fnmatchcase(model, pattern)), None)
+    if executor == "claude":
+        return "anthropic"
+    if executor == "codex":
+        # A raw --model has no profile family; the table names the model the
+        # runner launches, exactly as it did before an agy id could be resolved.
+        return family or next((f for e, m, f in MODELS.values() if e == executor and m == model), None)
+    return family
+
+
 def check_review_family(role, executor, model, family, author_family):
     """A standalone review names the author's family; it is never the reviewer's own."""
-    if role != "review" or not author_family:
+    if role != "review":
         return
-    if executor == "opencode":
-        family = OPENCODE_FAMILIES.get(model, family)
-    elif family is None:
-        family = next((f for e, m, f in MODELS.values() if e == executor and m == model), None)
+    family = model_family(executor, model, family)
+    if family is None:
+        usage_error(f"the family of {model} is unknown; a review is never launched "
+                    "when the runner cannot tell which family wrote it")
+    if not author_family:
+        return
     if family == author_family:
         usage_error("the reviewer is never of the family that wrote the code: "
                     f"{model} is {family} and cannot review {author_family} work")

@@ -17,8 +17,8 @@ from delegate_lib.availability import (
     agy_claude_model, cpu_count, oversubscription_warning,
 )
 from delegate_lib.config import (
-    CLAUDE_REVIEWS, FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, MUSE_MODEL, MUSE_PROFILES, PAUSED,
-    SAVANT_PROFILES, TRAINS_ON_REQUESTS, model_variant,
+    AGY_MODEL_PATTERNS, CLAUDE_REVIEWS, FLASH_MODEL, FLASH_PROFILES, LOG, MODELS, MUSE_MODEL,
+    MUSE_PROFILES, PAUSED, SAVANT_PROFILES, TRAINS_ON_REQUESTS, model_variant,
 )
 from delegate_lib.core import (
     find_optional, local_machine, now,
@@ -26,6 +26,7 @@ from delegate_lib.core import (
 from delegate_lib.failures import (
     claude_login, claude_login_help, claude_login_problem,
 )
+from delegate_lib.model_catalog import agy_models, resolve_model
 from delegate_lib.opencode_version import incompatible_message, opencode_version
 from delegate_lib.remote_protocol import (
     RemoteError, remote_checks, remote_ready,
@@ -287,6 +288,35 @@ def profile_notes(name, model):
     return "".join(f" | {note}" for note in notes)
 
 
+def catalogue_model(name, executor, model, catalogue):
+    """The model an Antigravity profile launches: the catalogue's, else the fallback id."""
+    if executor != "agy":
+        return model
+    resolved = resolve_model(name, catalogue)
+    return resolved if resolved is not None else model
+
+
+def host_state(host, host_error, checks, executor):
+    """The ` | host=...` part of a profile line, empty without --host."""
+    if not host:
+        return ""
+    if executor == "claude":
+        return f" | host={host} local only"
+    if host_error:
+        return f" | host={host} not-ready ({host_error})"
+    fix = remote_ready(checks, host, executor)
+    return f" | host={host} " + ("ready" if fix is None else f"not-ready ({fix})")
+
+
+def print_not_offered_profiles(catalogue):
+    """One line per Antigravity profile a known catalogue does not offer."""
+    if catalogue is None:
+        return
+    for name, pattern in AGY_MODEL_PATTERNS.items():
+        if resolve_model(name, catalogue) is None:
+            print(f"not offered: {name} ({pattern} not in agy models)")
+
+
 def cmd_profiles(a):
     host = getattr(a, "host", None)
     checks, host_error = ({}, None)
@@ -296,7 +326,9 @@ def cmd_profiles(a):
         except RemoteError as exc:
             host_error = exc.detail
     incompatible_printed = False
+    catalogue = agy_models()
     for name, (executor, model, family) in MODELS.items():
+        model = catalogue_model(name, executor, model, catalogue)
         if name in FLASH_PROFILES and model != FLASH_MODEL:
             # `run` refuses the same override; show Flash and mark the entries
             # refused instead of advertising a model that will never launch.
@@ -313,22 +345,13 @@ def cmd_profiles(a):
                     incompatible_printed = True
             else:
                 status = "found"
-        remote_state = ""
         if executor == "claude" and status == "found":
             state, detail = claude_login()
             status += f" | login={detail if state == 'ok' else state}"
             reason = claude_login_problem(state, detail)
             if reason:
                 print(f"delegate: {claude_login_help(reason)}", file=sys.stderr)
-        if host and executor == "claude":
-            remote_state = f" | host={host} local only"
-        elif host:
-            if host_error:
-                remote_state = f" | host={host} not-ready ({host_error})"
-            else:
-                fix = remote_ready(checks, host, executor)
-                ready = "ready" if fix is None else f"not-ready ({fix})"
-                remote_state = f" | host={host} {ready}"
+        remote_state = host_state(host, host_error, checks, executor)
         trains = profile_notes(name, model)
         print(f"{name} | {executor} | {model} | {family} | {status}"
               f"{profile_level(name, model)}{trains}{remote_state}")
@@ -338,3 +361,4 @@ def cmd_profiles(a):
                 continue
             policy = access_policy(AccessRequest(executor, role, cwd))
             print(f"  {label} | {format_access(policy['access'])}")
+    print_not_offered_profiles(catalogue)

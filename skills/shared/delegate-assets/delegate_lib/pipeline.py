@@ -6,10 +6,10 @@ import tempfile
 import time
 
 from delegate_lib.availability import (
-    availability, no_reviewer_reason, order_route, run_output_paths, usable,
+    availability, no_reviewer_reason, offered, order_route, run_output_paths, usable,
 )
 from delegate_lib.config import (
-    ATTRIBUTION, CLAUDE_REVIEWS, HOME, MODELS, MUSE_PROFILES, MUSE_WARNING, PENDING,
+    AGY_MODEL_PATTERNS, ATTRIBUTION, CLAUDE_REVIEWS, HOME, MODELS, MUSE_PROFILES, MUSE_WARNING, PENDING,
 )
 from delegate_lib.core import (
     git, local_machine, now, set_attribution, tree_snapshot, usage_error,
@@ -99,6 +99,10 @@ class PipelineState:
     attempts: list = dataclasses.field(default_factory=list)
     skipped_cooling: list = dataclasses.field(default_factory=list)
     skipped_cooling_review: list = dataclasses.field(default_factory=list)
+    skipped_not_offered: list = dataclasses.field(default_factory=list)
+    # The not-offered reviewers alone: the executor skips above never belong in
+    # the reason a review is pending.
+    skipped_not_offered_review: list = dataclasses.field(default_factory=list)
     skipped_review_class: list = dataclasses.field(default_factory=list)
     route_warnings: list = dataclasses.field(default_factory=list)
     outcome: object = None
@@ -169,7 +173,8 @@ def order_pipeline_routes(route, review_route):
     avail = availability()
     given = route + review_route
     route, review_route = order_route(route, avail), claude_last(order_route(review_route, avail))
-    reordered = ([p for p in given if not usable(p, avail) and p not in CLAUDE_REVIEWS]
+    reordered = ([p for p in given if not usable(p, avail) and p not in CLAUDE_REVIEWS
+                  and avail[p].get("offered") is not False]
                  if [p for p in route + review_route if p not in CLAUDE_REVIEWS]
                  != [p for p in given if p not in CLAUDE_REVIEWS] else [])
     return route, review_route, given, reordered
@@ -266,26 +271,62 @@ def cooling_until(profile):
     return availability()[profile]["cooling_until"]
 
 
-def executor_exhausted_error(attempts, route, skipped_cooling=()):
-    """Why no executor ran, from the attempts and the cooling profiles."""
+def not_offered(profile, avail=None):
+    """The skip entry of a profile `agy models` no longer offers, or None."""
+    if offered(profile, avail) is not False:
+        return None
+    return {"profile": profile, "pattern": AGY_MODEL_PATTERNS.get(profile)}
+
+
+def not_offered_entries(route, avail=None):
+    """The profiles of `route` the catalogue no longer offers, in route order."""
+    avail = avail if avail is not None else availability()
+    return [entry for entry in (not_offered(profile, avail) for profile in route) if entry]
+
+
+def executor_exhausted_error(attempts, skipped_cooling=(), skipped_not_offered=()):
+    """Why no executor ran, from the attempts and the skipped profiles."""
     if all(rec["failure"] == "provider_limit" for rec in attempts) and attempts:
-        error = "every executor route hit provider_limit: " + ", ".join(route)
+        if skipped_cooling:
+            named = [f"{rec['profile']} (provider_limit)" for rec in attempts]
+            named += [f"{entry['profile']} (cooling until {entry['until']})"
+                      for entry in skipped_cooling]
+            error = ("every executor route hit provider_limit or is cooling down: "
+                     + ", ".join(named))
+        else:
+            error = "every executor route hit provider_limit: " + ", ".join(
+                rec["profile"] for rec in attempts)
     elif not attempts:
-        error = "every executor route is cooling down"
+        if skipped_cooling and skipped_not_offered:
+            error = "every executor route is cooling down or not offered"
+        elif skipped_not_offered:
+            error = "every executor route is not offered"
+        else:
+            error = "every executor route is cooling down"
     else:
         error = "executor routes exhausted: " + ", ".join(
             f"{rec['profile']} ({attempt_failure(rec)})" for rec in attempts)
     back = first_cooling_back(skipped_cooling)
     if back:
         error += f"; first back: {back[0]} at {back[1]}"
+    if skipped_not_offered:
+        error += "; not offered: " + ", ".join(
+            entry["profile"] for entry in skipped_not_offered)
     return error
 
 
 def run_pipeline_executor(st):
     """Try the executor route until one runs; record why none did."""
     check_paused()
+    # A profile the catalogue dropped is skipped whether or not an earlier
+    # profile of the route runs: the record says where it went.
+    gone = not_offered_entries(st.route)
+    st.skipped_not_offered.extend(gone)
+    gone_names = {entry["profile"] for entry in gone}
     for profile in st.route:
         check_paused()
+        if profile in gone_names:
+            continue
         until = cooling_until(profile)
         if until:
             st.skipped_cooling.append({"profile": profile, "until": until})
@@ -309,7 +350,8 @@ def run_pipeline_executor(st):
         break
     else:
         st.outcome = "no_executor"
-        st.error = executor_exhausted_error(st.attempts, st.route, st.skipped_cooling)
+        st.error = executor_exhausted_error(st.attempts, st.skipped_cooling,
+                                            st.skipped_not_offered)
 
 
 def run_pipeline_commit(st):
@@ -388,14 +430,20 @@ def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
     return pending_file
 
 
-def review_exhausted_error(tried, skipped, cooling=()):
-    """Why no reviewer read the work, from the attempts and the cooling reviewers."""
+def review_exhausted_error(tried, skipped, cooling=(), not_offered=()):
+    """Why no reviewer read the work, from the attempts and the skipped reviewers."""
+    named_not_offered = tuple(not_offered)
     if not tried:
         if cooling:
             _, error = no_reviewer_reason(
                 (), [entry["profile"] for entry in cooling], availability())
         elif skipped:
-            _, error = no_reviewer_reason(MODELS[skipped[0]][2], skipped, availability())
+            # The same-family skips and the not-offered reviewers together are
+            # the review route: a route with only a same-family reviewer and a
+            # gone other-family one must say the other family is not offered.
+            route = list(dict.fromkeys([*skipped, *not_offered]))
+            _, error = no_reviewer_reason(MODELS[skipped[0]][2], route, availability())
+            named_not_offered = ()
         else:
             error = "no reviewer of another family usable now"
     elif all(rec["failure"] == "provider_limit" for rec in tried):
@@ -408,4 +456,6 @@ def review_exhausted_error(tried, skipped, cooling=()):
     back = first_cooling_back(cooling)
     if back:
         error += f"; first back: {back[0]} at {back[1]}"
+    if named_not_offered:
+        error += "; not offered: " + ", ".join(named_not_offered)
     return error

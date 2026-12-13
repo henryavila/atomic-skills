@@ -28,7 +28,7 @@ from delegate_lib.model_policy import (
     check_claude_review, check_one_cheap_reviewer, claude_last,
 )
 from delegate_lib.pipeline import (
-    VerdictInput, pipeline_verdict,
+    VerdictInput, not_offered_entries, pipeline_verdict,
 )
 from delegate_lib.pipeline_review import (
     fidelity_no_reviewer_error,
@@ -73,7 +73,10 @@ class PendingReview:
     executor_timeout: int
     t0: float
     route: list = dataclasses.field(default_factory=list)
+    # The route as given, including an explicit --reviewer outside the stored one.
+    wanted: list = dataclasses.field(default_factory=list)
     attempts: list = dataclasses.field(default_factory=list)
+    skipped_not_offered: list = dataclasses.field(default_factory=list)
     reviewer_profile: object = None
     review_rec: object = None
     outcome: object = None
@@ -140,16 +143,21 @@ def pending_context(a, pending_file, p):
 def pending_route(a, ctx):
     """The reviewers of this pending review, checked and ordered by availability."""
     wanted = [*ctx.p["review_route"], *([a.reviewer] if a.reviewer else [])]
+    ctx.wanted = wanted
     for profile in wanted:
         check_claude_review(MODELS[profile][0], "review", a.allow_claude_review,
                             ctx.executor_family, ctx.p["host"])
     check_one_cheap_reviewer(wanted)
     if any(p in CLAUDE_REVIEWS for p in wanted):
         check_claude_login()
+    avail = availability()
     candidates = list(dict.fromkeys(r for r in wanted if MODELS[r][2] != ctx.executor_family))
     if ctx.p.get("review_class", "logic") == "fidelity":
         candidates = [r for r in candidates if r in SHELL_REVIEWERS]
-    return claude_last(order_route(candidates, availability()))
+    ctx.skipped_not_offered = not_offered_entries(candidates, avail)
+    gone = {entry["profile"] for entry in ctx.skipped_not_offered}
+    reviewers = [r for r in candidates if r not in gone]
+    return claude_last(order_route(reviewers, avail))
 
 
 def pending_run_step(ctx, request):
@@ -200,16 +208,22 @@ def run_pending_route(ctx):
         ctx.error, ctx.outcome = "paused", "paused"
     if ctx.outcome is None:
         waiting = [rec for rec in ctx.attempts if rec["failure"] != OVER_MODEL_CAP]
-        if waiting and all(rec["failure"] in NO_CAPACITY for rec in waiting):
+        # A skipped not-offered reviewer leaves the review pending, as a cooling
+        # one does: the catalogue may offer the model again later.
+        if ((waiting or ctx.skipped_not_offered)
+                and all(rec["failure"] in NO_CAPACITY for rec in waiting)):
             ctx.outcome = "review_pending"
         else:
             ctx.outcome = "no_reviewer"
+        gone = [entry["profile"] for entry in ctx.skipped_not_offered]
         if ctx.attempts:
             ctx.error = "reviewer routes exhausted: " + ", ".join(
                 f"{rec['profile']} ({attempt_failure(rec)})" for rec in ctx.attempts)
+            if gone:
+                ctx.error += "; not offered: " + ", ".join(gone)
         else:
             _, ctx.error = no_reviewer_reason(
-                ctx.executor_family, ctx.p["review_route"], availability())
+                ctx.executor_family, ctx.wanted, availability())
 
 
 def pending_fix(ctx):
@@ -248,6 +262,10 @@ def pending_summary(ctx, c):
              f"- committed: {ctx.base}..{ctx.head}; review finished after a pending review"]
     if outcome == "review_pending":
         lines.append(f"- still pending: {first_reviewer_back(ctx.executor_family, ctx.p['review_route'], availability())}")
+    if ctx.skipped_not_offered:
+        lines.append("- skipped not offered: " + ", ".join(
+            f"{entry['profile']} ({entry['pattern']} not in agy models)"
+            for entry in ctx.skipped_not_offered))
     if ctx.error:
         lines.append(f"- stopped at review: {ctx.error}")
     if ctx.reviewer_profile in CLAUDE_REVIEWS:
@@ -310,6 +328,8 @@ def pending_record(ctx, c, summary_file):
         rec["deviation"] = c["deviation"]
     if ctx.p.get("diff_exclude"):
         rec["diff_excluded"] = ctx.p["diff_exclude"]
+    if ctx.skipped_not_offered:
+        rec["skipped_not_offered"] = ctx.skipped_not_offered
     if ctx.p.get("files") or ctx.p.get("forbidden_path"):
         seen = scope_violations(ctx.cwd, ctx.base, ctx.p.get("files") or [],
                                 ctx.p.get("forbidden_path") or [])

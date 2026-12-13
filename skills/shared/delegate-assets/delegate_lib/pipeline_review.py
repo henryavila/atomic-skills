@@ -24,9 +24,9 @@ from delegate_lib.fix_round import (
     FixRoundRequest, StepRequest, fix_round, observed_gate,
 )
 from delegate_lib.pipeline import (
-    VerdictInput, build_pipeline_state, cooling_until, pipeline_attempt, pipeline_pending_file,
-    pipeline_verdict, review_exhausted_error, run_pipeline_commit, run_pipeline_executor,
-    run_pipeline_gate, run_pipeline_scope,
+    VerdictInput, build_pipeline_state, cooling_until, not_offered_entries, pipeline_attempt,
+    pipeline_pending_file, pipeline_verdict, review_exhausted_error, run_pipeline_commit,
+    run_pipeline_executor, run_pipeline_gate, run_pipeline_scope,
 )
 from delegate_lib.review_routes import (
     first_reviewer_back,
@@ -89,10 +89,19 @@ def run_pipeline_review(st):
         st.outcome = "no_reviewer"
         return
     skipped_reviewers = []
+    # A reviewer the catalogue dropped is skipped even when an earlier one runs.
+    # Only the reviewers the class keeps count: one outside it is skipped for
+    # the class, whatever the catalogue says.
+    gone = not_offered_entries(candidates)
+    st.skipped_not_offered.extend(gone)
+    st.skipped_not_offered_review.extend(gone)
+    not_offered_reviewers = [entry["profile"] for entry in gone]
     for profile in st.review_route:
         check_paused()
         if MODELS[profile][2] == executor_family:
             skipped_reviewers.append(profile)
+            continue
+        if profile in not_offered_reviewers:
             continue
         if profile not in class_route:
             st.skipped_review_class.append(profile)
@@ -129,11 +138,12 @@ def run_pipeline_review(st):
     tried = [rec for rec in st.attempts if rec["role"] == "review"]
     # A reviewer refused for size will refuse again: it does not decide this.
     waiting = [rec for rec in tried if rec["failure"] != OVER_MODEL_CAP]
-    if ((waiting or st.skipped_cooling_review)
+    if ((waiting or st.skipped_cooling_review or not_offered_reviewers)
             and all(rec["failure"] in NO_CAPACITY for rec in waiting)):
         st.outcome = "review_pending"
         st.pending_file = pipeline_pending_file(st, review_card_copy, gated_snapshot[0], executor_family)
-    st.error = review_exhausted_error(tried, skipped_reviewers, st.skipped_cooling_review)
+    st.error = review_exhausted_error(tried, skipped_reviewers, st.skipped_cooling_review,
+                                      not_offered_reviewers)
 
 
 def review_second_pass(st, profile, review_card_copy, gated_snapshot):
@@ -238,7 +248,8 @@ def trim_pipeline_lines(st, lines, head_count, fix_lines):
     decisive = [i for i, rec in enumerate(st.attempts)
                 if rec is st.executor_rec or rec is st.review_rec]
     prefix = (head_count + bool(st.error) + bool(st.pending_file) + bool(st.reordered)
-              + bool(st.skipped_cooling) + (st.reviewer_profile in CLAUDE_REVIEWS)
+              + bool(st.skipped_cooling) + bool(st.skipped_not_offered)
+              + (st.reviewer_profile in CLAUDE_REVIEWS)
               + bool(st.executor_error_after_commit))
     tail = 2 + len(fix_lines)
     keep = set(range(prefix)) | {prefix + i for i in decisive} | set(range(len(lines) - tail, len(lines)))
@@ -250,6 +261,25 @@ def trim_pipeline_lines(st, lines, head_count, fix_lines):
     lines.append("- additional steps omitted; full step outputs: "
                  f"{st.attempt_root / 'steps.json'}")
     return lines
+
+
+def review_pending_reason(st):
+    """Why the review is pending, naming each reviewer of the review route.
+
+    Built from the review route alone: a reviewer that hit a provider limit or
+    a full slot, then the cooling ones, then the ones the catalogue no longer
+    offers, each with its own cause. An executor skipped earlier is not part of
+    this reason.
+    """
+    reasons = [f"{rec['profile']} ({attempt_failure(rec)})" for rec in st.attempts
+               if rec["role"] == "review" and rec["failure"] in NO_CAPACITY]
+    reasons += [f"{entry['profile']} (cooling until {entry['until']})"
+                for entry in st.skipped_cooling_review]
+    reasons += [(f"{entry['profile']} (not offered: {entry['pattern']} not in agy models)"
+                 if entry.get("pattern") else f"{entry['profile']} (not offered)")
+                for entry in st.skipped_not_offered_review]
+    return (", ".join(reasons) if reasons
+            else "every reviewer was out of quota or had no free slot")
 
 
 def pipeline_summary(st, c, head):
@@ -265,8 +295,8 @@ def pipeline_summary(st, c, head):
     if st.error:
         lines.append(f"- stopped at {st.step}: {st.error}")
     if st.pending_file:
-        lines.append("- review pending: every reviewer was out of quota or had no free slot; the work "
-                     f"passed the gate. Finish with `review-pending --id {st.task_id} --confirmed` "
+        lines.append(f"- review pending: {review_pending_reason(st)}; the work passed the gate. "
+                     f"Finish with `review-pending --id {st.task_id} --confirmed` "
                      f"({first_reviewer_back(MODELS[st.executor_profile][2], st.review_route, availability())}).")
     lines += [f"- warning: {warning}" for warning in st.route_warnings]
     if st.reordered:
@@ -274,6 +304,10 @@ def pipeline_summary(st, c, head):
     if st.skipped_cooling:
         lines.append("- skipped cooling: " + ", ".join(
             f"{entry['profile']} until {entry['until']}" for entry in st.skipped_cooling))
+    if st.skipped_not_offered:
+        lines.append("- skipped not offered: " + ", ".join(
+            f"{entry['profile']} ({entry['pattern']} not in agy models)"
+            for entry in st.skipped_not_offered))
     if st.reviewer_profile in CLAUDE_REVIEWS:
         lines.append(f"- reviewed by the fallback reviewer {st.reviewer_profile} "
                      f"({MODELS[st.reviewer_profile][1]}), allowed by the operator")
@@ -301,6 +335,14 @@ def pipeline_summary(st, c, head):
     summary_file.write_text(summary_text)
     print(summary_text, end="")
     return summary_file
+
+
+ROUTE_SKIP_FIELDS = ("reordered", "skipped_cooling", "skipped_not_offered", "skipped_review_class")
+
+
+def route_skip_fields(st):
+    """The profiles the route moved or skipped, each list only when it is not empty."""
+    return {key: getattr(st, key) for key in ROUTE_SKIP_FIELDS if getattr(st, key)}
 
 
 def pipeline_record(st, c, head, summary_file):
@@ -348,12 +390,7 @@ def pipeline_record(st, c, head, summary_file):
         rec["fallback_reviewer"] = True
         if getattr(st.a, "cheap_review_grant", None):
             rec["cheap_review_grant"] = st.a.cheap_review_grant
-    if st.reordered:
-        rec["reordered"] = st.reordered
-    if st.skipped_cooling:
-        rec["skipped_cooling"] = st.skipped_cooling
-    if st.skipped_review_class:
-        rec["skipped_review_class"] = st.skipped_review_class
+    rec.update(route_skip_fields(st))
     if st.executor_error_after_commit:
         rec["executor_error_after_commit"] = True
     if st.a.host:

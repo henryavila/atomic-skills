@@ -193,7 +193,7 @@ describe('delegate.py Antigravity quota groups', () => {
   });
 
   it('an old log line of a model outside the known groups keeps its own limit', () => {
-    writeLog([record('agy', 'gemini-future-model', '2026-11-20T14:00:00+00:00', 'provider_limit', LIMIT_TEXT)]);
+    writeLog([record('agy', 'llama-future-model', '2026-11-20T14:00:00+00:00', 'provider_limit', LIMIT_TEXT)]);
     const out = route();
     assert.equal(out.profiles.agy.cooling_until, null);
     assert.equal(out.profiles['agy-argon'].cooling_until, null);

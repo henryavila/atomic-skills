@@ -1,12 +1,15 @@
 import argparse, datetime as dt, json, os, re, subprocess, tempfile
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from delegate_lib.config import (
-    AGY_BUCKET_POOLS, AGY_POOLS, AGY_POOL_PREFIXES, AGY_QUOTA_TIMEOUT_S, CHEAP_REVIEWERS,
-    CLAUDE_REVIEW, CLAUDE_REVIEWS, DEFAULT_COOLDOWN_S, EXECUTOR_ROUTES, LIMIT_CLEARED_BY, LOG, MODELS,
-    MONTHS, MUSE_PROFILES, MUSE_WARNING, OPEN_DESIGN_ROUTE, RESET_AT_DATE_RE, RESET_AT_RE, RESET_IN_RE, RESET_ZONE_RE,
-    REVIEW_ROUTES, RUN_OUTPUT_SUFFIXES, SHELL_REVIEWERS,
+    AGY_BUCKET_POOLS, AGY_MODEL_PATTERNS, AGY_POOLS, AGY_POOL_PATTERNS, AGY_QUOTA_TIMEOUT_S,
+    CHEAP_REVIEWERS, CLAUDE_REVIEW, CLAUDE_REVIEWS, DEFAULT_COOLDOWN_S, EXECUTOR_ROUTES,
+    LIMIT_CLEARED_BY, LOG, MODELS, MONTHS, MUSE_PROFILES, MUSE_WARNING, OPEN_DESIGN_ROUTE,
+    RESET_AT_DATE_RE, RESET_AT_RE, RESET_IN_RE, RESET_ZONE_RE, REVIEW_ROUTES, RUN_OUTPUT_SUFFIXES,
+    SHELL_REVIEWERS,
 )
+from delegate_lib.model_catalog import agy_models, resolve_model
 from delegate_lib.core import (
     find_optional, in_peak, now,
 )
@@ -170,8 +173,8 @@ def run_end(rec):
 
 def agy_pool(model):
     """The Antigravity quota group of a model, or None for a model outside them."""
-    for prefix, pool in AGY_POOL_PREFIXES:
-        if model.startswith(prefix):
+    for pattern, pool in AGY_POOL_PATTERNS:
+        if fnmatchcase(model, pattern):
             return pool
     return None
 
@@ -301,7 +304,13 @@ def quota_summary(avail):
 
 def usable(profile, avail):
     return (avail[profile]["found"] and not avail[profile].get("incompatible")
+            and avail[profile].get("offered") is not False
             and not avail[profile]["cooling_until"])
+
+
+def offered(profile, avail=None):
+    """Whether `agy models` offers this profile: False gone, None unknown."""
+    return (avail if avail is not None else availability())[profile].get("offered")
 
 
 def order_route(route, avail):
@@ -328,20 +337,25 @@ def no_reviewer_reason(author_families, review_route, avail):
         codes.append("only_same_family")
         parts.append(f"no reviewer of another family in the route ({', '.join(route)})")
     else:
+        gone = [p for p in others if avail[p].get("offered") is False]
+        live = [p for p in others if p not in gone]
         missing = []
-        for profile in others:
+        for profile in live:
             cli = avail[profile]["executor"]
             if not avail[profile]["found"] and cli not in missing:
                 missing.append(cli)
         if missing:
             codes.append("cli_missing")
             parts.append("reviewers of another family not installed: " + ", ".join(missing))
-        cooling = [(p, avail[p]["cooling_until"]) for p in others
+        cooling = [(p, avail[p]["cooling_until"]) for p in live
                    if avail[p]["found"] and avail[p]["cooling_until"]]
         if cooling:
             codes.append("cooling")
             parts.append("reviewers of another family cooling: " + ", ".join(
                 f"{profile} until {until}" for profile, until in cooling))
+        if gone:
+            codes.append("not_offered")
+            parts.append("reviewers of another family not offered: " + ", ".join(gone))
     named = next((p for p in route if p in CLAUDE_REVIEWS), None)
     claude = avail.get(named) if named else None
     if claude and claude.get("found"):
@@ -404,8 +418,15 @@ def availability(now_dt=None):
     now_dt = now_dt or now()
     limits = provider_limits(now_dt)
     quota = agy_quota(now_dt)
+    catalogue = agy_models(now_dt)
     out = {}
     for name, (executor, model, family) in MODELS.items():
+        is_offered = None
+        if executor == "agy":
+            resolved = resolve_model(name, catalogue)
+            # Unknown stays unknown; a known list without a match retires the profile.
+            is_offered = None if catalogue is None else resolved is not None
+            model = resolved if resolved is not None else model
         pool = agy_pool(model) if executor == "agy" else None
         live = quota.get(pool)
         limit = limits.get(limit_key(executor, model))
@@ -421,6 +442,7 @@ def availability(now_dt=None):
             "executor": executor, "model": model, "family": family, "pool": pool,
             "found": bool(path),
             "incompatible": incompatible,
+            "offered": is_offered,
             "slots_free": max(0, get_max_slots(executor) - len(get_active_slots(executor))),
             "cooling_until": limit["until"].isoformat(timespec="seconds") if limit else None,
             "reset_source": limit["source"] if limit else None,
@@ -435,6 +457,13 @@ def incompatible_profiles(avail):
     if not names:
         return [], None
     return names, avail[names[0]]["incompatible"]
+
+
+def print_not_offered(avail):
+    """One line per profile the catalogue no longer offers."""
+    for name, pattern in AGY_MODEL_PATTERNS.items():
+        if avail[name]["offered"] is False:
+            print(f"not offered: {name} ({pattern} not in agy models)")
 
 
 def reserve_payload(cheap, risk, orchestrator_family):
@@ -533,6 +562,7 @@ def cmd_route(a):
     if bad_names:
         print(f"incompatible: {', '.join(bad_names)} (opencode {bad_version}) "
               f"— {incompatible_message(bad_version)}")
+    print_not_offered(avail)
     if peak:
         print("peak: DeepSeek peak hours, Flash costs double now; the route does not change")
     if quota:

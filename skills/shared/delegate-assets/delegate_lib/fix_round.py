@@ -5,7 +5,7 @@ import subprocess
 import time
 
 from delegate_lib.availability import (
-    availability, no_reviewer_reason,
+    availability, no_reviewer_reason, offered,
 )
 from delegate_lib.config import (
     EXECUTOR_SENTENCE, MAJOR_VERDICT_RE, MODELS, REVIEWER_SENTENCE, REVIEW_RETRY,
@@ -263,6 +263,11 @@ def _fix_route(fix, request, run_step, fix_card):
     tried = []
     for profile in dict.fromkeys([request.executor_profile, *request.route]):
         check_paused()
+        if offered(profile) is False:
+            # The catalogue dropped this profile: it is named with its own
+            # reason, and no executor is launched for it.
+            tried.append({"profile": profile, "failure": "not offered"})
+            continue
         rec = run_step(StepRequest(profile, "fix", str(fix_card),
                                    attachments=[request.card] if request.card else []))
         tried.append(rec)
@@ -354,9 +359,10 @@ def _fix_review_setup(fix, request):
     fix_family = MODELS[fix["profile"]][2]
     # The reviewer is never of the family of either author.
     authors = {MODELS[request.executor_profile][2], fix_family}
+    avail = availability()
     reviewers = [p for p in claude_last(list(dict.fromkeys(
         [request.first_reviewer, *request.review_route])))
-        if MODELS[p][2] not in authors]
+        if MODELS[p][2] not in authors and avail[p].get("offered") is not False]
     return FixReview(gated, followup, fix_family, reviewers)
 
 

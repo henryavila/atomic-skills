@@ -57,6 +57,18 @@ if sys.argv[1:3] == ["-p", "/quota"]:
     print(quota)
     sys.exit(int(os.environ.get("FAKE_AGY_QUOTA_EXIT", "0")))
 
+if sys.argv[1:] == ["models"]:
+    # The runner reads what the catalogue offers; this is not a model call.
+    count_file = os.environ.get("FAKE_AGY_MODELS_COUNT")
+    if count_file:
+        with open(count_file, "a") as count:
+            count.write("1\\n")
+    models = os.environ.get("FAKE_AGY_MODELS")
+    if models is None:
+        sys.exit(1)
+    print(models)
+    sys.exit(int(os.environ.get("FAKE_AGY_MODELS_EXIT", "0")))
+
 seq_dir = os.environ.get("FAKE_SEQ_DIR")
 if seq_dir:
     cnt_p = pathlib.Path(seq_dir) / "count"
