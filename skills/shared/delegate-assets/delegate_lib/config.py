@@ -110,13 +110,14 @@ RISKS = ("normal", "high")
 # What kind of review a card needs. A fidelity review screens work against an
 # approved design (a screen against a design, a document against its source), so
 # the reviewer must run the checks: only a profile whose policy gives it a shell
-# can take it. Codex reviews with a shell; a Claude Code reviewer gets only the
-# read-only Read, Grep and Glob tools (no shell, no git), and an Antigravity
-# reviewer may run only read-only git commands, so neither can run a test.
-# `logic` is today's behaviour, `mechanical` a logic review whose route puts the
-# cheap reviewer first.
+# can take it. Codex reviews with a shell, and so does a Claude Code reviewer
+# since its sandboxed shell (A2.1); an Antigravity reviewer may run only
+# read-only git commands, so it cannot run a test. A fidelity card is high risk,
+# so of the two Claude reviewers only the stronger one (`claude-review`) takes
+# it, still only with the operator's yes. `logic` is today's behaviour,
+# `mechanical` a logic review whose route puts the cheap reviewer first.
 REVIEW_CLASSES = ("fidelity", "logic", "mechanical")
-SHELL_REVIEWERS = ("codex-review",)
+FIDELITY_REVIEWERS = ("codex-review", CLAUDE_REVIEW)
 # A grant from `cheap-review allow` lasts this long unless --hours says less.
 CHEAP_REVIEW_GRANTS = HOME / "delegate" / "cheap-review"
 CHEAP_REVIEW_GRANT_DEFAULT_H = 12

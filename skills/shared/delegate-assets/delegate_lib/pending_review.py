@@ -10,7 +10,7 @@ from delegate_lib.availability import (
 )
 from delegate_lib.config import (
     CLAUDE_REVIEWS, DEFAULT_GATE_TIMEOUT_S, DEFAULT_TIMEOUT_S, MODELS, NO_CAPACITY, OVER_MODEL_CAP,
-    REVIEW_RETRY, SHELL_REVIEWERS,
+    REVIEW_RETRY, FIDELITY_REVIEWERS,
 )
 from delegate_lib.core import (
     append, git, now, set_attribution, tree_snapshot, usage_error,
@@ -153,7 +153,7 @@ def pending_route(a, ctx):
     avail = availability()
     candidates = list(dict.fromkeys(r for r in wanted if MODELS[r][2] != ctx.executor_family))
     if ctx.p.get("review_class", "logic") == "fidelity":
-        candidates = [r for r in candidates if r in SHELL_REVIEWERS]
+        candidates = [r for r in candidates if r in FIDELITY_REVIEWERS]
     ctx.skipped_not_offered = not_offered_entries(candidates, avail)
     gone = {entry["profile"] for entry in ctx.skipped_not_offered}
     reviewers = [r for r in candidates if r not in gone]

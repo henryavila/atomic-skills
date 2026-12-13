@@ -12,7 +12,7 @@ from delegate_lib.availability import (
 )
 from delegate_lib.config import (
     CLAUDE_REVIEWS, MODELS, NO_CAPACITY, OVER_MODEL_CAP, REVIEW_METHODS, REVIEW_RETRY,
-    SHELL_REVIEWERS,
+    FIDELITY_REVIEWERS,
 )
 from delegate_lib.core import (
     append, git, local_machine, now, tree_snapshot,
@@ -54,9 +54,9 @@ from delegate_lib.ws_store import append_run, write_event
 
 
 def fidelity_no_reviewer_error():
-    """Why a fidelity review cannot run: its route holds no reviewer with a shell."""
-    return ("review class fidelity: no reviewer with a shell in the review route "
-            f"({', '.join(SHELL_REVIEWERS)})")
+    """Why a fidelity review cannot run: its route holds no reviewer that may take it."""
+    return ("review class fidelity: no fidelity reviewer in the review route "
+            f"({', '.join(FIDELITY_REVIEWERS)})")
 
 
 def review_class_route(route, review_class):
@@ -67,7 +67,7 @@ def review_class_route(route, review_class):
     route as it was given.
     """
     if review_class == "fidelity":
-        return [p for p in route if p in SHELL_REVIEWERS]
+        return [p for p in route if p in FIDELITY_REVIEWERS]
     return list(route)
 
 

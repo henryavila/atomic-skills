@@ -19,7 +19,7 @@ import {
 
 // Only Codex reviews with a shell: the Claude Code profiles have the read-only
 // tools (no shell), and an Antigravity reviewer may run only read-only git.
-const SHELL_REVIEWERS = ['codex-review'];
+const SHELL_REVIEWERS = ['codex-review', 'claude-review'];
 
 describe('delegate.py review classes', () => {
   let root;
@@ -127,13 +127,27 @@ describe('delegate.py review classes', () => {
     const pipeRec = recs.at(-1);
     assert.equal(pipeRec.outcome, 'no_reviewer');
     assert.equal(pipeRec.error,
-      'review class fidelity: no reviewer with a shell in the review route (codex-review)');
+      'review class fidelity: no fidelity reviewer in the review route (codex-review, claude-review)');
     assert.deepEqual(pipeRec.skipped_review_class, ['agy-review', 'agy-sonnet-review']);
   });
 
-  it('a fidelity review never accepts a Claude reviewer, which has no shell', () => {
+  it('a fidelity review takes the Sonnet reviewer, which has a shell, with the operator\'s yes ((k))', () => {
     const res = runDelegate(
       pipelineArgs(['--review-class', 'fidelity', '--review-route', 'claude-review',
+        '--allow-claude-review']),
+      steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, OK]),
+    );
+    assert.equal(res.status, 0, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    assert.equal(reviewRuns(recs).length, 1);
+    const pipeRec = recs.at(-1);
+    assert.equal(pipeRec.reviewer_profile, 'claude-review');
+    assert.equal(pipeRec.skipped_review_class, undefined);
+  });
+
+  it('a fidelity review never takes Haiku: a fidelity card is high risk', () => {
+    const res = runDelegate(
+      pipelineArgs(['--review-class', 'fidelity', '--review-route', 'claude-haiku-review',
         '--allow-claude-review']),
       steps([{ FAKE_COMMIT_FILE: 'feature.txt' }]),
     );
@@ -142,7 +156,7 @@ describe('delegate.py review classes', () => {
     assert.equal(reviewRuns(recs).length, 0);
     const pipeRec = recs.at(-1);
     assert.equal(pipeRec.outcome, 'no_reviewer');
-    assert.deepEqual(pipeRec.skipped_review_class, ['claude-review']);
+    assert.deepEqual(pipeRec.skipped_review_class, ['claude-haiku-review']);
   });
 
   it('a pipeline without --review-class logs logic and normal and reviews as today', () => {
@@ -171,8 +185,9 @@ describe('delegate.py review classes', () => {
     const out = route(['--review-class', 'fidelity']);
     const warning = out.warnings.find((line) => line.startsWith('codex: '));
     assert.ok(warning, JSON.stringify(out.warnings));
-    assert.match(warning, /no reviewer with a shell/);
-    assert.doesNotMatch(warning, /the cheap reviewer .* can review/);
+    assert.match(warning, /no fidelity reviewer in the review route/);
+    // The cheap reviewer of a fidelity card is Sonnet, which may take it.
+    assert.match(warning, /the cheap reviewer claude-review can review with the operator's yes/);
   });
 
   it('route --review-class mechanical starts every review route with the cheap reviewer', () => {
