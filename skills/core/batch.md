@@ -1,4 +1,4 @@
-A leva (batch) is one closed set of delegate cards that one orchestrator session runs inside a workstream that lasts. It starts with the batch table and the owner's yes, and it ends when every card has a verdict, the package pull request is open or merged and nothing runs in the background. Then the session gives the fixed line and stops; the owner runs `/clear` and calls this skill again for the next leva. Every rule of `atomic-skills:delegate` applies (cards, routes, gate, cross-family review, audit log); this skill only opens and closes the leva. A project may map its own `/leva` command to it.
+A leva (batch) is one closed set of delegate cards that one orchestrator session runs inside a workstream that lasts. It starts with the batch table and the owner's yes, and it ends when every card has a verdict, the package pull request is open or merged and nothing runs in the background. Then the session gives the fixed line and stops; the owner runs `/clear` and calls this skill again for the next leva. Every rule of `atomic-skills:delegate` applies (cards, routes, gate, cross-family review, audit log); this skill only opens and closes the leva.
 
 If {{ARG_VAR}} was provided, treat `close` as the close step and anything else as the open step. If not, open the next leva, or resume the one the workstream says is open.
 
@@ -6,7 +6,7 @@ If {{ARG_VAR}} was provided, treat `close` as the close step and anything else a
 
 NO LEVA STARTS WITHOUT THE OWNER'S YES AND NONE CLOSES WITHOUT THE CHECK; AT THE END, STOP.
 
-The yes covers one leva: its cards, its route and its one fix round per card. The check is the runner's, not your reading: `workstream batch close` refuses while a card has no verdict, a card runs or the package pull request is neither open nor merged. After the fixed line, the turn ends: no next leva, no new card, no `clear_session`.
+The yes covers one leva: its cards, its route and its one fix round per card. The check is the runner's, not your reading: `workstream batch close` refuses while a card has no verdict, a card runs (even a dropped one), an event file cannot be read, or the package pull request of a leva opened with `--package-branch` is neither open nor merged. After the fixed line, the turn ends: no next leva, no new card, no `clear_session`.
 
 <HARD-GATE>
 About to launch a card before the owner said yes to this leva's table in this conversation? STOP — show the table and wait.
@@ -48,7 +48,7 @@ During the leva, a finding from outside its cards goes to the inbox or to the li
    python3 {{ASSETS_PATH}}/delegate.py workstream batch close --weekly-pct <n> [--context-pct <n>] [--context-tokens <n>] [--tokens <n>]
    ```
 
-   It exits 1 and names the reasons while a card of the leva has no verdict, a card runs, or the package pull request is missing (`gh` is read here). Fix the cause; `--force` closes anyway, carries the leva's own open cards and records `forced`, and only the owner asks for it. Items outside the leva and untriaged inbox messages are carried to the next leva and printed.
+   It exits 1 and names the reasons while a card of the leva has no verdict, a card runs (a dropped card whose process is alive too), or the package pull request is missing (`gh` is read here). It checks the package pull request only for a leva opened with `--package-branch`, and says so when there is none: open every leva that produces code with it; a leva of decisions or reviews has no package. An unreadable event file refuses even `--force`: fix or restore it first. Fix the cause; `--force` closes anyway, carries the leva's own open cards and records `forced`, and only the owner asks for it. Items outside the leva that are not in a terminal state (a card whose run failed included) and untriaged inbox messages are carried to the next leva and printed.
 4. Quote the last line it prints, `LEVA <n> FECHADA. Agora: /clear`, as the last line of your answer, and end the turn.
 
 The `Stop` hook says the same thing without blocking: while a leva is open and nothing runs, it shows the leva's progress once per session, and the fixed line once when the check passes. It reads the package pull request only from what the last `status`, `next` or `batch close` stored.

@@ -1012,7 +1012,7 @@ core:
   batch:
     name: batch
     title: 'Batch — One Leva at a Time, Opened on a Yes and Closed on Evidence'
-    description: 'Run one leva (batch) of delegate cards inside a workstream that lasts: read the front''s living state, show the task, role, model, executor and reviewer table, record the start and wait for the owner''s yes; at the end, check that every card has a verdict, the package PR is open or merged and nothing runs in the background, record the end, close the leva and stop with LEVA <n> FECHADA. Agora: /clear. Use to start or resume a leva, typically after /clear, or as the target of a project''s /leva command.'
+    description: 'Run one leva (batch) of delegate cards inside a workstream that lasts: read the front''s living state, show the task, role, model, executor and reviewer table, record the start and wait for the owner''s yes; at the end, check that every card has a verdict, the package PR is open or merged and nothing runs in the background, record the end, close the leva and stop with LEVA <n> FECHADA. Agora: /clear. Use to start or resume a leva, typically after /clear.'
     purpose: 'Bound the orchestrator''s work to one closed set of cards, opened on the owner''s yes and closed only on checked evidence, so a fresh session can take the next one from the living state.'
     when_to_use:
       - 'Starting the next leva of a front after /clear, from its living state file'

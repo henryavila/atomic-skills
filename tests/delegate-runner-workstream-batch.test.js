@@ -366,17 +366,17 @@ describe('delegate.py workstream batch (leva)', () => {
     return res.stdout;
   }
 
-  it('SessionStart names the living state of the open or last batch and /leva, for any source', () => {
+  it('SessionStart names the living state of the open or last batch and /atomic-skills:batch, for any source', () => {
     init('WS');
     assert.doesNotMatch(sessionStart('s0', 'startup'), /leva/);
     open('4');
     for (const source of ['startup', 'resume', 'clear']) {
       assert.match(sessionStart(`new-${source}`, source),
-        /^leva 4 open; living state: \/state\/ESTADO\.md; resume with \/leva \(atomic-skills:batch\)$/m);
+        /^leva 4 open; living state: \/state\/ESTADO\.md; resume with \/atomic-skills:batch$/m);
     }
     ok(['batch', 'close', '--weekly-pct', '41']);
     assert.match(sessionStart('after-close', 'clear'),
-      /^leva 4 closed; living state: \/state\/ESTADO\.md; next leva: \/leva \(atomic-skills:batch\)$/m);
+      /^leva 4 closed; living state: \/state\/ESTADO\.md; next leva: \/atomic-skills:batch$/m);
   });
 
   it('SessionStart of an unbound session with several workstreams still names each batch', () => {
@@ -386,7 +386,7 @@ describe('delegate.py workstream batch (leva)', () => {
       '--workstream', 'WS1']);
     const out = sessionStart('fresh-after-clear', 'clear');
     assert.match(out, /^open workstreams: WS1, WS2$/m);
-    assert.match(out, /^WS1: leva 7 open; living state: \/state\/WS1\.md; resume with \/leva \(atomic-skills:batch\)$/m);
+    assert.match(out, /^WS1: leva 7 open; living state: \/state\/WS1\.md; resume with \/atomic-skills:batch$/m);
     assert.doesNotMatch(out, /^WS2: /m);
   });
 
