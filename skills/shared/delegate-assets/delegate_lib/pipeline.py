@@ -18,7 +18,10 @@ from delegate_lib.failures import (
     attempt_failure, check_claude_login,
 )
 from delegate_lib.fix_round import (
-    GateSpec, StepRequest, run_gate, runner_commit, scope_error,
+    StepRequest, runner_commit, scope_error,
+)
+from delegate_lib.gate_host import (
+    DEFAULT_GATE_RETRIES, GateSpec, run_host_gate,
 )
 from delegate_lib.local_run import (
     execute_run,
@@ -53,6 +56,7 @@ class VerdictInput:
     reviewer: object
     fix: object
     host: object
+    gate_flaky: bool = False
 
 
 def pipeline_verdict(v):
@@ -71,6 +75,8 @@ def pipeline_verdict(v):
            "deviation": c["deviation"], "note": f"{final} ({c['outcome']})", "final": final}
     if fix and fix.get("reviewer") and fix["reviewer"] != reviewer:
         rec["followup_review_by"] = fix["reviewer"]
+    if v.gate_flaky:
+        rec["gate_flaky"] = True
     rec = {key: value for key, value in rec.items() if value is not None}
     rec["machine"] = host or local_machine()
     rec.update(ATTRIBUTION)
@@ -119,6 +125,8 @@ class PipelineState:
     gate_duration_s: int = 0
     gate_timed_out: bool = False
     gate_ran: bool = False
+    # Everything the runner saw of the host gate (gate_host.run_host_gate).
+    gate_result: dict = dataclasses.field(default_factory=dict)
     commit_result: str = "not_run"
     commit_duration_s: int = 0
     review: object = None
@@ -387,10 +395,11 @@ def run_pipeline_gate(st):
     """Run the host gate and record what it saw."""
     st.step = "gate"
     check_paused()
-    gate_state: dict = {}
+    gate_state = st.gate_result
     try:
-        run_gate(GateSpec(st.a.gate, st.cwd, st.a.gate_timeout, st.gate_log,
-                          marker=(st.project, st.task_id)), gate_state)
+        run_host_gate(GateSpec(st.a.gate, st.cwd, st.a.gate_timeout, st.gate_log,
+                               marker=(st.project, st.task_id)), gate_state,
+                      retries=gate_retries(st.a))
     finally:
         st.gate_ran, st.gate_exit = gate_state.get("ran", False), gate_state.get("exit")
         st.gate_timed_out = gate_state.get("timed_out", False)
@@ -399,6 +408,12 @@ def run_pipeline_gate(st):
         st.error = f"gate timed out after {st.a.gate_timeout} s (--gate-timeout); its processes were killed"
     if st.gate_exit != 0:
         st.outcome = "gate_failed"
+
+
+def gate_retries(a):
+    """How many times a failed gate runs again on the same HEAD for this pipeline."""
+    value = getattr(a, "gate_retries", None)
+    return DEFAULT_GATE_RETRIES if value is None else value
 
 
 def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
@@ -419,7 +434,7 @@ def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
         "timeout": st.a.review_timeout if st.a.review_timeout is not None else st.a.timeout,
         "idle_timeout": st.a.idle_timeout, "attempts": len(st.attempts),
         "gate": st.a.gate, "gate_exit": st.gate_exit, "auto_committed": st.auto_committed,
-        "gate_timeout": st.a.gate_timeout,
+        "gate_timeout": st.a.gate_timeout, "gate_retries": gate_retries(st.a),
         # What the one fix round needs when the finished review has a major.
         "card": st.a.card, "route": st.route, "executor_timeout": st.a.timeout,
         "diff_exclude": st.a.diff_exclude,

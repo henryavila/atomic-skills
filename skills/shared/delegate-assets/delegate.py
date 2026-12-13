@@ -91,8 +91,11 @@ from delegate_lib.findings import (
     finding_dup_target, finding_dup_circular, finding_dup_reason, classify_finding, classify_findings,
     computed_summary, reviewer_finding, parse_review,
 )
+from delegate_lib.gate_host import (
+    GateSpec, run_gate,
+)
 from delegate_lib.fix_round import (
-    GateSpec, run_gate, observed_gate, runner_commit, fix_card_text, followup_card_text,
+    observed_gate, runner_commit, fix_card_text, followup_card_text,
     major_verdicts, StepRequest, FixRoundRequest, FixReview, fix_round,
     _fix_round_start, _fix_route, _fix_commit, _fix_gate, _fix_review_setup,
     _run_fix_review,
@@ -307,6 +310,10 @@ def add_pipeline_parser(sub):
                       help="cap on each host gate, default 90m; at the cap the gate and every process "
                            "it started are killed and the record says gate_timed_out "
                            "(seconds, or a number with a unit: 300, 300s, 90m, 2h)")
+    pipe.add_argument("--gate-retries", type=int, choices=range(0, 4), metavar="N",
+                      help="how many times a failed gate (not a timed-out one) runs again on the same "
+                           "HEAD after the machine is quiet, default 1; a gate that passes on a repeat "
+                           "is recorded gate_flaky; 0 turns the repeat off")
     pipe.add_argument("--review-timeout", type=duration_arg,
                       help="cap on each review run, default: --timeout (seconds, or a number with a unit: 300, 300s, 90m, 2h)")
     pipe.add_argument("--idle-timeout", type=duration_arg, default=DEFAULT_IDLE_TIMEOUT_S,

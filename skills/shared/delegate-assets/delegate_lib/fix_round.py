@@ -1,4 +1,3 @@
-from contextlib import nullcontext
 from pathlib import Path
 import dataclasses
 import subprocess
@@ -19,14 +18,11 @@ from delegate_lib.failures import (
 from delegate_lib.findings import (
     parse_review,
 )
-from delegate_lib.markers import (
-    GATES, tracked,
+from delegate_lib.gate_host import (
+    GateSpec, run_host_gate,
 )
 from delegate_lib.model_policy import (
     claude_last,
-)
-from delegate_lib.process import (
-    stop_process, wait_for_exit,
 )
 from delegate_lib.scope import (
     scope_violations,
@@ -34,46 +30,6 @@ from delegate_lib.scope import (
 from delegate_lib.slots import (
     check_paused,
 )
-
-
-@dataclasses.dataclass
-class GateSpec:
-    """One host gate: the command, where it runs, its cap and its log; with
-    `marker` (project, id) the gate shows in `status` and `watch` while it runs."""
-    command: str
-    cwd: str
-    timeout: float
-    log: object
-    marker: object = None
-
-
-def run_gate(spec, result):
-    """Run the host gate in cwd with bash and no startup files, its output in
-    `log`. `result` (ran, exit, timed_out, duration_s, log) is filled in as it
-    goes, so a stop signal still leaves what happened. With `marker` (project,
-    id) the gate is visible to `status` and `watch` while it runs. On timeout the
-    gate's whole process group is killed, the children it started included."""
-    command, cwd, timeout, log, marker = spec.command, spec.cwd, spec.timeout, spec.log, spec.marker
-    t0 = time.monotonic()
-    result.update(ran=False, exit=None, timed_out=False, duration_s=0, log=str(log))
-    with open(log, "w") as gf:
-        result["ran"] = True
-        process = subprocess.Popen(["bash", "--noprofile", "--norc", "-p", "-c", command], cwd=cwd,
-                                   stdout=gf, stderr=subprocess.STDOUT, start_new_session=True)
-        project, task_id = marker or (None, None)
-        try:
-            with (tracked(GATES, project, task_id, gate_pid=process.pid, log=str(log), timeout_s=timeout)
-                  if marker else nullcontext()):
-                wait_for_exit(process, timeout)
-        except subprocess.TimeoutExpired:
-            result["timed_out"] = True
-        finally:
-            try:
-                stop_process(process)
-                result["exit"] = process.returncode
-            finally:
-                result["duration_s"] = round(time.monotonic() - t0)
-    return result
 
 
 def scope_error(result):
@@ -208,6 +164,8 @@ class FixRoundRequest:
     base: object = None
     files: object = None
     forbidden_path: object = None
+    # How many times a failed gate after the fix runs again on the same HEAD.
+    gate_retries: int = 1
 
 
 @dataclasses.dataclass
@@ -334,9 +292,10 @@ def _fix_gate(fix, request):
     fix["stage"] = "gate"
     check_paused()
     fix["gate"] = {}
-    run_gate(GateSpec(request.gate, request.cwd, request.gate_timeout,
-                      request.out / f"{request.task_id}.fix-gate.log",
-                      marker=(request.project, request.task_id)), fix["gate"])
+    run_host_gate(GateSpec(request.gate, request.cwd, request.gate_timeout,
+                           request.out / f"{request.task_id}.fix-gate.log",
+                           marker=(request.project, request.task_id)), fix["gate"],
+                  retries=request.gate_retries)
     if fix["gate"]["exit"] != 0 or fix["gate"]["timed_out"]:
         fix.update(state="gate_failed",
                    error="gate timed out after the fix" if fix["gate"]["timed_out"]

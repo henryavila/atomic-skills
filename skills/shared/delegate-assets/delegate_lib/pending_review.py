@@ -245,6 +245,7 @@ def pending_fix(ctx):
                                   route=ctx.p.get("route") or [ctx.p["executor_profile"]],
                                   executor_profile=ctx.p["executor_profile"], gate=ctx.p["gate"],
                                   gate_timeout=ctx.p.get("gate_timeout", DEFAULT_GATE_TIMEOUT_S),
+                                  gate_retries=ctx.p.get("gate_retries", 1),
                                   review_route=ctx.route,
                                   first=ctx.review, first_reviewer=ctx.reviewer_profile,
                                   project=ctx.project, base=ctx.base,

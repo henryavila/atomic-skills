@@ -23,10 +23,13 @@ from delegate_lib.failures import (
 from delegate_lib.fix_round import (
     FixRoundRequest, StepRequest, fix_round, observed_gate,
 )
+from delegate_lib.gate_host import (
+    gate_note_lines, gate_record_fields,
+)
 from delegate_lib.pipeline import (
     VerdictInput, build_pipeline_state, cooling_until, not_offered_entries, pipeline_attempt,
     pipeline_pending_file, pipeline_verdict, review_exhausted_error, run_pipeline_commit,
-    run_pipeline_executor, run_pipeline_gate, run_pipeline_scope,
+    gate_retries, run_pipeline_executor, run_pipeline_gate, run_pipeline_scope,
 )
 from delegate_lib.review_routes import (
     first_reviewer_back,
@@ -198,7 +201,7 @@ def pipeline_fix_round(st):
                   FixRoundRequest(task_id=st.task_id, task=st.task, cwd=st.cwd, out=st.out,
                                   attempt_root=st.attempt_root, card=st.a.card, route=st.route,
                                   executor_profile=st.executor_profile, gate=st.a.gate,
-                                  gate_timeout=st.a.gate_timeout,
+                                  gate_timeout=st.a.gate_timeout, gate_retries=gate_retries(st.a),
                                   review_route=review_class_route(
                                       st.review_route, getattr(st.a, "review_class", "logic")),
                                   first=st.review, first_reviewer=st.reviewer_profile,
@@ -318,6 +321,7 @@ def pipeline_summary(st, c, head):
     if st.review_second_line:
         lines.append(st.review_second_line)
     lines.append(pipeline_gate_line(st))
+    lines += gate_note_lines(st.gate_result)
     fix_lines = fix_step_lines(st.fix, st.a.gate)
     lines += fix_lines
     lines.append(f"- full step outputs: {details}")
@@ -358,7 +362,7 @@ def pipeline_record(st, c, head, summary_file):
         "final": c["final"], "executor_profile": st.executor_profile,
         "reviewer_profile": st.reviewer_profile,
         "gate_exit": st.gate_exit, "gate_timed_out": st.gate_timed_out, "gate_timeout_s": st.a.gate_timeout,
-        "gate_duration_s": st.gate_duration_s,
+        "gate_duration_s": st.gate_duration_s, **gate_record_fields(st.gate_result),
         "auto_committed": st.auto_committed, "findings": findings,
         "findings_left": c["findings_left"], "review_rounds": c["rounds"],
         **({"review_passes": st.review_passes} if st.review_passes is not None else {}),
@@ -486,8 +490,9 @@ def _run_and_record(st):
         if c["outcome"] != "review_pending":
             fix_gate = (st.fix or {}).get("gate") or {}
             seen = fix_gate or {"ran": st.gate_ran, "exit": st.gate_exit, "timed_out": st.gate_timed_out}
-            append(pipeline_verdict(VerdictInput(st.task_id, c, observed_gate(seen), st.reviewer_profile,
-                                                 st.fix, st.a.host)))
+            append(pipeline_verdict(VerdictInput(
+                st.task_id, c, observed_gate(seen), st.reviewer_profile, st.fix, st.a.host,
+                gate_flaky=bool(st.gate_result.get("flaky") or fix_gate.get("flaky")))))
         append(record)
         _write_outcome(st, c, head)
     finally:
