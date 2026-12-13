@@ -273,4 +273,83 @@ describe('delegate.py workstream batch (leva)', () => {
     assert.equal(status.batch.package_pr.ci, 'ci_failed');
     assert.equal(status.batch.can_close, true);
   });
+
+  function stop(extra = {}, env = {}) {
+    const res = runDelegate(['workstream', 'hook'], { ...baseEnv, ...env }, repoDir,
+      JSON.stringify({ hook_event_name: 'Stop', session_id: 'sess-1', cwd: repoDir,
+        background_tasks: [], session_crons: [], ...extra }));
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stderr, '');
+    return res.stdout.trim() ? JSON.parse(res.stdout) : null;
+  }
+
+  function capture(text) {
+    const res = runDelegate(['workstream', 'hook'], baseEnv, repoDir, JSON.stringify({
+      hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: repoDir, prompt: text }));
+    return res.stdout.match(/captured as (m-[0-9a-f]{8})/)[1];
+  }
+
+  it('Stop shows the open batch as a non-blocking notice once per session, then the fixed line', () => {
+    init('WS');
+    open('3');
+    addCard('C1');
+    const first = stop();
+    assert.equal('decision' in first, false);
+    assert.match(first.systemMessage, /^leva 3: 0\/1 items with verdict; cannot close yet: without verdict: C1$/m);
+    assert.match(first.systemMessage, /living state: \/state\/ESTADO\.md/);
+    assert.equal(stop(), null);
+    assert.match(stop({ session_id: 'sess-2' }).systemMessage, /^leva 3: /);
+
+    writeRuns('WS', [ended('C1')]);
+    assert.deepEqual(stop(), { systemMessage: 'LEVA 3 FECHADA. Agora: /clear' });
+    assert.equal(stop(), null);
+  });
+
+  it('Stop says nothing about the batch while a background task, a cron or a card run is alive', () => {
+    init('WS');
+    open('1');
+    addCard('C1');
+    writeRuns('WS', [ended('C1')]);
+    assert.equal(stop({ background_tasks: [{ id: 'b1', type: 'shell', status: 'running' }] }), null);
+    assert.equal(stop({ session_crons: [{ id: 'c1', cron: '*/5 * * * *' }] }), null);
+
+    addCard('C2');
+    writeRuns('WS', [ended('C1'), { event: 'run_started', item: 'C2', machine: 'another-machine',
+      at: '2026-01-01T00:00:02+00:00' }]);
+    assert.equal(stop(), null);
+
+    writeRuns('WS', [ended('C1'), ended('C2')]);
+    assert.deepEqual(stop(), { systemMessage: 'LEVA 1 FECHADA. Agora: /clear' });
+  });
+
+  it('the inbox block comes first and the batch notice follows once the chain is active', () => {
+    init('WS');
+    open('1');
+    capture('a demand to triage');
+    const blocked = stop();
+    assert.equal(blocked.decision, 'block');
+    assert.equal('systemMessage' in blocked, false);
+    const notice = stop({ stop_hook_active: true });
+    assert.equal('decision' in notice, false);
+    assert.deepEqual(notice, { systemMessage: 'LEVA 1 FECHADA. Agora: /clear' });
+  });
+
+  it('Stop reads the package PR only from the fact a command cached, never from gh', () => {
+    init('WS');
+    open('1', ['--package-branch', 'pkg']);
+    assert.match(stop().systemMessage, /package PR of pkg: not read yet/);
+    ok(['status'], { FAKE_GH_LIST_JSON: JSON.stringify([pullRequest('OPEN')]) });
+    const calls = readFileSync(ghLog, 'utf8');
+    assert.deepEqual(stop({ session_id: 'sess-2' }), { systemMessage: 'LEVA 1 FECHADA. Agora: /clear' });
+    assert.equal(readFileSync(ghLog, 'utf8'), calls);
+  });
+
+  it('Stop without an open batch keeps its old silence', () => {
+    init('WS');
+    assert.equal(stop(), null);
+    open('1');
+    ok(['batch', 'close', '--weekly-pct', '41']);
+    assert.equal(stop(), null);
+    assert.equal(stop({ stop_hook_active: true }), null);
+  });
 });

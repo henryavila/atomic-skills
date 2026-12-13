@@ -13,7 +13,9 @@ repository has exactly one open workstream, and otherwise leaves it unbound.
 
 `Stop` reads only local facts: the inbox, the events and the pending review
 files of this machine. It never runs `git log`, `git fetch`, `gh` or any other
-network call.
+network call. The inbox block comes first and only once per chain
+(`stop_hook_active`); with nothing to block, an open batch may add its notice
+as a `systemMessage`, which never blocks (see ws_batch_hook).
 """
 import fcntl
 import json
@@ -25,6 +27,7 @@ from pathlib import Path
 
 from delegate_lib.config import HOME
 from delegate_lib.core import now, repo_identity, usage_error
+from delegate_lib.ws_batch_hook import stop_notice
 from delegate_lib.ws_cli import valid_id, current_loose_ends, next_view, open_candidates, status_view
 from delegate_lib.ws_loose import pending_loose_ends
 from delegate_lib.ws_render import render_next_text, render_status_text
@@ -207,8 +210,6 @@ def stop_output(slug, ws_id, home, identity):
 def dispatch(payload):
     """The stdout text of one hook payload, or "" when the hook has nothing to say."""
     event = payload.get("hook_event_name")
-    if event == STOP and payload.get("stop_hook_active") is True:
-        return ""
     cwd = payload.get("cwd") or os.getcwd()
     session = payload.get("session_id")
     slug = repo_slug(cwd)
@@ -225,8 +226,18 @@ def dispatch(payload):
             return ""
         return prompt_output(slug, ws_id, home, session, prompt)
     if event == STOP:
-        return stop_output(slug, ws_id, home, repo_identity(cwd)) if ws_id else ""
+        return stop_answer(slug, ws_id, home, payload) if ws_id else ""
     return ""
+
+
+def stop_answer(slug, ws_id, home, payload):
+    """The inbox block first, once per chain; else the batch notice, which never blocks."""
+    if payload.get("stop_hook_active") is not True:
+        cwd = payload.get("cwd") or os.getcwd()
+        block = stop_output(slug, ws_id, home, repo_identity(cwd))
+        if block:
+            return block
+    return stop_notice(slug, ws_id, home, payload)
 
 
 def event_name(raw):
