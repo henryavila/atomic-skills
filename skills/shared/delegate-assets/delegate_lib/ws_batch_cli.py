@@ -103,6 +103,7 @@ def _open_or_refuse(events, named):
     batch = open_batch(events)
     if batch is None:
         usage_error("no open batch in this workstream")
+        raise SystemExit(2)
     if named and named != batch["id"]:
         usage_error('the open batch is "%s", not "%s"' % (batch["id"], named))
     return batch
