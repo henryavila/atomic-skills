@@ -1,0 +1,276 @@
+import { describe, it, beforeEach, afterEach } from 'node:test';
+import { strict as assert } from 'node:assert';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { initGitRepo, runDelegate } from './helpers/delegate-runner-kit.js';
+
+const GH_SCRIPT = `#!/usr/bin/env node
+const fs = require('fs');
+const args = process.argv.slice(2);
+if (process.env.FAKE_GH_LOG) fs.appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify(args) + '\\n');
+if (args.slice(0, 2).join(' ') === 'pr list') {
+  process.stdout.write((process.env.FAKE_GH_LIST_JSON || '[]') + '\\n');
+  process.exit(0);
+}
+process.exit(1);
+`;
+
+const CLOSE_LINE = /^LEVA (\S+) FECHADA\. Agora: \/clear$/m;
+
+function pullRequest(state, checks = []) {
+  return { number: 9, state, url: 'https://example.test/pr/9', mergeable: 'MERGEABLE',
+    statusCheckRollup: checks };
+}
+
+describe('delegate.py workstream batch (leva)', () => {
+  let root;
+  let atomicHome;
+  let repoDir;
+  let ghLog;
+  let baseEnv;
+
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'as-delegate-ws-batch-')));
+    atomicHome = join(root, 'atomic-home');
+    const emptyHome = join(root, 'empty-home');
+    repoDir = join(root, 'repo');
+    for (const dir of [atomicHome, emptyHome, repoDir]) mkdirSync(dir, { recursive: true });
+    initGitRepo(repoDir);
+    const ghPath = join(root, 'fake-gh');
+    ghLog = join(root, 'gh.log');
+    writeFileSync(ghPath, GH_SCRIPT);
+    chmodSync(ghPath, 0o755);
+    baseEnv = {
+      HOME: emptyHome,
+      ATOMIC_SKILLS_HOME: atomicHome,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'Test User',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test User',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+      DELEGATE_GH: ghPath,
+      FAKE_GH_LOG: ghLog,
+      FAKE_GH_LIST_JSON: undefined,
+    };
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function ws(args, env = {}) {
+    return runDelegate(['workstream', ...args], { ...baseEnv, ...env }, repoDir);
+  }
+
+  function ok(args, env = {}) {
+    const res = ws(args, env);
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    return res;
+  }
+
+  function events(id) {
+    const folder = join(repoDir, '.atomic-skills', 'workstreams', id, 'events');
+    return readdirSync(folder).sort()
+      .map((name) => JSON.parse(readFileSync(join(folder, name), 'utf8')));
+  }
+
+  function localDir(id) {
+    return join(atomicHome, 'delegate', 'workstreams', 'repo', id);
+  }
+
+  function writeRuns(id, lines) {
+    mkdirSync(localDir(id), { recursive: true });
+    writeFileSync(join(localDir(id), 'runs.jsonl'),
+      `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`);
+  }
+
+  function ended(item) {
+    return { event: 'run_ended', item, token: 't', outcome: 'reviewed',
+      at: '2026-01-01T00:00:01+00:00' };
+  }
+
+  function usageLog() {
+    const path = join(atomicHome, 'delegate', 'runs.jsonl');
+    if (!existsSync(path)) return [];
+    return readFileSync(path, 'utf8').trim().split('\n').filter(Boolean)
+      .map((line) => JSON.parse(line)).filter((rec) => rec.kind === 'usage');
+  }
+
+  function init(id) {
+    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass',
+      '--home', repoDir, '--integration-ref', 'main']);
+  }
+
+  function addCard(id) {
+    return ok(['add', 'card', '--id', id, '--title', `card ${id}`,
+      '--role', 'implement', '--route', 'flash', '--review-route', 'codex-review',
+      '--gate', 'true', '--branch', `feat/${id}`, '--worktree', join(root, `wt-${id}`)]);
+  }
+
+  function open(batch, extra = []) {
+    return ok(['batch', 'open', batch, '--state', '/state/ESTADO.md',
+      '--weekly-pct', '40', ...extra]);
+  }
+
+  function statusJson() {
+    return JSON.parse(ok(['status', '--json']).stdout);
+  }
+
+  it('opens a batch, links the items added while it is open and closes it with the fixed line', () => {
+    init('WS');
+    addCard('BEFORE');
+    const opened = open('5', ['--context-pct', '12', '--budget-weekly-pct', '10']);
+    assert.match(opened.stdout, /batch 5 opened in workstream WS/);
+    addCard('C1');
+
+    const created = events('WS').filter((event) => event.type === 'item_created');
+    const byId = Object.fromEntries(created.map((event) => [event.data.item.id, event.data.item]));
+    assert.equal(byId.C1.batch, '5');
+    assert.equal('batch' in byId.BEFORE, false);
+    const openEvent = events('WS').find((event) => event.type === 'batch_opened');
+    assert.deepEqual(openEvent.data.start, { weekly_pct: 40, context_pct: 12 });
+    assert.equal(openEvent.data.state_file, '/state/ESTADO.md');
+
+    const status = statusJson();
+    assert.equal(status.batch.id, '5');
+    assert.equal(status.batch.open, true);
+    assert.deepEqual(status.batch.items, ['C1']);
+    assert.equal(status.batch.can_close, false);
+    assert.deepEqual(status.batch.pending, ['C1']);
+
+    writeRuns('WS', [ended('C1')]);
+    const closed = ok(['batch', 'close', '--weekly-pct', '47']);
+    assert.match(closed.stdout, CLOSE_LINE);
+    assert.equal(closed.stdout.match(CLOSE_LINE)[1], '5');
+    assert.match(closed.stdout, /carried to the next batch: BEFORE/);
+
+    const closeEvent = events('WS').find((event) => event.type === 'batch_closed');
+    assert.deepEqual(closeEvent.data.carried, ['BEFORE']);
+    assert.equal(closeEvent.data.forced, false);
+    assert.deepEqual(usageLog().map((rec) => [rec.batch, rec.point, rec.weekly_pct]),
+      [['5', 'start', 40], ['5', 'end', 47]]);
+
+    const after = statusJson();
+    assert.equal(after.batch.open, false);
+    assert.deepEqual(after.batch.carried, ['BEFORE']);
+  });
+
+  it('refuses to close while an item of the batch has no verdict, and --force carries it', () => {
+    init('WS');
+    open('1');
+    addCard('C1');
+    const refused = ws(['batch', 'close', '--weekly-pct', '41']);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stdout, /batch 1 cannot close: without verdict: C1/);
+    assert.equal(events('WS').some((event) => event.type === 'batch_closed'), false);
+
+    const forced = ok(['batch', 'close', '--weekly-pct', '41', '--force']);
+    assert.match(forced.stdout, CLOSE_LINE);
+    const closeEvent = events('WS').find((event) => event.type === 'batch_closed');
+    assert.deepEqual(closeEvent.data.carried, ['C1']);
+    assert.equal(closeEvent.data.forced, true);
+
+    const next = open('2', ['--item', 'C1']);
+    assert.match(next.stdout, /adopted: C1/);
+    const second = events('WS').filter((event) => event.type === 'batch_opened')[1];
+    assert.deepEqual(second.data.items, ['C1']);
+    assert.deepEqual(statusJson().batch.items, ['C1']);
+  });
+
+  it('never refuses to close for items outside the batch or an inbox with untriaged messages', () => {
+    init('WS');
+    addCard('OUTSIDE');
+    const prompt = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1',
+      cwd: repoDir, prompt: 'a demand for later' });
+    const captured = runDelegate(['workstream', 'hook'], baseEnv, repoDir, prompt);
+    const messageId = captured.stdout.match(/captured as (m-[0-9a-f]{8})/)[1];
+    open('1');
+    const closed = ok(['batch', 'close', '--weekly-pct', '40']);
+    assert.match(closed.stdout, CLOSE_LINE);
+    const closeEvent = events('WS').find((event) => event.type === 'batch_closed');
+    assert.deepEqual(closeEvent.data.carried, ['OUTSIDE']);
+    assert.deepEqual(closeEvent.data.carried_messages, [messageId]);
+    open('2');
+    assert.deepEqual(statusJson().batch.items, ['OUTSIDE']);
+  });
+
+  it('shows an exceeded budget in status and next without blocking anything', () => {
+    init('WS');
+    open('1', ['--budget-weekly-pct', '5', '--budget-tokens', '1000', '--tokens', '200']);
+    ok(['batch', 'usage', '--weekly-pct', '48', '--tokens', '900']);
+    const status = statusJson();
+    assert.deepEqual(status.batch.spent, { tokens: 700, weekly_pct: 8 });
+    assert.deepEqual(status.batch.over_budget, ['weekly_pct']);
+    const text = ok(['status']).stdout;
+    assert.match(text, /batch 1 over budget: weekly_pct spent 8(\.0)? of 5/);
+    const next = ok(['next']).stdout;
+    assert.match(next, /batch 1 over budget/);
+    assert.deepEqual(JSON.parse(ok(['next', '--json']).stdout).batch.over_budget, ['weekly_pct']);
+    assert.match(ok(['batch', 'close', '--weekly-pct', '49']).stdout, CLOSE_LINE);
+  });
+
+  it('refuses a second open batch, a reused id, usage or close without one, and bad numbers', () => {
+    init('WS');
+    assert.equal(ws(['batch', 'close', '--weekly-pct', '1']).status, 2);
+    assert.equal(ws(['batch', 'usage', '--weekly-pct', '1']).status, 2);
+    assert.equal(ws(['batch', 'open', '1', '--state', 's', '--weekly-pct', '140']).status, 2);
+    assert.equal(ws(['batch', 'open', '1', '--state', 's', '--weekly-pct', '1',
+      '--budget-tokens', '0']).status, 2);
+    assert.equal(ws(['batch', 'open', '1', '--state', 's', '--weekly-pct', '1',
+      '--item', 'NOPE']).status, 2);
+    assert.equal(ws(['batch', 'open', 'bad id', '--state', 's', '--weekly-pct', '1']).status, 2);
+    open('1');
+    const again = ws(['batch', 'open', '2', '--state', 's', '--weekly-pct', '1']);
+    assert.equal(again.status, 2);
+    assert.match(again.stderr, /batch "1" is still open/);
+    assert.equal(ws(['batch', 'close', '9', '--weekly-pct', '1']).status, 2);
+    ok(['batch', 'close', '--weekly-pct', '41']);
+    assert.match(ws(['batch', 'open', '1', '--state', 's', '--weekly-pct', '1']).stderr,
+      /already used/);
+  });
+
+  it('leaves status and next of a workstream without batches as they were', () => {
+    init('WS');
+    addCard('C1');
+    assert.equal('batch' in statusJson(), false);
+    assert.equal('batch' in JSON.parse(ok(['next', '--json']).stdout), false);
+    assert.doesNotMatch(ok(['status']).stdout, /batch/);
+  });
+
+  it('asks gh for the package PR and refuses to close until it is open or merged', () => {
+    init('WS');
+    open('1', ['--package-branch', 'semana/pacote-1']);
+    const refused = ws(['batch', 'close', '--weekly-pct', '41']);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stdout, /package PR of semana\/pacote-1: no_pr/);
+    const asked = readFileSync(ghLog, 'utf8');
+    assert.match(asked, /semana\/pacote-1/);
+
+    const merged = JSON.stringify([pullRequest('MERGED')]);
+    const status = statusJson();
+    assert.equal(status.batch.package_pr.ci, 'no_pr');
+    const closed = ok(['batch', 'close', '--weekly-pct', '41'], { FAKE_GH_LIST_JSON: merged });
+    assert.match(closed.stdout, CLOSE_LINE);
+  });
+
+  it('counts an open package PR with failing checks as open', () => {
+    init('WS');
+    open('1', ['--package-branch', 'pkg']);
+    const failing = JSON.stringify([pullRequest('OPEN',
+      [{ status: 'COMPLETED', conclusion: 'FAILURE' }])]);
+    const status = JSON.parse(ok(['status', '--json'], { FAKE_GH_LIST_JSON: failing }).stdout);
+    assert.equal(status.batch.package_pr.ci, 'ci_failed');
+    assert.equal(status.batch.can_close, true);
+  });
+});
