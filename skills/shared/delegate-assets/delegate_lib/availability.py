@@ -14,6 +14,7 @@ from delegate_lib.failures import (
     claude_login, claude_login_help, claude_login_problem,
 )
 from delegate_lib.opencode_version import incompatible_message, opencode_version
+from delegate_lib.review_coverage import short_review_routes
 from delegate_lib.process import (
     duration_arg,
 )
@@ -474,6 +475,20 @@ def review_class_routes(review_routes, review_class, cheap):
     return routes
 
 
+def route_short_warnings(review_class, route, review_routes, cheap, avail):
+    """The short review route warnings of `route`, for a logic review only.
+
+    Each family's route ends with the cheap reviewer, the reserve `route`
+    prints apart. A mechanical review puts it first by design, and a fidelity
+    review takes no Claude reviewer at all, so neither gets the warning.
+    """
+    if review_class != "logic":
+        return []
+    per_family = {family: [*profiles, *([cheap] if cheap and cheap not in profiles else [])]
+                  for family, profiles in review_routes.items()}
+    return short_review_routes(route, [], lambda p: usable(p, avail), per_family=per_family)
+
+
 def cmd_route(a):
     avail = availability()
     peak = in_peak()
@@ -498,6 +513,7 @@ def cmd_route(a):
         reason = claude_login_problem(state, detail)
         if reason:
             warnings.append(claude_login_help(reason))
+    warnings += route_short_warnings(a.review_class, route, review_routes, cheap, avail)
     quota = quota_summary(avail)
     bad_names, bad_version = incompatible_profiles(avail)
     if a.json:
