@@ -63,7 +63,7 @@ Four roles, whatever model orchestrates the session:
 | `muse` | OpenCode, `opencode-go/muse-spark-1.3-contributor#high` (`meta`) | never by default; only when the user asks for it, with `--allow-muse`, after the warning |
 | `muse-review` | OpenCode, `opencode-go/muse-spark-1.3-contributor#xhigh` (`meta`) | never by default; only when the user asks for it, with `--allow-muse`, after the warning |
 | `codex` | Codex, `gpt-6.1-sol` (`openai`; override: `DELEGATE_CODEX_MODEL`) | implement or fix when Flash failed or cannot run |
-| `codex-review` | Codex, `gpt-6.1-sol` (`openai`), read-only sandbox | first default reviewer of `flash` and `agy` work |
+| `codex-review` | Codex, `gpt-6.1-sol` (`openai`), read-only sandbox | first default reviewer of `agy` work; third for `flash`, `hy4-flash` and `savant` work, after their OpenCode reviewers |
 | `agy` | Antigravity, `gemini-4-hydrogen-high` (`gemini`), Gemini quota | implement or fix when Flash and Codex cannot |
 | `agy-review` | Antigravity, `gemini-4-hydrogen-xhigh` (`gemini`), Gemini quota | default reviewer of `flash` and `codex` work |
 | `agy-argon` | Antigravity, `gemini-4-argon-high` (`gemini`), Argon quota | in no route: Antigravity no longer serves this model |

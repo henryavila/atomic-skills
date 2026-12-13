@@ -29,7 +29,7 @@ Run work on external executors with a user-confirmed model choice, a host-run ga
 | `tasks` | positional | optional | Task ids, a plan file, or a description of what to delegate. If omitted, the skill asks. |
 
 **Examples:**
-- `/atomic-skills:delegate T-12 T-13` — Show the batch table, wait for the yes, then run each card on Flash with a Codex review
+- `/atomic-skills:delegate T-12 T-13` — Show the batch table, wait for the yes, then run each card on Hy4 flash with a Flash review
 - `/atomic-skills:delegate "fix the review findings on the billing branch"` — Write a fix card, run it on the executor that wrote the code, gate and record
 
 ## Metadata
