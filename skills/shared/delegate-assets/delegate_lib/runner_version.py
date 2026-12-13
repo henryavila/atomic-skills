@@ -96,12 +96,26 @@ def _from_install(info):
         info["dirty"] = True
 
 
+def is_package_checkout():
+    """True when the runner runs from a git checkout of the package itself: the
+    repository's top level holds the runner at its source path. A copy the
+    installer wrote into an application's repository is inside git too, but
+    that commit is the application's, not the runner's (L4-REV F01)."""
+    top = git(str(ASSETS), "rev-parse", "--show-toplevel")
+    if not top:
+        return False
+    try:
+        return Path(top).joinpath(*SOURCE_PARTS).resolve() == ASSETS
+    except OSError:
+        return False
+
+
 def runner_info():
     """What the records say about the runner that wrote them; computed once per process."""
     global _INFO
     if _INFO is None:
         info = {"code": code_hash(), "path": str(ASSETS)}
-        if git(str(ASSETS), "rev-parse", "--show-toplevel"):
+        if is_package_checkout():
             _from_checkout(info)
         else:
             _from_install(info)

@@ -136,6 +136,25 @@ describe('delegate.py runner version and exception records', () => {
     assert.equal(hashOf(join(project, '.claude/atomic-skills/_assets')), hashOf(ASSETS));
   });
 
+  it('a copy installed inside an application repository is an install, not that repository\'s release (L4-REV F01)', () => {
+    const app = join(root, 'app');
+    initGitRepo(app);
+    const copy = join(app, '.claude/atomic-skills/_assets');
+    cpSync(join(ASSETS, 'delegate.py'), join(copy, 'delegate.py'));
+    cpSync(join(ASSETS, 'delegate_lib'), join(copy, 'delegate_lib'), {
+      recursive: true, filter: (src) => !src.includes('__pycache__'),
+    });
+    writeFileSync(join(app, '.gitignore'), '__pycache__/\n');
+    git(app, 'add', '-A');
+    git(app, 'commit', '-q', '-m', 'app with an installed runner');
+    git(app, 'tag', 'v42.0.0');
+    const info = runnerOf(copy);
+    assert.equal(info.source, 'installed');
+    assert.equal(info.release, null);
+    assert.notEqual(info.commit, git(app, 'rev-parse', 'HEAD'));
+    assert.match(warningOf(copy)[0], /not a published release/);
+  });
+
   it('an installed copy from a package without git (npm) is the published version', () => {
     const pkg = join(root, 'npm-package');
     mkdirSync(pkg, { recursive: true });
@@ -162,6 +181,61 @@ describe('delegate.py runner version and exception records', () => {
     assert.match(status.stdout, /^runner: main at [0-9a-f]{8} \(/m);
     const report = delegate(assets, ['report']);
     assert.match(report.stdout, /^- exception \| EX-1 \| no_runner \| .*: the session implemented the skill itself$/m);
+  });
+
+  // The same cases on the module itself (not a copy), so they run the file the
+  // coverage gate measures.
+  function inModule(code, env = {}) {
+    const res = spawnSync(PYTHON3, ['-B', '-c', `import sys, json
+sys.path.insert(0, sys.argv[1])
+from delegate_lib import runner_version as rv
+${code}`, ASSETS], { encoding: 'utf8',
+      env: { ...process.env, ATOMIC_SKILLS_HOME: home, DELEGATE_QUIET_UNRELEASED: '', ...env } });
+    assert.equal(res.status, 0, res.stderr);
+    return res.stdout.trim().split('\n');
+  }
+
+  it('the module reads an installed copy by its package root: none, npm, same code, moved on, dirty', () => {
+    const fromInstall = 'info = {"code": rv.code_hash(), "path": "x"}\nrv._from_install(info)\nprint(json.dumps(info))';
+    assert.deepEqual(JSON.parse(inModule(fromInstall)[0]),
+      { code: JSON.parse(inModule('print(json.dumps(rv.code_hash()))')[0]), path: 'x', source: 'installed', release: null });
+    const pkg = join(root, 'npm-package');
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ version: '2.9.0' }));
+    writeFileSync(join(home, 'package-root'), pkg);
+    assert.equal(JSON.parse(inModule(fromInstall)[0]).release, 'v2.9.0');
+    const dir = checkout('module-source', 'v9.9.9');
+    writeFileSync(join(home, 'package-root'), dir);
+    const same = JSON.parse(inModule(fromInstall)[0]);
+    assert.equal(same.commit, git(dir, 'rev-parse', 'HEAD'));
+    assert.equal(same.release, 'v9.9.9');
+    appendFileSync(join(dir, 'skills/shared/delegate-assets/delegate.py'), '\n# only a comment\n');
+    const dirty = JSON.parse(inModule(fromInstall)[0]);
+    assert.equal(dirty.dirty, true);
+    assert.equal(dirty.release, null);
+    appendFileSync(join(dir, 'skills/shared/delegate-assets/delegate.py'), 'X = 1\n');
+    assert.equal(JSON.parse(inModule(fromInstall)[0]).stale, true);
+  });
+
+  it('the module describes a release, a branch, a draft and a stale install, and warns only off a release', () => {
+    const lines = inModule(`for info in ({"release": "v1.0.0", "code": "c"},
+             {"branch": "main", "commit": "0123456789ab", "code": "c", "path": "p"},
+             {"source": "installed", "commit": None, "stale": True, "code": "c", "path": "p"},
+             {"branch": "b", "commit": "abc", "dirty": True, "code": "c", "path": "p"}):
+    print(rv.describe(info))
+rv._INFO = {"release": "v1.0.0", "code": "c"}
+print(rv.unreleased_warning())
+rv._INFO = {"branch": "main", "commit": "0123456789ab", "code": "c", "path": "p"}
+print(rv.unreleased_warning() is not None)
+print(rv.runner_info() == rv._INFO and rv.runner_info() is not rv._INFO)`);
+    assert.deepEqual(lines.slice(0, 4), [
+      'release v1.0.0 (c)',
+      'main at 01234567 (c, p)',
+      'installed at unknown commit, installed from a checkout that moved on (c, p)',
+      'b at abc, uncommitted changes (c, p)',
+    ]);
+    assert.deepEqual(lines.slice(4), ['None', 'True', 'True']);
+    assert.deepEqual(inModule('print(rv.unreleased_warning())', { DELEGATE_QUIET_UNRELEASED: '1' }), ['None']);
   });
 
   it('refuses an exception without a reason', () => {

@@ -255,6 +255,25 @@ print(json.dumps(out))
     });
   });
 
+  it('a flaky gate stays flaky, and the record names its worktree, after review-pending (L4-REV F05, F09)', () => {
+    const runs = join(root, 'gate-runs.txt');
+    const flaky = `n=$(cat ${runs} 2>/dev/null | wc -l); echo ran >> ${runs}; test "$n" -ge 1`;
+    const res = runDelegate(pipelineArgs(['--gate', flaky]),
+      steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, LIMIT, LIMIT]));
+    assert.equal(res.status, 1, res.stderr);
+    assert.equal(readLogRecords(atomicHome).at(-1).gate_flaky, true);
+    const done = runDelegate(['review-pending', '--id', 'P1', '--confirmed'], steps([OK]));
+    assert.equal(done.status, 0, done.stderr);
+    const recs = readLogRecords(atomicHome);
+    const pipeRec = recs.at(-1);
+    assert.equal(pipeRec.resumed_from, 'review_pending');
+    assert.equal(pipeRec.gate_flaky, true);
+    assert.equal(pipeRec.gate_first_run.exit, 1);
+    assert.equal(pipeRec.cwd, repoDir);
+    assert.equal(recs.filter((r) => r.kind === 'verdict').at(-1).gate_flaky, true);
+    assert.match(summary(), /^- gate flaky: failed with exit 1 /m);
+  });
+
   it('review-pending finishes the review, records it and removes the pending file', () => {
     leavePending();
     const before = readLogRecords(atomicHome).length;

@@ -43,7 +43,9 @@ def _busy_cwds(slots_locked=False):
 def _pipeline_cwds():
     """Absolute worktree of every pipeline running now; never fails."""
     try:
-        return [_absolute(m["cwd"]) for m in active_pipelines() if m.get("cwd")]
+        # A marker whose runner died says nothing about who wrote there (L4-REV F03).
+        return [_absolute(m["cwd"]) for m in active_pipelines()
+                if m.get("cwd") and not m.get("runner_gone")]
     except (OSError, ValueError, TypeError, AttributeError):
         return []
 

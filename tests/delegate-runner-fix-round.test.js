@@ -329,7 +329,7 @@ print(json.dumps({"outcome": c["outcome"], "final": c["final"], "open": len(c["o
       const rec = pipeRec();
       assert.equal(rec.fix_round.gate_flaky, false);
       assert.equal(rec.fix_round.gate_first_run.exit, 1);
-      assert.match(summary(), /^- gate after the fix failed twice on the same HEAD \(first exit 1, /m);
+      assert.match(summary(), /^- gate after the fix failed 2 times on the same HEAD \(first exit 1, /m);
       assert.equal(rec.outcome, 'gate_failed');
       assert.equal(rec.final, 'gate_failed');
       assert.equal(rec.failed_step, 'fix_gate');

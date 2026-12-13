@@ -282,6 +282,7 @@ def pending_summary(ctx, c):
             if ran:
                 lines.append(ran)
     lines.append(f"- gate (before the wait): `{ctx.p['gate']}` | exit {ctx.p['gate_exit']}")
+    lines += pending_gate_lines(ctx.p.get("gate_fields") or {})
     lines += fix_step_lines(ctx.fix, ctx.p["gate"])
     lines = [" ".join(str(line).splitlines()) for line in lines]
     fix_gate = (ctx.fix or {}).get("gate") or {}
@@ -296,6 +297,19 @@ def pending_summary(ctx, c):
     return summary_file
 
 
+def pending_gate_lines(fields):
+    """The summary lines of how the pipeline's gate ran, from its saved fields."""
+    lines = []
+    first = fields.get("gate_first_run") or {}
+    if fields.get("gate_flaky"):
+        lines.append(f"- gate flaky: failed with exit {first.get('exit')} (log: {first.get('log')}) and passed "
+                     f"on run {fields.get('gate_runs', 2)} on the same HEAD")
+    if fields.get("gate_script_changed"):
+        lines.append("- warning: a file the gate command names changed while it ran: "
+                     + ", ".join(fields["gate_script_changed"]))
+    return lines
+
+
 def pending_record(ctx, c, summary_file):
     """The pipeline record of a finished pending review."""
     outcome, findings = c["outcome"], c["counts"]
@@ -304,12 +318,12 @@ def pending_record(ctx, c, summary_file):
     else:
         failed_step = None if outcome == "reviewed" else "review"
     rec = {
-        "kind": "pipeline", "id": ctx.task_id, "project": ctx.project, "outcome": outcome,
-        "at": now().isoformat(timespec="seconds"),
+        "kind": "pipeline", "id": ctx.task_id, "project": ctx.project, "cwd": ctx.cwd,
+        "outcome": outcome, "at": now().isoformat(timespec="seconds"),
         "final": c["final"], "resumed_from": "review_pending",
         "executor_profile": ctx.p["executor_profile"], "reviewer_profile": ctx.reviewer_profile,
-        "gate_exit": ctx.p["gate_exit"], "auto_committed": ctx.p["auto_committed"],
-        "findings": findings, "findings_left": c["findings_left"],
+        "gate_exit": ctx.p["gate_exit"], **(ctx.p.get("gate_fields") or {}),
+        "auto_committed": ctx.p["auto_committed"], "findings": findings, "findings_left": c["findings_left"],
         "review_rounds": c["rounds"],
         "duration_s": round(time.monotonic() - ctx.t0), "base": ctx.base,
         "head": git(ctx.cwd, "rev-parse", "HEAD") or ctx.head,
@@ -405,7 +419,8 @@ def cmd_review_pending(a):
     if c["outcome"] != "review_pending":
         fix_gate = (ctx.fix or {}).get("gate") or {}
         seen = fix_gate or {"ran": True, "exit": p["gate_exit"], "timed_out": False}
+        gate_flaky = bool((p.get("gate_fields") or {}).get("gate_flaky") or fix_gate.get("flaky"))
         append(pipeline_verdict(VerdictInput(ctx.task_id, c, observed_gate(seen), ctx.reviewer_profile,
-                                             ctx.fix, p["host"])))
+                                             ctx.fix, p["host"], gate_flaky=gate_flaky)))
     append(rec)
     sys.exit(0 if c["outcome"] in ("reviewed", "fixed") else 3 if c["outcome"] == "paused" else 1)

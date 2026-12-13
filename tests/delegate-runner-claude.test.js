@@ -361,6 +361,18 @@ print(d.parse_reset("resets 5:10pm (Not/AZone)", at))
     assert.equal(rec.failure, 'none');
   });
 
+  it('an error result with errors[] keeps the message, so a limit there is a provider limit (L4-REV F07)', () => {
+    const range = commitFeature();
+    const out = JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true,
+      errors: ["You've hit your session limit · resets 5:10pm (America/Sao_Paulo)"], usage: { output_tokens: 0 } });
+    const res = runDelegate(reviewArgs(['--diff-range', range, '--allow-claude-review', '--author-family', 'deepseek']),
+      env({ FAKE_STDOUT: out, FAKE_LAST_MESSAGE: out }));
+    assert.equal(res.status, 1, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.failure, 'provider_limit');
+    assert.match(readFileSync(rec.last_message, 'utf8'), /hit your session limit/);
+  });
+
   it('output that is not the JSON result is kept as the answer, with no usage', () => {
     const range = commitFeature();
     const res = runDelegate(reviewArgs(['--diff-range', range, '--allow-claude-review', '--author-family', 'deepseek']),

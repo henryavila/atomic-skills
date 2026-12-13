@@ -10,14 +10,16 @@
   (default 2): the cost of parallel queues is in the orchestrator, who reads
   every result.
 """
+from contextlib import ExitStack, contextmanager
 import datetime as dt
+import fcntl
 import json
 import os
 import sys
 
 from delegate_lib.config import HOME, LOG
 from delegate_lib.core import now
-from delegate_lib.markers import active_pipelines, read_markers, tracked
+from delegate_lib.markers import PIPELINES, active_pipelines, read_markers, tracked
 from delegate_lib.slots import get_active_slots, get_max_slots
 
 WAITING = HOME / "delegate" / "waiting"
@@ -178,3 +180,18 @@ def limits_by_key(limits):
     return {f"{key[0]}/{key[1]}": {"cooling_until": value["until"].isoformat(timespec="seconds"),
                                    "reset_source": value["source"]}
             for key, value in limits.items()}
+
+
+@contextmanager
+def pipeline_marker(project, task_id, cwd):
+    """Check the orchestrator's pipeline cap and publish this pipeline's marker
+    under one lock, so two pipelines that start together cannot both pass the
+    check (L4-REV F02); the marker stays for the length of the block."""
+    lock_path = PIPELINES.parent / "pipelines.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        with open(lock_path, "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            key = check_pipeline_limit(project, task_id)
+            stack.enter_context(tracked(PIPELINES, project, task_id, cwd=cwd, orchestrator=key))
+        yield key

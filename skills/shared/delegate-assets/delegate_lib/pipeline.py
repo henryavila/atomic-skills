@@ -21,7 +21,7 @@ from delegate_lib.fix_round import (
     StepRequest, runner_commit, scope_error,
 )
 from delegate_lib.gate_host import (
-    DEFAULT_GATE_RETRIES, GateSpec, run_host_gate,
+    DEFAULT_GATE_RETRIES, GateSpec, gate_record_fields, run_host_gate,
 )
 from delegate_lib.local_run import (
     execute_run,
@@ -435,6 +435,9 @@ def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
         "idle_timeout": st.a.idle_timeout, "attempts": len(st.attempts),
         "gate": st.a.gate, "gate_exit": st.gate_exit, "auto_committed": st.auto_committed,
         "gate_timeout": st.a.gate_timeout, "gate_retries": gate_retries(st.a),
+        # How the gate ran (flaky, script hash, wait): the finished review's
+        # record and verdict say it too (L4-REV F05).
+        "gate_fields": gate_record_fields(st.gate_result),
         # What the one fix round needs when the finished review has a major.
         "card": st.a.card, "route": st.route, "executor_timeout": st.a.timeout,
         "diff_exclude": st.a.diff_exclude,

@@ -152,26 +152,37 @@ def changed_files(before, after):
     return sorted(n for n in names if before["files"].get(n) != after["files"].get(n))
 
 
-def _repeat(spec, result, head):
-    """Run a failed gate once more on the same HEAD and fold the two runs into `result`."""
+def _keep_first_run(spec, result):
+    """Move the first run's log aside and note how that run ended."""
     first_log = Path(spec.log).with_name(Path(spec.log).stem + ".first.log")
     try:
         Path(spec.log).replace(first_log)
     except OSError:
         first_log = Path(spec.log)
-    first = {"exit": result["exit"], "duration_s": result["duration_s"], "log": str(first_log)}
+    result["first_run"] = {"exit": result["exit"], "duration_s": result["duration_s"],
+                           "log": str(first_log)}
+
+
+def _repeat(spec, result, head):
+    """Run a failed gate once more on the same HEAD and fold the run into
+    `result`; return False when it could not run (HEAD moved)."""
+    if "first_run" not in result:
+        _keep_first_run(spec, result)
     waited, busy = wait_for_quiet(spec.marker)
-    first["load_wait_before_repeat_s"] = waited
+    result["first_run"]["load_wait_before_repeat_s"] = (
+        result["first_run"].get("load_wait_before_repeat_s", 0) + waited)
     if busy:
-        first["busy_before_repeat"] = busy
+        result["first_run"]["busy_before_repeat"] = busy
     if git(spec.cwd, "rev-parse", "HEAD") != head:
         result["repeat_skipped"] = "HEAD moved after the first run"
-        return
+        return False
+    check_paused()
     again: dict = {}
     run_gate(spec, again)
     result.update(exit=again["exit"], timed_out=again["timed_out"], log=again["log"],
                   duration_s=result["duration_s"] + again["duration_s"],
-                  repeated=True, first_run=first, flaky=not gate_failed(again))
+                  repeated=True, repeats=result.get("repeats", 0) + 1, flaky=not gate_failed(again))
+    return True
 
 
 def run_host_gate(spec, result, retries=DEFAULT_GATE_RETRIES):
@@ -183,12 +194,15 @@ def run_host_gate(spec, result, retries=DEFAULT_GATE_RETRIES):
     before = gate_fingerprint(spec.command, spec.cwd)
     waited, busy = wait_for_quiet(spec.marker)
     head = git(spec.cwd, "rev-parse", "HEAD")
+    # A pause that came during the wait stops the gate before it runs (L4-REV F08).
+    check_paused()
     run_gate(spec, result)
     result["load_wait_s"] = waited
     if busy:
         result["busy_at_start"] = busy
-    if gate_failed(result) and not result["timed_out"] and retries > 0:
-        _repeat(spec, result, head)
+    left = retries
+    while gate_failed(result) and not result["timed_out"] and left > 0 and _repeat(spec, result, head):
+        left -= 1
     result["script"] = before
     changed = changed_files(before, gate_fingerprint(spec.command, spec.cwd))
     if changed:
@@ -206,11 +220,12 @@ def gate_note_lines(result, prefix="gate"):
     if result.get("busy_at_start"):
         lines.append(f"- warning: {prefix} started on a busy machine after the wait: {result['busy_at_start']}")
     first = result.get("first_run")
+    runs = result.get("repeats", 0) + 1
     if result.get("flaky"):
         lines.append(f"- {prefix} flaky: failed with exit {first['exit']} (log: {first['log']}) and passed "
-                     "when run again on the same HEAD; the work passed, the first failure came from the machine")
+                     f"on run {runs} on the same HEAD; the work passed, the first failure came from the machine")
     elif result.get("repeated"):
-        lines.append(f"- {prefix} failed twice on the same HEAD (first exit {first['exit']}, "
+        lines.append(f"- {prefix} failed {runs} times on the same HEAD (first exit {first['exit']}, "
                      f"log: {first['log']})")
     if result.get("repeat_skipped"):
         lines.append(f"- {prefix} not run again: {result['repeat_skipped']}")
@@ -233,4 +248,5 @@ def gate_record_fields(result, prefix="gate"):
     if result.get("repeated"):
         fields[f"{prefix}_flaky"] = bool(result.get("flaky"))
         fields[f"{prefix}_first_run"] = result["first_run"]
+        fields[f"{prefix}_runs"] = result.get("repeats", 0) + 1
     return fields

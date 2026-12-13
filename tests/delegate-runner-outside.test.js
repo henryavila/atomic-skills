@@ -169,6 +169,23 @@ describe('delegate.py work outside the executor worktree', () => {
     assert.equal('outside_cwd' in rec, false, JSON.stringify(rec.outside_cwd));
   });
 
+  it('a dead pipeline marker does not hide a write into its worktree (L4-REV F03)', () => {
+    const pipelinesDir = join(atomicHome, 'delegate', 'pipelines');
+    mkdirSync(pipelinesDir, { recursive: true });
+    writeFileSync(join(pipelinesDir, 'repo__P-DEAD.json'), JSON.stringify({
+      id: 'P-DEAD', project: 'repo', cwd: linkedDir, started: '2026-12-12T10:00:00+00:00',
+      runner_pid: 999999, runner_start: 'darwin:1:1',
+    }));
+    const res = runDelegate(runArgs('OUT12', repoDir), {
+      ...baseEnv,
+      FAKE_GIT_CMDS: JSON.stringify([['-C', linkedDir, 'commit', '--allow-empty', '-m', 'outside write']]),
+    });
+    assert.equal(res.status, 1, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.failure, 'wrote_outside_cwd');
+    assert.deepEqual(rec.outside_cwd.branches_moved, ['feat/cwd']);
+  });
+
   it('a pipeline whose record was written during the run is not counted; an older one is', () => {
     const logFile = join(atomicHome, 'delegate', 'runs.jsonl');
     mkdirSync(join(atomicHome, 'delegate'), { recursive: true });

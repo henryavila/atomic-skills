@@ -191,6 +191,24 @@ describe('delegate.py pipeline from a workstream card', () => {
     })).filter((entry) => entry.event.type === 'run_outcome');
   }
 
+  it('a card refused by the pipeline cap leaves no run behind (L4-REV F06)', () => {
+    init();
+    addCard('C1', 'feat/c1', join(root, 'wt-c1'));
+    approve();
+    const pipelines = join(atomicHome, 'delegate', 'pipelines');
+    mkdirSync(pipelines, { recursive: true });
+    writeFileSync(join(pipelines, 'other__P-OTHER.json'), JSON.stringify({
+      id: 'P-OTHER', project: 'other', cwd: join(root, 'elsewhere'), orchestrator: 'ws-test' }));
+    const res = pipeline(['--workstream', 'WS', '--item', 'C1', '--confirmed', '--out', join(root, 'out-cap')],
+      { ...steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]), DELEGATE_MAX_PIPELINES: '1',
+        DELEGATE_ORCHESTRATOR: 'ws-test' });
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /pipelines of this orchestrator \(ws-test\) are running: P-OTHER/);
+    assert.deepEqual(readRuns(), []);
+    // The card is not left interrupted by a run that never started.
+    assert.doesNotMatch(JSON.stringify(statusJson()), /interrupted/);
+  });
+
   it('runs the card from the item, appends the run events and commits one run_outcome', () => {
     init();
     addCard('C1', 'feat/c1', join(root, 'wt-c1'));

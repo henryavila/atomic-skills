@@ -174,6 +174,32 @@ describe('delegate.py queues, long limits and the pipeline cap', () => {
     assert.equal(existsSync(join(delegateDir, 'runs.jsonl')), false);
   });
 
+  it('pipelines that start together cannot pass the cap together (L4-REV F02)', async () => {
+    const script = `
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from delegate_lib.queues import pipeline_marker
+start = float(sys.argv[3])
+while time.time() < start:
+    time.sleep(0.005)
+with pipeline_marker("repo", sys.argv[2], "/tmp/x"):
+    print("in", flush=True)
+    time.sleep(1.5)
+`;
+    const start = String(Date.now() / 1000 + 1.0);
+    const children = ['A', 'B', 'C', 'D'].map((id) => new Promise((resolve) => {
+      const child = spawn(PYTHON3, ['-B', '-c', script, ASSETS, id, start], {
+        env: { ...process.env, ATOMIC_SKILLS_HOME: atomicHome, DELEGATE_MAX_PIPELINES: '2' },
+      });
+      let out = '';
+      child.stdout.on('data', (chunk) => { out += chunk; });
+      child.on('close', (code) => resolve({ code, out }));
+    }));
+    const results = await Promise.all(children);
+    assert.equal(results.filter((r) => r.out.includes('in')).length, 2, JSON.stringify(results));
+    assert.equal(results.filter((r) => r.code !== 0).length, 2);
+  });
+
   it('runs it under a higher cap or for another orchestrator', () => {
     pipelineMarkers(['P1', 'P2']);
     const higher = pipeline({ DELEGATE_MAX_PIPELINES: '3' });

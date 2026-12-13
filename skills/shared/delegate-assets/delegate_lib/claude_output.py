@@ -44,6 +44,17 @@ def split_claude_output(stdout_path, last_msg_path):
     if not isinstance(data, dict) or data.get("type") != "result":
         Path(last_msg_path).write_text(raw)
         return None
-    result = data.get("result")
-    Path(last_msg_path).write_text(result if isinstance(result, str) else "")
+    Path(last_msg_path).write_text(answer_text(data))
     return usage_fields(data)
+
+
+def answer_text(data):
+    """The answer of a JSON result: `result`, or the `errors` of an error result
+    (a limit message can come there, and the runner must still read it: L4-REV F07)."""
+    result = data.get("result")
+    if isinstance(result, str) and result:
+        return result
+    errors = data.get("errors")
+    if isinstance(errors, list):
+        return "\n".join(str(e.get("message", e) if isinstance(e, dict) else e) for e in errors)
+    return result if isinstance(result, str) else ""

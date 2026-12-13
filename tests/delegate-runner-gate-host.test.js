@@ -86,7 +86,7 @@ describe('delegate.py host gate: quiet wait, repeat and script hash', () => {
     assert.match(rec.gate_first_run.log, /G1\.gate\.first\.log$/);
     assert.equal(verdict().gate_flaky, true);
     assert.equal(verdict().gate_host, 'pass');
-    assert.match(summary(), /^- gate flaky: failed with exit 1 \(log: .*\) and passed when run again on the same HEAD/m);
+    assert.match(summary(), /^- gate flaky: failed with exit 1 \(log: .*\) and passed on run 2 on the same HEAD/m);
   });
 
   it('a gate that fails twice ends gate_failed and is not flaky', () => {
@@ -99,7 +99,47 @@ describe('delegate.py host gate: quiet wait, repeat and script hash', () => {
     assert.equal(rec.gate_flaky, false);
     assert.equal(rec.gate_first_run.exit, 3);
     assert.equal(verdict().gate_flaky, undefined);
-    assert.match(summary(), /^- gate failed twice on the same HEAD \(first exit 3, /m);
+    assert.match(summary(), /^- gate failed 2 times on the same HEAD \(first exit 3, /m);
+  });
+
+  it('--gate-retries 2 runs a failed gate up to three times (L4-REV F04)', () => {
+    const third = `n=$(cat ${gateRuns} 2>/dev/null | wc -l); echo ran >> ${gateRuns}; test "$n" -ge 2`;
+    const res = run(third, ['--gate-retries', '2']);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(gateCount(), 3);
+    const rec = pipeRec();
+    assert.equal(rec.gate_flaky, true);
+    assert.equal(rec.gate_runs, 3);
+    assert.equal(rec.gate_first_run.exit, 1);
+    assert.match(summary(), /passed on run 3 on the same HEAD/);
+  });
+
+  it('a pause that comes during the last wait stops the gate before it runs (L4-REV F08)', () => {
+    const marker = join(root, 'gate-ran');
+    const out = execFileSync(PYTHON3, ['-c', `
+import sys, pathlib
+sys.path.insert(0, sys.argv[1])
+from delegate_lib import gate_host, slots
+from delegate_lib.config import HOME
+calls = []
+def busy(marker):
+    calls.append(1)
+    return "busy" if len(calls) == 1 else None
+def sleep(_):
+    (HOME / "delegate").mkdir(parents=True, exist_ok=True)
+    (HOME / "delegate" / "PAUSED").touch()
+gate_host.machine_busy = busy
+gate_host.time.sleep = sleep
+spec = gate_host.GateSpec("touch " + sys.argv[2], sys.argv[3], 60, pathlib.Path(sys.argv[3]) / "g.log")
+try:
+    gate_host.run_host_gate(spec, {})
+    print("ran")
+except slots.PausedError:
+    print("paused")
+`, ASSETS, marker, root], { encoding: 'utf8', env: { ...process.env, ATOMIC_SKILLS_HOME: atomicHome,
+      DELEGATE_GATE_QUIET_WAIT_S: '30' } });
+    assert.equal(out.trim(), 'paused');
+    assert.equal(existsSync(marker), false);
   });
 
   it('--gate-retries 0 runs a failed gate once', () => {
