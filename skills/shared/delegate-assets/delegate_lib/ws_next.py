@@ -22,6 +22,7 @@ CARD_ACTION_TEXT = {
 ADVANCE_STATES = frozenset(CARD_ACTION_TEXT) | frozenset({"passed", "integrated"})
 MERGE_ON_GREEN = "merge_on_green_ci"
 REMOVE_INTEGRATED = "remove_integrated_worktree"
+ALL_CLOSED = "all items closed: run workstream close"
 
 
 def policy(definition):
@@ -201,17 +202,22 @@ def _draft_action(item):
             "command": "python3 %s workstream card %s --card PATH" % (delegate_path(), item_id)}
 
 
-def _parallel_candidates(items, states, definition, ws_id, approval):
-    """The actions after the first one, and the approval the ready cards still need."""
+def _parallel_candidates(pool, states, definition, ws_id, approval):
+    """The actions after the first one, and the approval the ready cards still need.
+
+    `pool` is `(items, inside)`: the slots and the file collisions count every
+    item, and only the `inside` ones become actions.
+    """
+    items, inside = pool
     slots = free_slots(definition, items, states)
     file_blocked = {entry["item"] for entry in blocked_cards(items, states)}
-    ready = [item for item in items
+    ready = [item for item in inside
              if not (states.get(item.get("id")) or {}).get("blocked")
              and (states.get(item.get("id")) or {}).get("state") == "written"
              and item.get("id") not in file_blocked]
     uncovered = [item for item in ready if not covers(item, approval)]
     actions = []
-    for item in items:
+    for item in inside:
         info = states.get(item.get("id")) or {}
         if info.get("blocked"):
             continue
@@ -250,7 +256,7 @@ def _idle_reason(items, states, operator):
     open_ids = [item.get("id") for item in items
                 if (states.get(item.get("id")) or {}).get("state") not in CLOSED_STATES]
     if not open_ids:
-        return "all items closed: run workstream close"
+        return ALL_CLOSED
     active = [value for value in open_ids
               if (states.get(value) or {}).get("state") in ACTIVE_RUN_STATES]
     if active:
@@ -263,24 +269,49 @@ def _idle_reason(items, states, operator):
     return "no action for the agent: " + ", ".join(open_ids)
 
 
-def next_result(definition, items, states, ctx):
-    """The fixed-order answer of `workstream next`."""
-    delegate = delegate_path()
-    ws_id = ctx["ws_id"]
-    triage_ids = _oldest_ids(ctx["events"], items, ctx["inbox"], states)
+def _first_action(definition, inside, states, ctx):
+    """Loose ends, then triage, then a card to advance; only the first two when unscoped."""
+    if ctx.get("scope") is None:
+        action = _loose_action(ctx.get("loose_ends") or [])
+        if action is not None:
+            return action
+        triage_ids = _oldest_ids(ctx["events"], inside, ctx["inbox"], states)
+        if triage_ids:
+            return _triage_action(triage_ids)
+    return _first_advance(inside, states, definition, delegate_path(), ctx["ws_id"])
+
+
+def _answer(definition, pool, states, ctx):
+    items, inside = pool
     approval = latest_approval(ctx["events"])
-    parallel, approve = _parallel_candidates(
-        items, states, definition, ws_id, approval)
-    action = _loose_action(ctx.get("loose_ends") or [])
-    if action is None:
-        action = _triage_action(triage_ids) if triage_ids else _first_advance(
-            items, states, definition, delegate, ws_id)
+    parallel, approve = _parallel_candidates(pool, states, definition, ctx["ws_id"], approval)
+    action = _first_action(definition, inside, states, ctx)
     if action is None and approve:
         action = approve
     elif action is None and parallel:
         action = parallel.pop(0)
     operator = _operator_entries(items, states)
-    idle = None if action is not None else _idle_reason(items, states, operator)
+    idle = None if action is not None else _idle_reason(inside, states, operator)
     return {"action": action, "parallel": parallel,
             "blocked": blocked_cards(items, states),
             "operator": operator, "idle": idle}
+
+
+def next_result(definition, items, states, ctx):
+    """The fixed-order answer of `workstream next`.
+
+    With `ctx["scope"]` (the item ids of the open batch) the action and the
+    parallel cards come only from those items; what the whole workstream would
+    recommend for an item outside it is listed under `outside`, as information.
+    """
+    full = _answer(definition, (items, items), states, ctx)
+    scope = ctx.get("scope")
+    if scope is None:
+        return full
+    inside = [item for item in items if item.get("id") in scope]
+    result = _answer(definition, (items, inside), states, ctx)
+    if result["idle"] == ALL_CLOSED:
+        result["idle"] = "all items of the batch closed: run workstream batch close"
+    result["outside"] = [entry for entry in [full["action"]] + full["parallel"]
+                         if entry is not None and entry.get("item") not in scope]
+    return result

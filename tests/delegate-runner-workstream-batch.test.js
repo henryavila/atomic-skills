@@ -469,6 +469,29 @@ describe('delegate.py workstream batch (leva)', () => {
     assert.deepEqual(status.batch.over_budget, ['tokens']);
   });
 
+  it('next with an open batch acts only inside it and lists the rest as outside', () => {
+    init('WS');
+    addCard('OUTSIDE');
+    open('1');
+    addCard('INSIDE');
+    const next = JSON.parse(ok(['next', '--json']).stdout);
+    assert.equal(next.action.item, 'INSIDE');
+    assert.equal(next.parallel.some((entry) => entry.item === 'OUTSIDE'), false);
+    assert.ok(next.outside.some((entry) => entry.item === 'OUTSIDE'));
+    assert.match(ok(['next']).stdout, /outside the batch \(information, not an action\):\n {2}\S+ OUTSIDE: /);
+  });
+
+  it('next with an open batch whose items all closed points at batch close', () => {
+    init('WS');
+    addCard('OUTSIDE');
+    open('1');
+    addCard('C1');
+    ok(['drop', 'C1', '--reason', 'not needed']);
+    const next = JSON.parse(ok(['next', '--json']).stdout);
+    assert.equal(next.action, null);
+    assert.match(next.idle, /run workstream batch close/);
+  });
+
   it('close of a batch without a package branch says the PR was not checked', () => {
     init('WS');
     open('1');

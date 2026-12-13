@@ -126,4 +126,10 @@ def render_next_text(result):
     if not operator:
         lines.append("  none")
     lines.append("idle: %s" % (result.get("idle") or "-"))
+    if "outside" in result:
+        lines.append("outside the batch (information, not an action):")
+        lines.extend("  %s %s: %s" % (entry.get("kind"), entry.get("item"), entry.get("text"))
+                     for entry in result["outside"])
+        if not result["outside"]:
+            lines.append("  none")
     return "\n".join(lines)

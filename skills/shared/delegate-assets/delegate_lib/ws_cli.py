@@ -12,7 +12,7 @@ from delegate_lib.ws_approval import (
     approval_profiles, latest_approval, message_sha256, message_text,
 )
 from delegate_lib.ws_advance import advance_card, advance_step
-from delegate_lib.ws_batch import batch_value, open_batch, summary_lines
+from delegate_lib.ws_batch import batch_value, members, open_batch, summary_lines
 from delegate_lib.ws_items import ITEM_ID_RE, build_item, fold_events, item_problems
 from delegate_lib.ws_loose import loose_ends
 from delegate_lib.ws_next import next_result
@@ -194,11 +194,13 @@ def current_loose_ends(events):
 def next_payload(slug, ws_id, loaded, states):
     """The `next` answer, for the command and for a refusal that prints it."""
     events, definition, items = loaded
+    batch = open_batch(events)
     return next_result(definition, items, states, {
         "ws_id": ws_id,
         "events": events,
         "inbox": read_inbox(slug, ws_id),
         "loose_ends": current_loose_ends(events),
+        "scope": None if batch is None else [item.get("id") for item in members(batch, items)],
     })
 
 
