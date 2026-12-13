@@ -13,13 +13,19 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { initGitRepo, runDelegate } from './helpers/delegate-runner-kit.js';
+import { initGitRepo, runDelegate, runDelegateAsync } from './helpers/delegate-runner-kit.js';
 
 const GH_SCRIPT = `#!/usr/bin/env node
 const fs = require('fs');
 const args = process.argv.slice(2);
 if (process.env.FAKE_GH_LOG) fs.appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify(args) + '\\n');
 if (args.slice(0, 2).join(' ') === 'pr list') {
+  const pause = process.env.FAKE_GH_PAUSE;
+  if (pause) {
+    fs.writeFileSync(pause + '.ready', '');
+    const tick = new Int32Array(new SharedArrayBuffer(4));
+    while (!fs.existsSync(pause + '.release')) Atomics.wait(tick, 0, 0, 10);
+  }
   process.stdout.write((process.env.FAKE_GH_LIST_JSON || '[]') + '\\n');
   process.exit(0);
 }
@@ -382,5 +388,93 @@ describe('delegate.py workstream batch (leva)', () => {
     assert.match(out, /^open workstreams: WS1, WS2$/m);
     assert.match(out, /^WS1: leva 7 open; living state: \/state\/WS1\.md; resume with \/leva \(atomic-skills:batch\)$/m);
     assert.doesNotMatch(out, /^WS2: /m);
+  });
+
+  it('close reads the events again after gh, so an item added meanwhile blocks it', async () => {
+    init('WS');
+    open('1', ['--package-branch', 'pkg']);
+    const pause = join(root, 'gh-pause');
+    const close = runDelegateAsync(['workstream', 'batch', 'close', '--weekly-pct', '41'],
+      { ...baseEnv, FAKE_GH_PAUSE: pause,
+        FAKE_GH_LIST_JSON: JSON.stringify([pullRequest('MERGED')]) }, repoDir);
+    try {
+      const deadline = Date.now() + 20000;
+      while (!existsSync(`${pause}.ready`)) {
+        assert.ok(Date.now() < deadline, 'gh was never asked');
+        await new Promise((next) => setImmediate(next));
+      }
+      addCard('C1');
+    } finally {
+      writeFileSync(`${pause}.release`, '');
+    }
+    const res = await close.done;
+    assert.equal(res.status, 1, res.stdout + res.stderr);
+    assert.match(res.stdout, /batch 1 cannot close: without verdict: C1/);
+    assert.equal(events('WS').some((event) => event.type === 'batch_closed'), false);
+  });
+
+  it('an unreadable event file keeps the batch open, even forced, and Stop never says FECHADA', () => {
+    init('WS');
+    open('1');
+    addCard('C1');
+    writeRuns('WS', [ended('C1')]);
+    const folder = join(repoDir, '.atomic-skills', 'workstreams', 'WS', 'events');
+    const created = readdirSync(folder).sort()
+      .find((name) => readFileSync(join(folder, name), 'utf8').includes('item_created'));
+    writeFileSync(join(folder, created), '{');
+    const notice = stop();
+    assert.doesNotMatch(notice.systemMessage, /FECHADA/);
+    assert.match(notice.systemMessage, /unreadable events: /);
+    for (const extra of [[], ['--force']]) {
+      const refused = ws(['batch', 'close', '--weekly-pct', '41', ...extra]);
+      assert.equal(refused.status, 1);
+      assert.match(refused.stdout, /batch 1 cannot close: unreadable events: /);
+    }
+    assert.equal(statusJson().batch.can_close, false);
+  });
+
+  it('a dropped card whose run is still alive keeps the batch from closing', () => {
+    init('WS');
+    open('1');
+    addCard('C1');
+    writeRuns('WS', [{ event: 'run_started', item: 'C1', machine: 'another-machine',
+      at: '2026-01-01T00:00:02+00:00' }]);
+    ok(['drop', 'C1', '--reason', 'cancel this card']);
+    assert.deepEqual(statusJson().batch.running, ['C1']);
+    assert.equal(stop(), null);
+    const refused = ws(['batch', 'close', '--weekly-pct', '41']);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stdout, /running: C1/);
+  });
+
+  it('carries an outside card whose run failed', () => {
+    init('WS');
+    addCard('OUTSIDE');
+    writeRuns('WS', [{ ...ended('OUTSIDE'), outcome: 'executor_failed' }]);
+    open('1');
+    ok(['batch', 'close', '--weekly-pct', '41']);
+    const closeEvent = events('WS').find((event) => event.type === 'batch_closed');
+    assert.deepEqual(closeEvent.data.carried, ['OUTSIDE']);
+    open('2');
+    assert.deepEqual(statusJson().batch.items, ['OUTSIDE']);
+  });
+
+  it('keeps each budget dimension from its latest reading', () => {
+    init('WS');
+    open('1', ['--budget-tokens', '1000', '--tokens', '0']);
+    ok(['batch', 'usage', '--tokens', '1200']);
+    ok(['batch', 'usage', '--weekly-pct', '41']);
+    const status = statusJson();
+    assert.deepEqual(status.batch.spent, { tokens: 1200, weekly_pct: 1 });
+    assert.deepEqual(status.batch.over_budget, ['tokens']);
+  });
+
+  it('close of a batch without a package branch says the PR was not checked', () => {
+    init('WS');
+    open('1');
+    const closed = ok(['batch', 'close', '--weekly-pct', '41']);
+    assert.match(closed.stdout,
+      /package PR not checked: batch 1 was opened without --package-branch/);
+    assert.match(closed.stdout, CLOSE_LINE);
   });
 });

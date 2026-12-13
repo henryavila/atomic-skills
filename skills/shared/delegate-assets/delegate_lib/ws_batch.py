@@ -17,8 +17,8 @@ from typing import Any, Dict, List, Optional
 from delegate_lib.core import now
 from delegate_lib.ws_pr import pull_request_fact
 from delegate_lib.ws_state import (
-    ACTIVE_RUN_STATES, CLOSED_STATES, committed_state, event_data, has_item_event,
-    last_run, run_state,
+    ACTIVE_RUN_STATES, CLOSED_CARD_STATES, CLOSED_STATES, committed_state, event_data,
+    has_item_event, last_run, run_state,
 )
 from delegate_lib.ws_store import local_folder, read_runs, workstream_folder
 
@@ -27,6 +27,7 @@ PR_CACHE = "batch-pr.json"
 CLOSE_MESSAGE = "LEVA %s FECHADA. Agora: /clear"
 POINT_KEYS = ("weekly_pct", "context_pct", "context_tokens", "tokens")
 BUDGET_KEYS = ("tokens", "weekly_pct")
+TERMINAL_STATES = CLOSED_STATES | CLOSED_CARD_STATES
 
 
 def _point(data, name, at):
@@ -85,29 +86,37 @@ def item_fact(item, events, runs, folder):
     """`verdict`, `running` or `pending` for one item, from local facts only.
 
     A card has its verdict when its last run ended (any outcome) or it was
-    dropped; any other item when its committed state is closed.
+    dropped; any other item when its committed state is closed. A run still
+    alive wins over a drop: dropping a card does not stop its process.
     """
     item_id = item.get("id")
     if item.get("type") != "card":
         return "verdict" if committed_state(item, events, folder) in CLOSED_STATES else "pending"
+    last = last_run(runs, item_id)
+    alive = last is not None and last.get("event") == "run_started" \
+        and run_state(last) in ACTIVE_RUN_STATES
+    if alive:
+        return "running"
     if has_item_event(events, "item_dropped", item_id):
         return "verdict"
-    last = last_run(runs, item_id)
-    if last is None:
+    if last is None or last.get("event") == "run_started":
         return "pending"
-    if last.get("event") == "run_started":
-        return "running" if run_state(last) in ACTIVE_RUN_STATES else "pending"
     return "verdict"
 
 
 def spent(batch):
-    """What the batch spent between its start and its latest recorded point."""
-    points = batch["points"]
-    start, latest = points[0], points[-1]
-    if latest is start:
-        return {}
-    return {key: round(latest[key] - start[key], 4) for key in BUDGET_KEYS
-            if start.get(key) is not None and latest.get(key) is not None}
+    """What the batch spent, per dimension, up to the latest point that read it.
+
+    A point may carry only some numbers (a usage reading with just the weekly
+    percent); each dimension keeps its own latest reading.
+    """
+    start = batch["points"][0]
+    used = {}
+    for key in BUDGET_KEYS:
+        later = [point[key] for point in batch["points"][1:] if point.get(key) is not None]
+        if start.get(key) is not None and later:
+            used[key] = round(later[-1] - start[key], 4)
+    return used
 
 
 def over_budget(batch):
@@ -127,12 +136,14 @@ def _pr_reason(batch, pr_fact):
     return "package PR of %s: %s" % (branch, ci or "not read yet")
 
 
-def batch_check(batch, loaded, pr_fact=None, background=None):
+def batch_check(batch, loaded, pr_fact=None, background=None, unreadable=None):
     """Whether the batch can close, and why not.
 
     `loaded` is `(items, events, runs, folder)`. `background` is the list of
     background tasks and session crons the `Stop` payload names; a command
-    passes None because it cannot see them.
+    passes None because it cannot see them. `unreadable` names the event files
+    `read_events` skipped: an item they hold is invisible, so the batch cannot
+    be judged and never closes while there is one.
     """
     items, events, runs, folder = loaded
     batch_items = members(batch, items)
@@ -141,6 +152,8 @@ def batch_check(batch, loaded, pr_fact=None, background=None):
     running = [item.get("id") for item in items if item.get("type") == "card"
                and item_fact(item, events, runs, folder) == "running"]
     reasons = []
+    if unreadable:
+        reasons.append("unreadable events: " + ", ".join(unreadable))
     if pending:
         reasons.append("without verdict: " + ", ".join(pending))
     if running:
@@ -161,14 +174,27 @@ def batch_check(batch, loaded, pr_fact=None, background=None):
     }
 
 
-def carried_items(batch, loaded, include_members=False):
-    """Open items the next batch adopts: outside this batch, or its own when forced."""
+def carried_items(batch, loaded, states, include_members=False):
+    """Open items the next batch adopts: outside this batch, or its own when forced.
+
+    An item outside the batch is carried until its computed state (`states`, as
+    `compute_states` gives it) is terminal: a card that ran and failed is still
+    open work. Its own items are carried only when forced, while they lack a
+    verdict.
+    """
     items, events, runs, folder = loaded
     own = {item.get("id") for item in members(batch, items)}
-    return [item.get("id") for item in items
-            if item.get("type") != "inbox"
-            and (include_members or item.get("id") not in own)
-            and item_fact(item, events, runs, folder) != "verdict"]
+    carried = []
+    for item in items:
+        item_id = item.get("id")
+        if item.get("type") == "inbox":
+            continue
+        if item_id in own:
+            if include_members and item_fact(item, events, runs, folder) != "verdict":
+                carried.append(item_id)
+        elif (states.get(item_id) or {}).get("state") not in TERMINAL_STATES:
+            carried.append(item_id)
+    return carried
 
 
 def summary(batch, check):
@@ -245,17 +271,19 @@ def refresh_pr_fact(slug, ws_id, home, batch):
     return fact
 
 
-def batch_value(target, events, items, refresh=False):
+def batch_value(target, read, items, refresh=False):
     """The `batch` value of the open batch, else of the last one; None without batches.
 
-    `target` is `(slug, ws_id, home)`. `refresh` lets a command ask `gh` for
+    `target` is `(slug, ws_id, home)` and `read` is what `read_events` returned:
+    the events and the names it skipped. `refresh` lets a command ask `gh` for
     the package PR; the hooks pass False and read the cached fact.
     """
     slug, ws_id, home = target
+    events, skipped = read
     batch = last_batch(events)
     if batch is None:
         return None
     reader = refresh_pr_fact if refresh else (lambda s, w, _h, b: cached_pr_fact(s, w, b))
     pr_fact = reader(slug, ws_id, home, batch)
     loaded = (items, events, read_runs(slug, ws_id), workstream_folder(home, ws_id))
-    return summary(batch, batch_check(batch, loaded, pr_fact))
+    return summary(batch, batch_check(batch, loaded, pr_fact, unreadable=skipped))

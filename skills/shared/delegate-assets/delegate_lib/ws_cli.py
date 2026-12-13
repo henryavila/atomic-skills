@@ -24,7 +24,8 @@ from delegate_lib.ws_state import (
 )
 from delegate_lib.ws_store import (
     read_events, read_inbox, read_registry, registry_dir, registry_root, repo_slug,
-    unpushed_count, workstream_folder, write_event, write_events, write_registry,
+    unpushed_count, workstream_folder, workstream_lock, write_event, write_events,
+    write_registry,
 )
 
 
@@ -131,6 +132,12 @@ def cmd_add(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
+    # Under the lock: the open batch read here is still open when the item is written.
+    with workstream_lock(home, ws_id):
+        _add_item(a, home, ws_id)
+
+
+def _add_item(a, home, ws_id):
     events, _ = read_events(home, ws_id)
     definition, items = fold_events(events)
     problems = item_problems(a, a.item_type, items)
@@ -458,7 +465,7 @@ def cmd_status(a):
         "untriaged_messages": [str(message["id"]) for message in untriaged],
         "loose_ends": current_loose_ends(events),
     })
-    batch = batch_value((slug, ws_id, home), events, items, refresh=True)
+    batch = batch_value((slug, ws_id, home), (events, skipped), items, refresh=True)
     if batch:
         value["batch"] = batch
     if a.json:
@@ -476,8 +483,8 @@ def cmd_next(a):
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
     result = next_view(slug, ws_id, home, with_pr=True)
-    events, _ = read_events(home, ws_id)
-    batch = batch_value((slug, ws_id, home), events, fold_events(events)[1], refresh=True)
+    read = read_events(home, ws_id)
+    batch = batch_value((slug, ws_id, home), read, fold_events(read[0])[1], refresh=True)
     if batch:
         result["batch"] = batch
     if a.json:

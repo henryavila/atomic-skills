@@ -14,12 +14,12 @@ from delegate_lib.ws_batch import (
     CLOSE_MESSAGE, POINT_KEYS, batch_check, batches, carried_items, open_batch,
     refresh_pr_fact,
 )
-from delegate_lib.ws_cli import require_slug, resolve_workstream, valid_id
+from delegate_lib.ws_cli import load_workstream, require_slug, resolve_workstream, valid_id
 from delegate_lib.ws_items import fold_events
 from delegate_lib.ws_render import write_status_file
 from delegate_lib.ws_state import untriaged_messages
 from delegate_lib.ws_store import (
-    read_events, read_inbox, read_runs, workstream_folder, write_event,
+    read_events, read_inbox, read_runs, workstream_folder, workstream_lock, write_event,
 )
 
 
@@ -117,27 +117,44 @@ def cmd_batch_usage(a):
     print("recorded usage of batch %s" % batch["id"])
 
 
+def _closing(a, target, batch_id, pr_fact):
+    """Read the events again, under the lock, and decide; exit 1 when it cannot close.
+
+    An unreadable event file refuses even `--force`: the item it holds can be
+    neither checked nor carried.
+    """
+    slug, ws_id, home = target
+    events, skipped, _, items, states = load_workstream(slug, home, ws_id)
+    batch = _open_or_refuse(events, batch_id)
+    loaded = (items, events, read_runs(slug, ws_id), workstream_folder(home, ws_id))
+    check = batch_check(batch, loaded, pr_fact, unreadable=skipped)
+    if skipped or (not check["can_close"] and not a.force):
+        print("batch %s cannot close: %s" % (batch_id, "; ".join(check["reasons"])))
+        sys.exit(1)
+    messages = [str(message["id"]) for message in
+                untriaged_messages(read_inbox(slug, ws_id), events)]
+    return {"batch": batch_id, "carried": carried_items(batch, loaded, states, a.force),
+            "carried_messages": messages, "forced": bool(a.force and not check["can_close"])}
+
+
 def cmd_batch_close(a):
     slug, ws_id, home, events = _target(a)
     batch = _open_or_refuse(events, a.batch)
     end = _point_values(a)
-    _, items = fold_events(events)
-    runs = read_runs(slug, ws_id)
-    folder = workstream_folder(home, ws_id)
-    loaded = (items, events, runs, folder)
-    check = batch_check(batch, loaded, refresh_pr_fact(slug, ws_id, home, batch))
-    if not check["can_close"] and not a.force:
-        print("batch %s cannot close: %s" % (batch["id"], "; ".join(check["reasons"])))
-        sys.exit(1)
-    carried = carried_items(batch, loaded, include_members=a.force)
-    messages = [str(message["id"]) for message in
-                untriaged_messages(read_inbox(slug, ws_id), events)]
-    data = {"batch": batch["id"], "end": end, "carried": carried,
-            "carried_messages": messages, "forced": bool(a.force and not check["can_close"])}
-    write_event(home, ws_id, "batch_closed", data, write_status_file)
+    # `gh` answers outside the lock; the decision and the write happen under it,
+    # on events read again, so an item another session adds meanwhile is seen.
+    pr_fact = refresh_pr_fact(slug, ws_id, home, batch)
+    with workstream_lock(home, ws_id):
+        data = _closing(a, (slug, ws_id, home), batch["id"], pr_fact)
+        data["end"] = end
+        write_event(home, ws_id, "batch_closed", data, write_status_file)
     _record_usage(a, batch["id"], "end")
-    if carried or messages:
-        print("carried to the next batch: " + ", ".join(carried + messages))
+    carried = data["carried"] + data["carried_messages"]
+    if carried:
+        print("carried to the next batch: " + ", ".join(carried))
+    if not batch["package_branch"]:
+        print("package PR not checked: batch %s was opened without --package-branch"
+              % batch["id"])
     print(CLOSE_MESSAGE % batch["id"])
 
 

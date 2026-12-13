@@ -11,10 +11,12 @@ import os
 import re
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Dict
 
 from delegate_lib.config import HOME
-from delegate_lib.core import git, local_machine, now, repo_identity
+from delegate_lib.core import common_dir_path, git, local_machine, now, repo_identity
 
 
 def repo_slug(cwd):
@@ -147,13 +149,53 @@ def _commit_folder(home, folder, message):
         sys.exit(1)
 
 
+_HELD: Dict[str, int] = {}
+
+
+def _lock_path(home, ws_id):
+    common = common_dir_path(home)
+    return os.path.join(common, "atomic-skills-ws-%s.lock" % ws_id) if common else ""
+
+
+@contextmanager
+def workstream_lock(home, ws_id):
+    """Hold the event lock of one workstream; the same process may take it again.
+
+    A command that decides from the events and then writes (add stamps the
+    open batch, batch close checks and carries) reads and writes under it, so
+    another session cannot add an event in between. The lock file lives in the
+    common git directory, outside the committed folder.
+    """
+    path = _lock_path(home, ws_id)
+    if not path or _HELD.get(path):
+        _HELD[path] = _HELD.get(path, 0) + 1
+        try:
+            yield
+        finally:
+            _HELD[path] -= 1
+        return
+    with open(path, "a", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        _HELD[path] = 1
+        try:
+            yield
+        finally:
+            _HELD[path] = 0
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 def write_events(home, ws_id, events, render):
     """Write event files, call `render(home, ws_id)` and commit the workstream folder.
 
     The renderer is passed in: the store knows the folder and the commit, not
     the text of STATUS.md, and importing the renderer here would close a cycle
-    through the state module.
+    through the state module. The write runs under `workstream_lock`.
     """
+    with workstream_lock(home, ws_id):
+        return _write_events(home, ws_id, events, render)
+
+
+def _write_events(home, ws_id, events, render):
     when = now()
     folder = event_folder(home, ws_id)
     folder.mkdir(parents=True, exist_ok=True)

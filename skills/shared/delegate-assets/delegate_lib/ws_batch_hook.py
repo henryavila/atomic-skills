@@ -5,7 +5,8 @@ which is one more expensive turn. The notice is the hook's `systemMessage`,
 shown to the operator and not fed back to the model. It appears once per
 session and kind, only while a batch is open and nothing runs: no background
 task or session cron in the `Stop` payload and no card run alive on this
-machine. When the batch can close, the text is the fixed line of D1.
+machine. When the batch can close, the text is the fixed line of D1; an
+unreadable event file keeps it from closing, so the hook shows the status.
 
 `SessionStart` (startup, resume, clear) names the living state file of the
 open or last batch and the `/leva` command, so a session that starts after
@@ -74,14 +75,14 @@ def stop_notice(slug, ws_id, home, payload):
     session = payload.get("session_id")
     if not session:
         return ""
-    events, _ = read_events(home, ws_id)
+    events, skipped = read_events(home, ws_id)
     batch = open_batch(events)
     if batch is None:
         return ""
     background = _background(payload)
     _, items = fold_events(events)
     loaded = (items, events, read_runs(slug, ws_id), workstream_folder(home, ws_id))
-    check = batch_check(batch, loaded, cached_pr_fact(slug, ws_id, batch), background)
+    check = batch_check(batch, loaded, cached_pr_fact(slug, ws_id, batch), background, skipped)
     if background or check["running"]:
         return ""
     kind = "closed" if check["can_close"] else "status"
