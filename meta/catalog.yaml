@@ -1009,3 +1009,39 @@ core:
     dependencies: [git, python3]
     schema_version: '0.2'
     iron_law: 'A DIMENSION IS STRONG ONLY WHEN IT IS DECLARED, ENFORCED, FOLLOWED AND CONFIRMED FROM OUTSIDE.'
+  batch:
+    name: batch
+    title: 'Batch — One Leva at a Time, Opened on a Yes and Closed on Evidence'
+    description: 'Run one leva (batch) of delegate cards inside a workstream that lasts: read the front''s living state, show the task, role, model, executor and reviewer table, record the start and wait for the owner''s yes; at the end, check that every card has a verdict, the package PR is open or merged and nothing runs in the background, record the end, close the leva and stop with LEVA <n> FECHADA. Agora: /clear. Use to start or resume a leva, typically after /clear, or as the target of a project''s /leva command.'
+    purpose: 'Bound the orchestrator''s work to one closed set of cards, opened on the owner''s yes and closed only on checked evidence, so a fresh session can take the next one from the living state.'
+    when_to_use:
+      - 'Starting the next leva of a front after /clear, from its living state file'
+      - 'Resuming an open leva in a new session'
+      - 'Closing a leva: every card has a verdict, the package PR is open and nothing runs in the background'
+    when_not_to_use:
+      - 'One card on its own, with no front and no living state (use delegate)'
+      - 'Choosing what the front should build (use brainstorm)'
+      - 'Merging the package PR or deciding for the owner'
+    examples:
+      - command: '/atomic-skills:batch'
+        description: 'Read the living state, show the table of the next leva and wait for the yes'
+      - command: '/atomic-skills:batch close'
+        description: 'Check the end of the open leva, record it and stop with the fixed line'
+    related: [delegate, progress]
+    tags: [orchestration, delegation, core]
+    ide_compatibility: [claude-code]
+    requires_args: false
+    mutates_repo: true
+    network_required: true
+    one_liner: 'Open a leva on a yes, close it on evidence, then stop for /clear'
+    emoji: '📦'
+    version_added: '2.7.0'
+    argument_hint: '[open|close]'
+    args:
+      - name: step
+        kind: positional
+        required: false
+        description: 'open (default: show the table, record the start, wait for the yes) or close (check the end and close).'
+    dependencies: [git, python3]
+    schema_version: '0.2'
+    iron_law: 'NO LEVA STARTS WITHOUT THE OWNER''S YES AND NONE CLOSES WITHOUT THE CHECK; AT THE END, STOP.'

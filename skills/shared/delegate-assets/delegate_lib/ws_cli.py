@@ -12,6 +12,7 @@ from delegate_lib.ws_approval import (
     approval_profiles, latest_approval, message_sha256, message_text,
 )
 from delegate_lib.ws_advance import advance_card, advance_step
+from delegate_lib.ws_batch import batch_value, open_batch, summary_lines
 from delegate_lib.ws_items import ITEM_ID_RE, build_item, fold_events, item_problems
 from delegate_lib.ws_loose import loose_ends
 from delegate_lib.ws_next import next_result
@@ -142,6 +143,9 @@ def cmd_add(a):
         sys.exit(2)
     _copy_cards(home, ws_id, a)
     item = build_item(a, a.item_type)
+    batch = open_batch(events)
+    if batch:
+        item["batch"] = batch["id"]
     writes = [("item_created", {"item": item})]
     if item.get("origin"):
         writes.append(("triaged", {"ids": [str(item["origin"])],
@@ -454,12 +458,17 @@ def cmd_status(a):
         "untriaged_messages": [str(message["id"]) for message in untriaged],
         "loose_ends": current_loose_ends(events),
     })
+    batch = batch_value((slug, ws_id, home), events, items, refresh=True)
+    if batch:
+        value["batch"] = batch
     if a.json:
         print(json.dumps(value, ensure_ascii=False))
         return
     print(render_status_text(definition, items, states, {
         "untriaged": untriaged, "skipped": skipped, "loose_ends": value["loose_ends"],
         "approval": approval}))
+    if batch:
+        print("\n".join(summary_lines(batch)))
 
 
 def cmd_next(a):
@@ -467,10 +476,16 @@ def cmd_next(a):
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
     result = next_view(slug, ws_id, home, with_pr=True)
+    events, _ = read_events(home, ws_id)
+    batch = batch_value((slug, ws_id, home), events, fold_events(events)[1], refresh=True)
+    if batch:
+        result["batch"] = batch
     if a.json:
         print(json.dumps(result, ensure_ascii=False))
         return
     print(render_next_text(result))
+    if batch:
+        print("\n".join(summary_lines(batch)))
 
 
 def _refuse_advance(message, next_text):
@@ -597,6 +612,14 @@ def add_workstream_parser(sub):
     advance.set_defaults(f=cmd_advance)
     add_wait_parser(commands)
     add_hook_parsers(commands)
+    add_batch_parsers(commands)
+
+
+def add_batch_parsers(commands):
+    """Register `batch`; imported here because ws_batch_cli reads this module's resolvers."""
+    from delegate_lib.ws_batch_cli import add_batch_parser
+
+    add_batch_parser(commands)
 
 
 def add_wait_parser(commands):
