@@ -489,10 +489,14 @@ print(json.dumps(d.child_environment("claude", env, {"CLAUDE_CODE_TMPDIR": "/scr
     writeFileSync(join(logDir, 'runs.jsonl'),
       [limit('codex', 'gpt-6.1-sol'), limit('agy', 'gemini-4-hydrogen-xhigh'),
         limit('agy', 'claude-sonnet-5-5-medium'), limit('agy', 'gemini-4-argon-high'),
-        limit('opencode', 'opencode-go/muse-spark-1.3-contributor')].join('\n') + '\n');
+        limit('opencode', 'opencode-go/muse-spark-1.3-contributor'),
+        limit('opencode', 'opencode-go/deepseek-v4.1-flash'),
+        limit('opencode', 'opencode-go/hy4-flash'),
+        limit('opencode', 'opencode-go/subq-savant-1.4-free')].join('\n') + '\n');
     const out = JSON.parse(runDelegate(['route', '--role', 'implement', '--json', '--risk', 'high'], env()).stdout);
     assert.equal(out.profiles['claude-review'].found, true);
-    assert.deepEqual(out.review_routes.deepseek, ['codex-review', 'agy-review', 'agy-sonnet-review']);
+    assert.deepEqual(out.review_routes.deepseek,
+      ['hy4-flash-review', 'savant-review', 'codex-review', 'agy-review', 'agy-sonnet-review']);
     assert.equal(out.cheap_reviewer, 'claude-review');
     assert.match(out.warnings[0], /the cheap reviewer claude-review can review with the operator's yes \(--allow-claude-review or --cheap-review-grant\)/);
     const haiku = JSON.parse(runDelegate(['route', '--role', 'implement', '--json'], env()).stdout);
@@ -648,6 +652,19 @@ print(json.dumps(d.child_environment("claude", env, {"CLAUDE_CODE_TMPDIR": "/scr
       assert.match(res.stderr, /The route names muse/);
       assert.match(res.stderr, /Meta trains on the prompts/);
     }
+    assert.equal(logLength(), 1);
+  });
+
+  it('Savant runs after the not-zero-data-retention warning, without asking', () => {
+    const res = runDelegate([
+      'run', '--id', 'S1', '--task', 'savant review', '--role', 'implement', '--profile', 'savant',
+      '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
+    ], env());
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stderr,
+      /^delegate: WARNING: SubQ Savant 1\.4 Free is not zero-data-retention: OpenCode keeps its requests and may review them for misuse \(it states they are not used to train models\); it is free for a limited time, with a daily request limit OpenCode does not publish$/m);
+    const argv = JSON.parse(readFileSync(argvFile, 'utf8'));
+    assert.equal(argv[argv.indexOf('-m') + 1], 'opencode-go/subq-savant-1.4-free');
     assert.equal(logLength(), 1);
   });
 });

@@ -137,11 +137,14 @@ describe('delegate.py Antigravity quota groups', () => {
 
   it('the fixed routes spend the idle Antigravity quotas before the exhausted one', () => {
     const out = route();
-    assert.deepEqual(out.route, ['flash', 'codex', 'agy']);
-    assert.deepEqual(route({}, ['--open-design']).route, ['flash', 'codex', 'agy']);
+    assert.deepEqual(out.route, ['hy4-flash', 'flash', 'savant', 'codex', 'agy']);
+    assert.deepEqual(route({}, ['--open-design']).route, ['hy4-flash', 'flash', 'savant', 'codex', 'agy']);
     // Argon is in no route: Antigravity no longer serves gemini-4-argon-high.
     assert.deepEqual(out.review_routes, {
-      deepseek: ['codex-review', 'agy-review', 'agy-sonnet-review'],
+      tencent: ['flash-review', 'savant-review', 'codex-review', 'agy-review', 'agy-sonnet-review'],
+      deepseek: ['hy4-flash-review', 'savant-review', 'codex-review', 'agy-review', 'agy-sonnet-review'],
+      subquadratic: ['hy4-flash-review', 'flash-review', 'codex-review', 'agy-review',
+        'agy-sonnet-review'],
       meta: ['codex-review', 'agy-review', 'agy-sonnet-review'],
       openai: ['agy-review', 'agy-sonnet-review'],
       gemini: ['codex-review', 'agy-sonnet-review'],
@@ -203,7 +206,7 @@ describe('delegate.py Antigravity quota groups', () => {
     assert.equal(out.profiles['agy-argon'].cooling_until, null);
     assert.equal(out.profiles['agy-sonnet-review'].cooling_until, null);
     assert.deepEqual(out.review_routes.deepseek,
-      ['codex-review', 'agy-sonnet-review', 'agy-review']);
+      ['hy4-flash-review', 'savant-review', 'codex-review', 'agy-sonnet-review', 'agy-review']);
     assert.equal(out.quota.gemini.remaining, 0);
     assert.equal(out.quota['claude-gpt'].remaining, 1);
   });
