@@ -12,6 +12,7 @@ the profile wins over it, so the profile replaces the flag.
 
 An older or unknown version keeps `--sandbox read-only`, as before.
 """
+import os
 import re
 import subprocess
 
@@ -35,7 +36,9 @@ def codex_version(path):
 
 def _probe(path):
     try:
-        done = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL,
+        # The probe is a child too: only a policy hands it DELEGATE_SCRATCH.
+        env = {k: v for k, v in os.environ.items() if k != "DELEGATE_SCRATCH"}
+        done = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL, env=env,
                               capture_output=True, text=True, errors="replace",
                               timeout=CODEX_VERSION_TIMEOUT_S)
         if done.returncode == 0:

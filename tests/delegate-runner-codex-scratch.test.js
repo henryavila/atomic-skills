@@ -156,6 +156,40 @@ describe('delegate.py Codex reviewer scratch', () => {
     assert.equal(JSON.parse(readFileSync(seenFile, 'utf8')).delegate_scratch, null);
   });
 
+  it('a scratch path with a character outside the BMP still makes valid TOML for the profile', () => {
+    const out = execFileSync(PYTHON3, ['-c', [
+      'import sys, tempfile; sys.path.insert(0, sys.argv[1])',
+      'import delegate_lib.access as a',
+      'tempfile.gettempdir = lambda: sys.argv[2]',
+      'a.codex_version = lambda path: ("0.170.0", True)',
+      'a.find_optional = lambda name: "/bin/codex"',
+      'p = a.access_policy(a.AccessRequest("codex", "review", sys.argv[3], common_dir="", home_dirs=[]))',
+      'arg = next(x for x in p["argv"] if x.startswith("permissions."))',
+      'try:',
+      '    import tomllib',
+      'except ImportError:',
+      '    print("NO_TOMLLIB"); sys.exit(0)',
+      'v = tomllib.loads(arg)["permissions"]["delegate_review"]["filesystem"]',
+      'print("OK" if v == {":root": "read", p["scratch"]: "write"} else "BAD " + repr(v))',
+    ].join('\n'), LIB, join(root, 'tmp-😀'), repoDir], { encoding: 'utf8' });
+    if (out.trim() === 'NO_TOMLLIB') return;
+    assert.equal(out.trim(), 'OK');
+  });
+
+  it('the codex --version probe does not hand an inherited DELEGATE_SCRATCH to the child', () => {
+    const seen = join(root, 'probe-env.txt');
+    const probe = join(root, 'probe-codex');
+    writeFileSync(probe, `#!/bin/sh\nprintf '%s' "\${DELEGATE_SCRATCH-unset}" > '${seen}'\necho codex-cli 0.170.0\n`);
+    execFileSync('chmod', ['+x', probe]);
+    const out = execFileSync(PYTHON3, ['-c', [
+      'import sys; sys.path.insert(0, sys.argv[1])',
+      'from delegate_lib.codex_version import codex_version',
+      'print(codex_version(sys.argv[2]))',
+    ].join('\n'), LIB, probe], { encoding: 'utf8', env: { ...process.env, DELEGATE_SCRATCH: '/inherited' } });
+    assert.match(out, /'0\.170\.0', True/);
+    assert.equal(readFileSync(seen, 'utf8'), 'unset');
+  });
+
   it('a remote review keeps --sandbox read-only: the remote CLI version is not known here', () => {
     const script = execFileSync(PYTHON3, ['-c', [
       'import sys; sys.path.insert(0, sys.argv[1])',
@@ -166,6 +200,14 @@ describe('delegate.py Codex reviewer scratch', () => {
     ].join('\n'), LIB], { env: { ...process.env, ...baseEnv }, encoding: 'utf8' });
     assert.match(script, /--sandbox read-only/);
     assert.doesNotMatch(script, /default_permissions|DELEGATE_SCRATCH/);
+    for (const strict of ['False', 'True']) {
+      const limits = execFileSync(PYTHON3, ['-c', [
+        'import sys, json; sys.path.insert(0, sys.argv[1])',
+        'from delegate_lib.remote_protocol import remote_access_policy',
+        `print(json.dumps(remote_access_policy("codex", "review", ${strict})["access"]["limits"]))`,
+      ].join('\n'), LIB], { env: { ...process.env, ...baseEnv }, encoding: 'utf8' });
+      assert.match(limits, /remote codex review keeps the read-only sandbox/, strict);
+    }
   });
 });
 

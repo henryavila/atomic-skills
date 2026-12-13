@@ -191,18 +191,23 @@ def _codex_review_scratch(context, result):
 
     A remote review, an older or an unknown CLI keeps the read-only sandbox.
     """
+    limits = result["access"]["limits"]
     if context.remote:
+        limits.append("a remote codex review keeps the read-only sandbox, which writes "
+                      "nowhere: the runner does not check the remote CLI's version")
         return
     path = find_optional("codex")
     version, supported = codex_version(path) if path else ("unknown", False)
-    limits = result["access"]["limits"]
     if not supported:
         limits.append(f"codex {version} has no permission profile the runner uses "
                       "(needs codex-cli 0.170.0 or newer): the read-only sandbox "
                       "writes nowhere, so a test that needs a temporary directory fails")
         return
     scratch = str(Path(os.path.realpath(tempfile.gettempdir())) / f"cx-{secrets.token_hex(3)}")
-    filesystem = "{" + json.dumps(":root") + '="read",' + json.dumps(scratch) + '="write"}'
+    # TOML basic strings take JSON's escapes except the surrogate pairs that
+    # json.dumps writes for a character outside the BMP: keep those raw.
+    filesystem = ("{" + json.dumps(":root") + '="read",'
+                  + json.dumps(scratch, ensure_ascii=False) + '="write"}')
     result["argv"] += ["-c", f"permissions.{CODEX_REVIEW_PROFILE}.filesystem={filesystem}",
                        "-c", f'default_permissions="{CODEX_REVIEW_PROFILE}"']
     result["env"].update({"TMPDIR": scratch, "DELEGATE_SCRATCH": scratch})
