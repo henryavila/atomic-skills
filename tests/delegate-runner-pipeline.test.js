@@ -1201,6 +1201,51 @@ spec.loader.exec_module(d)
     assert.equal(pipeRec.outcome, 'reviewed');
   });
 
+  it('pipeline passes a reviewer that exits with an error to the next one (A2.4)', () => {
+    writeFileSync(
+      join(seqDir, 'step_0.json'),
+      JSON.stringify({ FAKE_COMMIT_FILE: 'feat.txt', FAKE_EXIT: '0' }),
+    );
+    // First reviewer agy-review exits 1 (a model the provider removed).
+    writeFileSync(
+      join(seqDir, 'step_1.json'),
+      JSON.stringify({ FAKE_EXIT: '1', FAKE_STDERR: 'model not found', FAKE_STDOUT: '' }),
+    );
+    const reviewOutput = 'Checked.\nTOTAL major=0 medium=1 minor=0\n';
+    writeFileSync(
+      join(seqDir, 'step_2.json'),
+      JSON.stringify({ FAKE_STDOUT: reviewOutput, FAKE_LAST_MESSAGE: reviewOutput }),
+    );
+
+    const res = runDelegate(
+      [
+        'pipeline',
+        '--id', 'T-PIPE-ERR-REV',
+        '--task', 'error reviewer passes',
+        '--role', 'implement',
+        '--cwd', repoDir,
+        '--card', cardPath,
+        '--route', 'flash',
+        '--gate', 'true',
+        '--review-card', reviewCardPath,
+        '--review-route', 'agy-review,codex-review',
+        '--out', outDir,
+        '--confirmed',
+      ],
+      { ...baseEnv, FAKE_SEQ_DIR: seqDir },
+    );
+
+    assert.equal(res.status, 0, res.stderr);
+    const recs = readLogRecords(atomicHome);
+    const revRecs = recs.filter((r) => r.role === 'review');
+    assert.equal(revRecs.length, 2);
+    assert.equal(revRecs[0].failure, 'error');
+    assert.equal(revRecs[1].failure, 'none');
+    const pipeRec = recs.find((r) => r.kind === 'pipeline');
+    assert.equal(pipeRec.reviewer_profile, 'codex-review');
+    assert.equal(pipeRec.outcome, 'reviewed');
+  });
+
   it('pipeline ends with no_reviewer when no reviewer delivers', () => {
     writeFileSync(
       join(seqDir, 'step_0.json'),
