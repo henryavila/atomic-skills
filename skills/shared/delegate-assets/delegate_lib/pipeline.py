@@ -6,13 +6,14 @@ import tempfile
 import time
 
 from delegate_lib.availability import (
-    availability, no_reviewer_reason, offered, order_route, run_output_paths, usable,
+    availability, no_reviewer_reason, no_sandbox, offered, order_route, run_output_paths, usable,
 )
+from delegate_lib.claude_sandbox import claude_sandbox, sandbox_help
 from delegate_lib.config import (
     AGY_MODEL_PATTERNS, ATTRIBUTION, CLAUDE_REVIEWS, HOME, MODELS, MUSE_PROFILES, MUSE_WARNING, PENDING,
 )
 from delegate_lib.core import (
-    git, local_machine, now, set_attribution, tree_snapshot, usage_error,
+    find_optional, git, local_machine, now, set_attribution, tree_snapshot, usage_error,
 )
 from delegate_lib.failures import (
     attempt_failure, check_claude_login,
@@ -110,6 +111,8 @@ class PipelineState:
     # the reason a review is pending.
     skipped_not_offered_review: list = dataclasses.field(default_factory=list)
     skipped_review_class: list = dataclasses.field(default_factory=list)
+    # Claude reviewers skipped because Claude Code's sandbox cannot start here.
+    skipped_no_sandbox: list = dataclasses.field(default_factory=list)
     route_warnings: list = dataclasses.field(default_factory=list)
     outcome: object = None
     error: str = ""
@@ -170,8 +173,33 @@ def check_pipeline_routes(a, role, route, review_route):
         check_claude_review(MODELS[profile][0], "review", a.allow_claude_review,
                             MODELS[route[0]][2], a.host)
         check_agy_claude(*MODELS[profile][:2], "review", MODELS[route[0]][2])
-    if any(p in CLAUDE_REVIEWS for p in review_route):
+    if (any(p in CLAUDE_REVIEWS for p in review_route)
+            and claude_sandbox_ready({MODELS[p][2] for p in route}, review_route)):
         check_claude_login()
+
+
+def claude_sandbox_ready(author_families, review_route):
+    """Whether the Claude reviewer of the route can start; refuse a route left with no reviewer.
+
+    Claude Code refuses to start a reviewer without its sandbox. When no other
+    reviewer of the route can read the work of any of `author_families`, the
+    pipeline stops here, before the executor and the gate spend anything.
+    Otherwise the Claude reviewer is skipped without an attempt, as a missing
+    CLI is.
+    """
+    named = [p for p in review_route if p in CLAUDE_REVIEWS]
+    if not named or not find_optional("claude"):
+        return True
+    sandbox = claude_sandbox()
+    if sandbox["ok"]:
+        return True
+    others = [p for p in review_route if p not in CLAUDE_REVIEWS]
+    if not any(MODELS[r][2] != family for family in author_families for r in others):
+        usage_error("the review route has no reviewer that can run, so the pipeline stops before "
+                    "the executor: " + sandbox_help(", ".join(named), sandbox))
+    print(f"delegate: warning: {sandbox_help(', '.join(named), sandbox)}; "
+          "the review route skips it", file=sys.stderr)
+    return False
 
 
 def order_pipeline_routes(route, review_route):
@@ -185,7 +213,12 @@ def order_pipeline_routes(route, review_route):
                   and avail[p].get("offered") is not False]
                  if [p for p in route + review_route if p not in CLAUDE_REVIEWS]
                  != [p for p in given if p not in CLAUDE_REVIEWS] else [])
-    return route, review_route, given, reordered
+    # A Claude reviewer whose sandbox cannot start is skipped without an attempt.
+    skipped = [{"profile": p, "sandbox": avail[p]["sandbox"]["state"],
+                "fix": avail[p]["sandbox"]["fix"]} for p in no_sandbox(review_route, avail)]
+    blocked = {entry["profile"] for entry in skipped}
+    review_route = [p for p in review_route if p not in blocked]
+    return route, review_route, given, reordered, skipped
 
 
 def build_pipeline_state(a):
@@ -208,7 +241,8 @@ def build_pipeline_state(a):
         print(f"delegate: warning: {warning}", file=sys.stderr)
     # The review needs the rubric: refuse now rather than after the executor ran.
     read_severity_rubric()
-    route, review_route, given, reordered = order_pipeline_routes(route, review_route)
+    route, review_route, given, reordered, skipped_no_sandbox = order_pipeline_routes(
+        route, review_route)
     for filename in a.review_attach:
         read_attachment(filename)
     # Each invocation and attempt owns its outputs, even when the same ID is reused.
@@ -218,7 +252,8 @@ def build_pipeline_state(a):
                          out=out, attempt_root=attempt_root, base_commit=base_commit,
                          route=route, review_route=review_route, given=given, reordered=reordered,
                          t0=t0, gate_log=out / f"{task_id}.gate.log",
-                         commit_log=attempt_root / "commit.log", route_warnings=route_warnings)
+                         commit_log=attempt_root / "commit.log", route_warnings=route_warnings,
+                         skipped_no_sandbox=skipped_no_sandbox)
 
 
 def pipeline_attempt(st, request):
@@ -425,7 +460,9 @@ def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
         "milestone": st.a.milestone,
         "base": st.base_commit, "head": gated_head,
         "executor_profile": st.executor_profile, "executor_family": executor_family,
-        "review_route": st.given[len(st.given) - len(st.review_route):],
+        # The review route as given: the route itself is never shortened, while
+        # the review route may lose a Claude reviewer without a sandbox.
+        "review_route": st.given[len(st.route):],
         "review_class": getattr(st.a, "review_class", "logic"),
         "risk": getattr(st.a, "risk", "normal"),
         "review_card": str(review_card_copy),
@@ -448,7 +485,7 @@ def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
     return pending_file
 
 
-def review_exhausted_error(tried, skipped, cooling=(), not_offered=()):
+def review_exhausted_error(tried, skipped, cooling=(), not_offered=(), no_sandbox_skipped=()):
     """Why no reviewer read the work, from the attempts and the skipped reviewers."""
     named_not_offered = tuple(not_offered)
     if not tried:
@@ -476,4 +513,9 @@ def review_exhausted_error(tried, skipped, cooling=(), not_offered=()):
         error += f"; first back: {back[0]} at {back[1]}"
     if named_not_offered:
         error += "; not offered: " + ", ".join(named_not_offered)
+    if no_sandbox_skipped:
+        error += "; skipped without sandbox: " + ", ".join(
+            f"{entry['profile']} ({entry['sandbox']}"
+            + (f"; install: {entry['fix']})" if entry.get("fix") else ")")
+            for entry in no_sandbox_skipped)
     return error

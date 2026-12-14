@@ -6,7 +6,7 @@ import tempfile
 import time
 
 from delegate_lib.availability import (
-    availability, no_reviewer_reason, order_route,
+    availability, no_reviewer_reason, no_sandbox, order_route,
 )
 from delegate_lib.config import (
     CLAUDE_REVIEWS, DEFAULT_GATE_TIMEOUT_S, DEFAULT_TIMEOUT_S, MODELS, NO_CAPACITY, OVER_MODEL_CAP,
@@ -28,7 +28,7 @@ from delegate_lib.model_policy import (
     check_claude_review, check_one_cheap_reviewer, claude_last,
 )
 from delegate_lib.pipeline import (
-    VerdictInput, not_offered_entries, pipeline_verdict,
+    VerdictInput, claude_sandbox_ready, not_offered_entries, pipeline_verdict,
 )
 from delegate_lib.pipeline_review import (
     fidelity_no_reviewer_error,
@@ -77,6 +77,8 @@ class PendingReview:
     wanted: list = dataclasses.field(default_factory=list)
     attempts: list = dataclasses.field(default_factory=list)
     skipped_not_offered: list = dataclasses.field(default_factory=list)
+    # Claude reviewers skipped because Claude Code's sandbox cannot start here.
+    skipped_no_sandbox: list = dataclasses.field(default_factory=list)
     reviewer_profile: object = None
     review_rec: object = None
     outcome: object = None
@@ -148,14 +150,21 @@ def pending_route(a, ctx):
         check_claude_review(MODELS[profile][0], "review", a.allow_claude_review,
                             ctx.executor_family, ctx.p["host"])
     check_one_cheap_reviewer(wanted)
-    if any(p in CLAUDE_REVIEWS for p in wanted):
+    # A Claude reviewer whose sandbox cannot start is skipped; with no other
+    # reviewer left the command stops here and the review stays pending.
+    if (any(p in CLAUDE_REVIEWS for p in wanted)
+            and claude_sandbox_ready({ctx.executor_family}, wanted)):
         check_claude_login()
     avail = availability()
     candidates = list(dict.fromkeys(r for r in wanted if MODELS[r][2] != ctx.executor_family))
     if ctx.p.get("review_class", "logic") == "fidelity":
         candidates = [r for r in candidates if r in FIDELITY_REVIEWERS]
     ctx.skipped_not_offered = not_offered_entries(candidates, avail)
-    gone = {entry["profile"] for entry in ctx.skipped_not_offered}
+    ctx.skipped_no_sandbox = [{"profile": r, "sandbox": avail[r]["sandbox"]["state"],
+                               "fix": avail[r]["sandbox"]["fix"]}
+                              for r in no_sandbox(candidates, avail)]
+    gone = ({entry["profile"] for entry in ctx.skipped_not_offered}
+            | {entry["profile"] for entry in ctx.skipped_no_sandbox})
     reviewers = [r for r in candidates if r not in gone]
     return claude_last(order_route(reviewers, avail))
 
@@ -221,6 +230,9 @@ def run_pending_route(ctx):
                 f"{rec['profile']} ({attempt_failure(rec)})" for rec in ctx.attempts)
             if gone:
                 ctx.error += "; not offered: " + ", ".join(gone)
+            if ctx.skipped_no_sandbox:
+                ctx.error += "; skipped without sandbox: " + ", ".join(
+                    entry["profile"] for entry in ctx.skipped_no_sandbox)
         else:
             _, ctx.error = no_reviewer_reason(
                 ctx.executor_family, ctx.wanted, availability())
@@ -267,6 +279,11 @@ def pending_summary(ctx, c):
         lines.append("- skipped not offered: " + ", ".join(
             f"{entry['profile']} ({entry['pattern']} not in agy models)"
             for entry in ctx.skipped_not_offered))
+    if ctx.skipped_no_sandbox:
+        lines.append("- skipped without sandbox: " + ", ".join(
+            f"{entry['profile']} ({entry['sandbox']}"
+            + (f"; install: {entry['fix']})" if entry.get("fix") else ")")
+            for entry in ctx.skipped_no_sandbox))
     if ctx.error:
         lines.append(f"- stopped at review: {ctx.error}")
     if ctx.reviewer_profile in CLAUDE_REVIEWS:
@@ -345,6 +362,8 @@ def pending_record(ctx, c, summary_file):
         rec["diff_excluded"] = ctx.p["diff_exclude"]
     if ctx.skipped_not_offered:
         rec["skipped_not_offered"] = ctx.skipped_not_offered
+    if ctx.skipped_no_sandbox:
+        rec["skipped_no_sandbox"] = ctx.skipped_no_sandbox
     if ctx.p.get("files") or ctx.p.get("forbidden_path"):
         seen = scope_violations(ctx.cwd, ctx.base, ctx.p.get("files") or [],
                                 ctx.p.get("forbidden_path") or [])
