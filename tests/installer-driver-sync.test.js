@@ -11,9 +11,9 @@ import * as engine from '@henryavila/minimalist-installer';
  * must be re-reviewed when the pin moves.
  */
 it('R1-R05 installed driver keeps the reviewed compatibility hunks', () => {
-  const pin = '647628263274840def4ff94adbf91a2fc6ea2dff';
+  const pin = '0.2.0';
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
-  assert.equal(pkg.dependencies['@henryavila/minimalist-installer'], `github:henryavila/minimalist-installer#${pin}`,
+  assert.equal(pkg.dependencies['@henryavila/minimalist-installer'], pin,
     'A pin bump requires re-syncing and reviewing this adapter');
   assert.equal(engine.prepareTextBlockPlan, undefined, 'Use the public planner if upstream exports it');
 
