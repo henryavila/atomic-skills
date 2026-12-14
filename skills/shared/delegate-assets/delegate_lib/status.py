@@ -29,6 +29,7 @@ from delegate_lib.failures import (
     claude_login, claude_login_help, claude_login_problem,
 )
 from delegate_lib.model_catalog import agy_models, resolve_model
+from delegate_lib.claude_sandbox import claude_sandbox, sandbox_help
 from delegate_lib.opencode_version import incompatible_message, opencode_version
 from delegate_lib.remote_protocol import (
     RemoteError, remote_checks, remote_ready,
@@ -333,6 +334,7 @@ def cmd_profiles(a):
         except RemoteError as exc:
             host_error = exc.detail
     incompatible_printed = False
+    sandbox_printed = False
     catalogue = agy_models()
     for name, (executor, model, family) in MODELS.items():
         model = catalogue_model(name, executor, model, catalogue)
@@ -358,6 +360,12 @@ def cmd_profiles(a):
             reason = claude_login_problem(state, detail)
             if reason:
                 print(f"delegate: {claude_login_help(reason)}", file=sys.stderr)
+            # Claude Code refuses to start a reviewer without its sandbox.
+            sandbox = claude_sandbox()
+            status += f" | sandbox={sandbox['state']}"
+            if not sandbox["ok"] and not sandbox_printed:
+                print(f"delegate: {sandbox_help(', '.join(CLAUDE_REVIEWS), sandbox)}", file=sys.stderr)
+                sandbox_printed = True
         remote_state = host_state(host, host_error, checks, executor)
         trains = profile_notes(name, model)
         print(f"{name} | {executor} | {model} | {family} | {status}"

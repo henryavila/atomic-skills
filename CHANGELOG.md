@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Delegate: a Claude reviewer without Claude Code's sandbox no longer costs a pipeline.** On Linux and WSL2 the sandbox needs `bwrap` and `socat`; without them Claude Code refused to start and the pipeline ended `no_reviewer` after the executor and the gate had run. `profiles` now shows `sandbox=ok` or `sandbox=missing <programs>` on both Claude lines and `route` warns with the install command. `run` refuses such a reviewer before launching; `pipeline` and `review-pending` skip it without an attempt (`skipped_no_sandbox`), and a pipeline whose review route has no other reviewer stops before the executor. When Claude Code refuses anyway, the run records `sandbox_unavailable` and the next reviewer takes the review.
+- **The installer checks Claude Code's sandbox programs on Linux** and, with a terminal, installs the missing ones with the system package manager (`sudo apt-get install -y bubblewrap socat` on Debian and Ubuntu); without a terminal it prints the command, and the install goes on either way. macOS needs nothing installed.
+
 ## [2.8.1] - 2026-12-14
 
 ### Fixed

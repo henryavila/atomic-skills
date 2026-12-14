@@ -10,6 +10,7 @@ from delegate_lib.config import (
     FIDELITY_REVIEWERS,
 )
 from delegate_lib.model_catalog import agy_models, resolve_model
+from delegate_lib.claude_sandbox import claude_sandbox, sandbox_help
 from delegate_lib.core import (
     find_optional, in_peak, now,
 )
@@ -306,7 +307,34 @@ def quota_summary(avail):
 def usable(profile, avail):
     return (avail[profile]["found"] and not avail[profile].get("incompatible")
             and avail[profile].get("offered") is not False
+            and sandbox_ok(profile, avail)
             and not avail[profile]["cooling_until"])
+
+
+def sandbox_ok(profile, avail):
+    """False only for a Claude profile whose sandbox cannot start here."""
+    sandbox = avail[profile].get("sandbox")
+    return not sandbox or sandbox["ok"]
+
+
+def no_sandbox(profiles, avail):
+    """The installed Claude profiles of `profiles` whose sandbox cannot start here.
+
+    Such a profile is treated as a missing CLI: the runner skips it without
+    an attempt, because Claude Code would refuse to start.
+    """
+    return [p for p in profiles if avail[p]["found"] and not sandbox_ok(p, avail)]
+
+
+def sandbox_warning(avail, warnings=()):
+    """The `route` warnings plus the one for Claude reviewers installed but unable to start."""
+    blocked = no_sandbox(CLAUDE_REVIEWS, avail)
+    if not blocked:
+        return list(warnings)
+    text = sandbox_help(", ".join(blocked), avail[blocked[0]]["sandbox"])
+    if any(text in w for w in warnings):
+        return list(warnings)
+    return [*warnings, text]
 
 
 def offered(profile, avail=None):
@@ -348,6 +376,10 @@ def no_reviewer_reason(author_families, review_route, avail):
         if missing:
             codes.append("cli_missing")
             parts.append("reviewers of another family not installed: " + ", ".join(missing))
+        blocked = no_sandbox(live, avail)
+        if blocked:
+            codes.append("sandbox_missing")
+            parts.append(sandbox_help(", ".join(blocked), avail[blocked[0]]["sandbox"]))
         cooling = [(p, avail[p]["cooling_until"]) for p in live
                    if avail[p]["found"] and avail[p]["cooling_until"]]
         if cooling:
@@ -359,7 +391,7 @@ def no_reviewer_reason(author_families, review_route, avail):
             parts.append("reviewers of another family not offered: " + ", ".join(gone))
     named = next((p for p in route if p in CLAUDE_REVIEWS), None)
     claude = avail.get(named) if named else None
-    if claude and claude.get("found"):
+    if claude and claude.get("found") and sandbox_ok(named, avail):
         state, detail = claude_login()
         reason = claude_login_problem(state, detail)
         if reason:
@@ -420,6 +452,7 @@ def availability(now_dt=None):
     limits = provider_limits(now_dt)
     quota = agy_quota(now_dt)
     catalogue = agy_models(now_dt)
+    sandbox = claude_sandbox()
     out = {}
     for name, (executor, model, family) in MODELS.items():
         is_offered = None
@@ -451,6 +484,8 @@ def availability(now_dt=None):
             "cooling_until": limit["until"].isoformat(timespec="seconds") if limit else None,
             "reset_source": limit["source"] if limit else None,
             "quota_remaining": live["remaining"] if live is not None else None,
+            # Claude Code's Bash sandbox, which the Claude reviewers require.
+            "sandbox": sandbox if executor == "claude" else None,
         }
     return out
 
@@ -553,6 +588,7 @@ def cmd_route(a):
         if reason:
             warnings.append(claude_login_help(reason))
     warnings += route_short_warnings(a.review_class, route, review_routes, cheap, avail)
+    warnings = sandbox_warning(avail, warnings)
     quota = quota_summary(avail)
     bad_names, bad_version = incompatible_profiles(avail)
     if a.json:

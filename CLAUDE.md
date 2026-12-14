@@ -39,6 +39,15 @@ its reversal — that is the gate.
   to be versioned in git, not ignored. The installer leaves `.gitignore`
   untouched. Do NOT re-introduce a `.gitignore` mutation.
 
+**Out of the snapshot, deliberately not reversed:**
+- System packages `bubblewrap` and `socat` (Linux only; `src/claude-sandbox-deps.js`).
+  Claude Code's sandbox needs them for the delegate skill's Claude reviewers.
+  The installer installs them only with a terminal attached (after a yes in the
+  interactive install; sudo asks for the password there) and otherwise prints
+  the command. They are shared system programs that other tools may use, so the
+  uninstaller never removes them. The round-trip runs without a terminal, so it
+  never installs them.
+
 **Out of install-parity scope (NOT an allowlist entry):**
 - `~/.aideck/` — leftover user data from the removed dashboard. The installer
   never creates it and `removeRuntimeArtifacts` never deletes it. The

@@ -10,6 +10,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { join, dirname, resolve, isAbsolute } from 'node:path';
@@ -280,7 +281,12 @@ function initGitRepo(dir) {
   git(dir, 'commit', '-m', 'init');
 }
 
-function makeFakeBin(dir, names = ['codex', 'agy', 'opencode']) {
+// Claude Code's sandbox needs bwrap and socat on Linux; the runner refuses a
+// Claude reviewer without them. A fake Claude comes with stand-ins for both,
+// unless the test passes `{ sandbox: false }` to see the machine without them.
+const SANDBOX_TOOLS = ['bwrap', 'socat'];
+
+function makeFakeBin(dir, names = ['codex', 'agy', 'opencode'], { sandbox = true } = {}) {
   const binDir = join(dir, 'bin');
   mkdirSync(binDir, { recursive: true });
   const paths = {};
@@ -290,7 +296,27 @@ function makeFakeBin(dir, names = ['codex', 'agy', 'opencode']) {
     chmodSync(p, 0o755);
     paths[name] = p;
   }
+  if (sandbox && names.includes('claude')) {
+    for (const name of SANDBOX_TOOLS) {
+      const p = join(binDir, name);
+      writeFileSync(p, '#!/bin/sh\nexit 0\n');
+      chmodSync(p, 0o755);
+      paths[name] = p;
+    }
+  }
   return { binDir, paths };
+}
+
+// A PATH without the machine's own bwrap and socat: the fake bin folder, then
+// a folder that links only the programs the runner and its fakes call.
+function pathWithoutSandbox(root, binDir, tools = ['git', 'sh', 'bash', 'env', 'python3', 'node', 'true']) {
+  const toolsDir = join(root, 'tools-no-sandbox');
+  mkdirSync(toolsDir, { recursive: true });
+  for (const name of tools) {
+    const found = spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim();
+    if (found && !existsSync(join(toolsDir, name))) symlinkSync(found, join(toolsDir, name));
+  }
+  return `${binDir}:${toolsDir}`;
 }
 
 const FAKE_REMOTE_RUNNER = `#!/usr/bin/env node
@@ -747,6 +773,7 @@ export {
   bundleBlobText,
   initGitRepo,
   makeFakeBin,
+  pathWithoutSandbox,
   FAKE_REMOTE_RUNNER,
   makeFakeRemoteRunner,
   runDelegate,

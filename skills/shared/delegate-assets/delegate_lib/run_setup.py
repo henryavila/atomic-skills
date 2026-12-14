@@ -31,6 +31,7 @@ from delegate_lib.model_policy import (
 )
 from delegate_lib.model_catalog import model_for
 from delegate_lib.opencode_version import incompatible_message, opencode_version
+from delegate_lib.claude_sandbox import claude_sandbox, sandbox_help
 from delegate_lib.process import (
     ProcessTracker, ProgressWatch,
 )
@@ -296,6 +297,28 @@ def _refuse_incompatible_cli(setup):
     if compatible:
         return None
     return _record_cli_failure(setup, version)
+
+
+def _refuse_no_sandbox(setup):
+    """Refuse a local Claude reviewer whose sandbox cannot start, before argv or a slot.
+
+    Claude Code would refuse to start (sandbox.failIfUnavailable) a second
+    later; the record says `sandbox_unavailable` with the install command, and
+    a review route moves on to its next reviewer.
+    """
+    if setup.identity.executor != "claude" or not find_optional("claude"):
+        return None
+    sandbox = claude_sandbox()
+    if sandbox["ok"]:
+        return None
+    pending = setup.pending
+    pending["orphans"] = setup.tracker.sweep()
+    pending.update(failure="sandbox_unavailable", sandbox=sandbox["state"],
+                   hint=sandbox_help(setup.identity.profile or "the Claude reviewer", sandbox),
+                   completed=now().isoformat(timespec="microseconds"))
+    print(f"delegate: {pending['hint']}", file=sys.stderr)
+    append(pending)
+    return pending
 
 
 def _prepare_local_run(setup):

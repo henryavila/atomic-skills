@@ -144,7 +144,7 @@ def run_pipeline_review(st):
         st.outcome = "review_pending"
         st.pending_file = pipeline_pending_file(st, review_card_copy, gated_snapshot[0], executor_family)
     st.error = review_exhausted_error(tried, skipped_reviewers, st.skipped_cooling_review,
-                                      not_offered_reviewers)
+                                      not_offered_reviewers, st.skipped_no_sandbox)
 
 
 def review_second_pass(st, profile, review_card_copy, gated_snapshot):
@@ -250,6 +250,7 @@ def trim_pipeline_lines(st, lines, head_count, fix_lines):
                 if rec is st.executor_rec or rec is st.review_rec]
     prefix = (head_count + bool(st.error) + bool(st.pending_file) + bool(st.reordered)
               + bool(st.skipped_cooling) + bool(st.skipped_not_offered)
+              + bool(st.skipped_no_sandbox)
               + (st.reviewer_profile in CLAUDE_REVIEWS)
               + bool(st.executor_error_after_commit))
     tail = 2 + len(fix_lines)
@@ -309,6 +310,11 @@ def pipeline_summary(st, c, head):
         lines.append("- skipped not offered: " + ", ".join(
             f"{entry['profile']} ({entry['pattern']} not in agy models)"
             for entry in st.skipped_not_offered))
+    if st.skipped_no_sandbox:
+        lines.append("- skipped without sandbox: " + ", ".join(
+            f"{entry['profile']} ({entry['sandbox']}"
+            + (f"; install: {entry['fix']})" if entry.get("fix") else ")")
+            for entry in st.skipped_no_sandbox))
     if st.reviewer_profile in CLAUDE_REVIEWS:
         lines.append(f"- reviewed by the fallback reviewer {st.reviewer_profile} "
                      f"({MODELS[st.reviewer_profile][1]}), allowed by the operator")
@@ -339,7 +345,8 @@ def pipeline_summary(st, c, head):
     return summary_file
 
 
-ROUTE_SKIP_FIELDS = ("reordered", "skipped_cooling", "skipped_not_offered", "skipped_review_class")
+ROUTE_SKIP_FIELDS = ("reordered", "skipped_cooling", "skipped_not_offered", "skipped_review_class",
+                     "skipped_no_sandbox")
 
 
 def route_skip_fields(st):

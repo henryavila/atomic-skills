@@ -25,6 +25,7 @@ import {
 } from './ui.js';
 import { DEFAULT_MEMORY_PATH } from './providers/skills-file-set.js';
 import { syncGrokPluginHostAfterInstall } from './grok-host-sync.js';
+import { ensureClaudeSandboxDeps } from './claude-sandbox-deps.js';
 // P0-B / F-002 consumer fallback — DELETE import when engine drop-revert is pinned.
 import { revertDroppedAutoUpdateEffects } from './runtime-layers/auto-update-drop-revert.js';
 import {
@@ -481,7 +482,7 @@ function executeInstall(context, language, ides, globalInstructions) {
 }
 
 /** Non-interactive (`--yes`) install: clean legacy orphans, install, report. */
-function runNonInteractiveInstall(context) {
+async function runNonInteractiveInstall(context) {
   const { basePath, language, ides, pkgVersion, safeOrphans, unsafeOrphans } = context;
   if (ides.length === 0) {
     console.error(`  ${pc.red('Error:')} No IDEs detected. Use --ide to specify.`);
@@ -500,6 +501,8 @@ function runNonInteractiveInstall(context) {
   console.log(`◇ ${msg(language).installingMsg(pkgVersion)}`);
   const result = executeInstall(context, language, ides, context.options.globalInstructions);
   showNonInteractiveResult(result, ides, language);
+  // --yes is the operator's yes: with a terminal, sudo asks for the password there.
+  await ensureClaudeSandboxDeps({ lang: language });
 }
 
 function buildInteractiveConfig(context) {
@@ -617,6 +620,16 @@ async function runInteractiveInstall(context) {
   if (global.cancelled) return;
   const result = executeInstall(context, config.lang, config.ides, global.value);
   showPostInstall(result, config.ides, config.lang, context.isFirstInstall);
+  await ensureClaudeSandboxDeps({
+    lang: config.lang,
+    confirm: async (state) => {
+      const answer = await p.confirm({
+        message: config.lang === 'pt' ? `Instalar agora? (${state.command})` : `Install now? (${state.command})`,
+        initialValue: true,
+      });
+      return !p.isCancel(answer) && answer === true;
+    },
+  });
 }
 
 export async function install(projectDir, options = {}) {
@@ -675,7 +688,7 @@ export async function install(projectDir, options = {}) {
   };
 
   if (settings.yes) {
-    runNonInteractiveInstall(context);
+    await runNonInteractiveInstall(context);
     return;
   }
   await runInteractiveInstall(context);

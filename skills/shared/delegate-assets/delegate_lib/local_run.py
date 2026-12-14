@@ -21,10 +21,11 @@ from delegate_lib.core import (
     tree_snapshot,
 )
 from delegate_lib.failures import (
-    FailureInput, agy_denied_permission, check_claude_login, child_environment, classify_failure,
-    claude_login_help, claude_login_missing, error_exit_fields, review_severity_fields,
+    FailureInput, agy_denied_permission, check_claude_login, check_claude_sandbox, child_environment,
+    classify_failure, claude_login_help, claude_login_missing, error_exit_fields, review_severity_fields,
 )
 from delegate_lib.claude_output import split_claude_output
+from delegate_lib.claude_sandbox import claude_sandbox, sandbox_help
 from delegate_lib.queues import waiting_marker
 from delegate_lib.outside import (
     outside_changes, outside_snapshot,
@@ -35,7 +36,8 @@ from delegate_lib.process import (
 )
 from delegate_lib.run_setup import (
     LocalOutcome, RunOptions, _dispatch_remote, _prepare_local_run, _prepare_prompt,
-    _prepare_run_paths, _record_input_failure, _refuse_incompatible_cli, _resolve_run_identity,
+    _prepare_run_paths, _record_input_failure, _refuse_incompatible_cli, _refuse_no_sandbox,
+    _resolve_run_identity,
 )
 from delegate_lib.slots import (
     SlotLock, SlotTimeoutError, _get_active_slots, check_paused, process_identity,
@@ -334,6 +336,13 @@ def _local_run_record(task, role, run, outcome, outside=None):
         if rec["failure"] == "error" and claude_login_missing(setup.last_msg):
             rec["hint"] = claude_login_help("Claude Code refused the local login")
             print(f"delegate: {rec['hint']}", file=sys.stderr)
+        if rec["failure"] == "sandbox_unavailable":
+            sandbox = claude_sandbox()
+            rec["hint"] = (sandbox_help(identity.profile or "the Claude reviewer", sandbox)
+                           if not sandbox["ok"] else
+                           "Claude Code refused to start without a working sandbox; its stderr "
+                           f"says why ({setup.stderr}). See code.claude.com/docs/en/sandbox-troubleshooting")
+            print(f"delegate: {rec['hint']}", file=sys.stderr)
     if run.stalled:
         rec["idle_s"] = round(run.progress.idle_s())
     if options.resume:
@@ -376,7 +385,7 @@ def execute_run(task_id, task, role, options=None, **fields):
         return _record_input_failure(setup)
     if options.host:
         return _dispatch_remote(task, role, setup)
-    refused = _refuse_incompatible_cli(setup)
+    refused = _refuse_incompatible_cli(setup) or _refuse_no_sandbox(setup)
     if refused is not None:
         return refused
     return _run_local_executor(task, role, setup)
@@ -386,6 +395,7 @@ def cmd_run(a):
     refuse_outside_workstream(a.role, a.cwd)
     if (a.profile in CLAUDE_REVIEWS and a.role == "review" and a.allow_claude_review and not a.host
             and a.author_family not in (None, "anthropic")):
+        check_claude_sandbox(a.profile)
         check_claude_login()
     set_attribution(a.cwd, a.milestone)
     rec = execute_run(
