@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.8.1] - 2026-12-14
+
+### Fixed
+
+- **Installing the package no longer needs git.** `@henryavila/minimalist-installer` now comes from npm at the exact version `0.2.0` instead of a GitHub commit, so `npm install -g @henryavila/atomic-skills` fetches every dependency from the registry. The `src/` of 0.2.0 is the code that was pinned before.
+
 ## [2.8.0] - 2026-12-14
 
 ### Added
@@ -640,7 +646,8 @@ before the paid codex pass, and so codex sees a CLEANED artifact without
 anchoring on local findings (reverse order would let self-preference bias
 contaminate the cross-model invariant).
 
-[Unreleased]: https://github.com/henryavila/atomic-skills/compare/v2.8.0...HEAD
+[Unreleased]: https://github.com/henryavila/atomic-skills/compare/v2.8.1...HEAD
+[2.8.1]: https://github.com/henryavila/atomic-skills/releases/tag/v2.8.1
 [2.8.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.8.0
 [2.7.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.7.0
 [2.6.1]: https://github.com/henryavila/atomic-skills/releases/tag/v2.6.1
