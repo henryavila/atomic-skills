@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-14
+
+### Added
+
+- **Batches inside a workstream.** `workstream batch open`, `usage` and `close` run a closed list of cards as one batch of a workstream that lasts. The new `/atomic-skills:batch` skill opens a batch on the owner's yes and closes it only when the runner confirms that every card has a verdict, the package PR is open or merged and nothing runs in the background. The `SessionStart` hook names the living state of the open or last batch, and the `Stop` hook shows a non-blocking notice when the batch can close.
+- **Delegate: every record names the runner that wrote it.** Every `run`, `pipeline`, verdict and exception record carries the hash of the runner code, its commit, branch and release. A copy that is behind its source is marked `stale`, and `status` shows the runner line. `delegate.py exception --id --reason [--kind no_runner|unreleased_runner|other]` records work done outside the runner, and `report` lists it.
+- **Delegate: the host gate waits for a quiet machine**, records the hash of its script and runs once more on the same `HEAD` (`--gate-retries`).
+- **Delegate: queues and weekly limits in `status` and `route`**, and a cap of pipelines per orchestrator (`DELEGATE_MAX_PIPELINES`, default 2; give each orchestrator its own `DELEGATE_ORCHESTRATOR`). The card no longer attributes a decision to the owner.
+- **Delegate: the Claude reviewer records its usage** (JSON output), and each batch gets a usage record.
+- **Delegate: a reviewer that exits with an error passes the review to the next one** on the route.
+- **Delegate: the Codex reviewer writes only in a per-run scratch** under `$TMPDIR`, through the permission profile of codex-cli 0.170.0 or later.
+- **Delegate: `review-pending --drop <id> --reason`** gives up a pending review with a recorded reason.
+- **Delegate: `record --majors-confirmed`** records the majors the orchestrator judged real, and `report` shows each reviewer's hit rate.
+- **Delegate: a warning when a Claude reviewer follows a single other family.**
+
+### Changed
+
+- **Delegate: the unreleased-runner warning appears only on commands that launch work** (`run`, `pipeline`, `review-pending --id`).
+- **Delegate: a fidelity review also takes the Sonnet reviewer**, which has a shell.
+- **Delegate: the Claude reviewer scratch is a short name in `$TMPDIR`**, so its shell stays off the internal disk.
+- Pinned `@henryavila/minimalist-installer` to the fix that never steals a live lock (henryavila/minimalist-installer#5).
+
+### Fixed
+
+- **Workstream: `batch open` and `workstream close` decide under the workstream lock.** A close that lands while `batch open` waits makes it exit, and an item added while `close` waits keeps the workstream open. A batch closes only on facts read under the lock, and `next` acts only inside the open batch, without hiding blocking triage.
+- **Delegate: Antigravity models resolve from the `agy` catalogue**, and a model's family derives from its id.
+- **Delegate: a skipped route names its real cause**, including the cooling executor and an explicit reviewer. The short route warning reads the reordered route.
+- **Delegate: the live Antigravity quota no longer clears a cooldown the run log holds.**
+- **Delegate: `outside_cwd` no longer counts the worktrees and branches of the runner's other pipelines.**
+- **Delegate: a review that is not offered stays pending and is reported**, a gone reviewer is named, a raw Codex review keeps its family, and a lost runner record keeps the launched model.
+- **Delegate: the installed runner hashes like its source.** The installation also no longer breaks inside an app repository, and the cap lock, dead markers, gate pause, pending gate fields and Claude `errors[]` are handled.
+- **Delegate: the scratch path is escaped as a TOML basic string**, including characters outside the BMP and control characters.
+- Tests: the npm children of the install tests ignore the user's npm settings, and the `progress` SIGINT test no longer depends on a 2-second budget.
+
 ## [2.7.0] - 2026-12-12
 
 ### Changed
@@ -606,7 +640,8 @@ before the paid codex pass, and so codex sees a CLEANED artifact without
 anchoring on local findings (reverse order would let self-preference bias
 contaminate the cross-model invariant).
 
-[Unreleased]: https://github.com/henryavila/atomic-skills/compare/v2.7.0...HEAD
+[Unreleased]: https://github.com/henryavila/atomic-skills/compare/v2.8.0...HEAD
+[2.8.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.8.0
 [2.7.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.7.0
 [2.6.1]: https://github.com/henryavila/atomic-skills/releases/tag/v2.6.1
 [2.6.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.6.0
