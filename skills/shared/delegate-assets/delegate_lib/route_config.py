@@ -252,7 +252,12 @@ class RouteConfig:
         return self.data.get("orchestrator_family") or "anthropic"
 
     def effective(self):
-        """Every known key with the value it resolves to now."""
+        """Every known key with the value it resolves to now.
+
+        Chosen by this executor: `effective` follows the same fallbacks as the
+        getters, so a configured `default` also shows under each role or family;
+        `sources` keeps the direct origin of each key instead.
+        """
         out = {}
         out["version"] = self.data.get("version", CONFIG_VERSION)
         out["orchestrator_family"] = self.orchestrator_family()
@@ -271,6 +276,9 @@ class RouteConfig:
 
 
 def _builtins():
+    # Chosen by this executor: a family with no REVIEW_ROUTES entry (anthropic)
+    # is still listed, with an empty value, so `--all` answers for every family
+    # the schema accepts.
     values = {
         "version": CONFIG_VERSION,
         "orchestrator_family": "anthropic",
@@ -330,6 +338,9 @@ def cmd_config(a):
         return
     effective = config.effective()
     if a.action == "get":
+        # Chosen by this executor: a known key with no configured value and no
+        # built-in route (executor_routes.default, review_routes.default) is
+        # refused like an unknown one.
         if a.key not in effective:
             raise ConfigError(f"unknown key {a.key}")
         print(_format(effective[a.key]))
