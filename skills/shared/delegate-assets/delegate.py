@@ -20,6 +20,8 @@ Subcommands:
             quota or a free slot, or finish one (--id).
   route     print the executor route and the review routes for a role, with the
             profiles that can run now first and the limits still in force.
+  config    show, read or check the layered route config (user, project,
+            project-local, each overriding the one before).
   profiles  list configured profiles and whether each executor CLI is available.
   remote-gc     free what old remote checkouts hold on a host (with --host).
   remote-clean  remove a remote task checkout, its kept copies and run files (with --host).
@@ -153,6 +155,9 @@ from delegate_lib.remote_run import (
 )
 from delegate_lib.review_routes import (
     pending_files, first_reviewer_back, canonical_route,
+)
+from delegate_lib.route_config import (
+    add_config_parser,
 )
 from delegate_lib.review_summary import (
     review_findings, review_summary, review_pipeline_fields, conclude, final_lines,
@@ -558,6 +563,7 @@ def main():
     add_peak_parser(sub)
     add_review_pending_parser(sub)
     add_route_parser(sub)
+    add_config_parser(sub)
     add_profiles_parser(sub)
     add_remote_clean_parser(sub)
     add_remote_gc_parser(sub)
