@@ -1,13 +1,14 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
 import {
-  mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   git,
   initGitRepo,
+  readLogRecords,
   runDelegate,
 } from './helpers/delegate-runner-kit.js';
 
@@ -216,5 +217,63 @@ describe('delegate.py layered route config', () => {
     const bad = delegate(['config', 'get', 'executor_routes.nope']);
     assert.equal(bad.status, 2);
     assert.match(bad.stderr, /unknown key/);
+  });
+
+  it('config set writes the project layer and config get reads it back', () => {
+    const res = delegate(['config', 'set', 'executor_routes.default', 'savant,codex', '--scope', 'project']);
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(existsSync(projectPath()), 'the project file is created');
+    const written = JSON.parse(readFileSync(projectPath(), 'utf8'));
+    assert.equal(written.version, 1);
+    const get = delegate(['config', 'get', 'executor_routes.default']);
+    assert.equal(get.status, 0, get.stderr);
+    assert.equal(get.stdout.trim(), 'savant,codex');
+  });
+
+  it('the project-local set wins and unset restores the project value', () => {
+    for (const [scope, value] of [['user', 'flash'], ['project', 'codex'], ['project-local', 'savant']]) {
+      const res = delegate(['config', 'set', 'executor_routes.default', value, '--scope', scope]);
+      assert.equal(res.status, 0, `${scope}: ${res.stderr}`);
+    }
+    let get = delegate(['config', 'get', 'executor_routes.default']);
+    assert.equal(get.stdout.trim(), 'savant');
+    const unset = delegate(['config', 'unset', 'executor_routes.default', '--scope', 'project-local']);
+    assert.equal(unset.status, 0, unset.stderr);
+    get = delegate(['config', 'get', 'executor_routes.default']);
+    assert.equal(get.stdout.trim(), 'codex');
+  });
+
+  it('a set leaves one config_change record with the old and the new value', () => {
+    const res = delegate(['config', 'set', 'executor_routes.default', 'savant,codex', '--scope', 'project']);
+    assert.equal(res.status, 0, res.stderr);
+    const records = readLogRecords(atomicHome).filter(record => record.kind === 'config_change');
+    assert.equal(records.length, 1);
+    assert.equal(records[0].key, 'executor_routes.default');
+    assert.equal(records[0].scope, 'project');
+    assert.equal(records[0].path, projectPath());
+    assert.equal(records[0].before, null);
+    assert.equal(records[0].after, 'savant,codex');
+  });
+
+  it('an invalid profile exits 2 and leaves the file byte-identical', () => {
+    const path = writeProject({ executor_routes: { default: ['flash'] } });
+    const before = readFileSync(path);
+    const res = delegate(['config', 'set', 'executor_routes.default', 'nope', '--scope', 'project']);
+    assert.equal(res.status, 2, res.stderr);
+    assert.match(res.stderr, /nope/);
+    assert.deepEqual(readFileSync(path), before);
+  });
+
+  it('from a linked worktree project writes the worktree and project-local the main checkout', () => {
+    const linked = join(root, 'linked');
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/write-config', linked);
+    let res = delegate(['config', 'set', 'executor_routes.default', 'codex', '--scope', 'project'], {}, linked);
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(existsSync(join(linked, '.atomic-skills', 'delegate.json')));
+    assert.equal(existsSync(projectPath()), false);
+    res = delegate(['config', 'set', 'executor_routes.default', 'savant', '--scope', 'project-local'], {}, linked);
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(existsSync(projectPath('delegate.local.json')));
+    assert.equal(existsSync(join(linked, '.atomic-skills', 'delegate.local.json')), false);
   });
 });
