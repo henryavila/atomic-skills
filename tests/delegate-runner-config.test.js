@@ -1,0 +1,184 @@
+import { describe, it, beforeEach, afterEach } from 'node:test';
+import { strict as assert } from 'node:assert';
+import {
+  mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import {
+  git,
+  initGitRepo,
+  runDelegate,
+} from './helpers/delegate-runner-kit.js';
+
+const BUILTIN_EXECUTOR = ['hy4-flash', 'flash', 'savant', 'codex', 'agy'];
+
+describe('delegate.py layered route config', () => {
+  let root;
+  let atomicHome;
+  let emptyHome;
+  let repoDir;
+  let baseEnv;
+
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'as-delegate-config-')));
+    atomicHome = join(root, 'atomic-home');
+    emptyHome = join(root, 'empty-home');
+    repoDir = join(root, 'repo');
+    mkdirSync(join(atomicHome, 'delegate'), { recursive: true });
+    mkdirSync(emptyHome, { recursive: true });
+    mkdirSync(repoDir, { recursive: true });
+    initGitRepo(repoDir);
+    baseEnv = {
+      HOME: emptyHome,
+      ATOMIC_SKILLS_HOME: atomicHome,
+    };
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function projectPath(name = 'delegate.json') {
+    return join(repoDir, '.atomic-skills', name);
+  }
+
+  function writeProject(value, name = 'delegate.json') {
+    const path = projectPath(name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, typeof value === 'string' ? value : `${JSON.stringify(value, null, 2)}\n`);
+    return path;
+  }
+
+  function writeUser(value) {
+    const path = join(atomicHome, 'delegate', 'config.json');
+    writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+    return path;
+  }
+
+  function delegate(args, env = {}, cwd = repoDir) {
+    return runDelegate(args, { ...baseEnv, ...env }, cwd);
+  }
+
+  function showJson(env = {}, cwd = repoDir) {
+    const res = delegate(['config', 'show', '--json'], env, cwd);
+    assert.equal(res.status, 0, res.stderr);
+    return JSON.parse(res.stdout);
+  }
+
+  it('with no file every layer is missing and every source is builtin', () => {
+    const out = showJson();
+    assert.deepEqual(out.layers.map(layer => layer.label),
+      ['user', 'project', 'project-local']);
+    for (const layer of out.layers) assert.equal(layer.exists, false, layer.path);
+    assert.equal(out.layers[0].path, join(atomicHome, 'delegate', 'config.json'));
+    assert.equal(out.layers[1].path, projectPath());
+    assert.equal(out.layers[2].path, projectPath('delegate.local.json'));
+    assert.ok(Object.keys(out.sources).length > 0);
+    for (const [key, source] of Object.entries(out.sources)) {
+      assert.equal(source.source, 'builtin', key);
+      assert.equal(source.path, null, key);
+    }
+    assert.deepEqual(out.effective['executor_routes.implement'], BUILTIN_EXECUTOR);
+    assert.deepEqual(out.effective['review_routes.deepseek'],
+      ['hy4-flash-review', 'savant-review', 'codex-review', 'agy-review', 'agy-sonnet-review']);
+    assert.equal(out.effective.orchestrator_family, 'anthropic');
+  });
+
+  it('the plain output lists each layer and only configured keys', () => {
+    writeProject({ orchestrator_family: 'openai' });
+    const res = delegate(['config', 'show']);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, new RegExp(`^user ${join(atomicHome, 'delegate', 'config.json')} missing$`, 'm'));
+    assert.match(res.stdout, new RegExp(`^project ${projectPath()} present$`, 'm'));
+    assert.match(res.stdout, /^orchestrator_family: openai \[project\]$/m);
+    // A built-in key is hidden without --all and printed with it.
+    assert.doesNotMatch(res.stdout, /^executor_routes\.implement:/m);
+    const all = delegate(['config', 'show', '--all']);
+    assert.equal(all.status, 0, all.stderr);
+    assert.match(all.stdout, new RegExp(`^executor_routes\\.implement: ${BUILTIN_EXECUTOR.join(',')} \\[builtin\\]$`, 'm'));
+  });
+
+  it('user, project and project-local override each other in that order', () => {
+    writeUser({ executor_routes: { default: ['flash'] } });
+    let out = showJson();
+    assert.deepEqual(out.effective['executor_routes.default'], ['flash']);
+    assert.equal(out.sources['executor_routes.default'].source, 'user');
+    assert.deepEqual(out.effective['executor_routes.implement'], ['flash']);
+
+    writeProject({ executor_routes: { default: 'codex' } });
+    out = showJson();
+    assert.deepEqual(out.effective['executor_routes.default'], ['codex']);
+    assert.equal(out.sources['executor_routes.default'].source, 'project');
+
+    writeProject({ executor_routes: { default: ['savant'] } }, 'delegate.local.json');
+    out = showJson();
+    assert.deepEqual(out.effective['executor_routes.default'], ['savant']);
+    assert.equal(out.sources['executor_routes.default'].source, 'project-local');
+    assert.deepEqual(out.effective['executor_routes.implement'], ['savant']);
+  });
+
+  it('from a linked worktree it reads the project files of the main checkout', () => {
+    const linked = join(root, 'linked');
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/config', linked);
+    const path = writeProject({ executor_routes: { default: ['codex'] } });
+    const out = showJson({}, linked);
+    assert.deepEqual(out.effective['executor_routes.default'], ['codex']);
+    assert.equal(out.sources['executor_routes.default'].source, 'project');
+    assert.equal(out.sources['executor_routes.default'].path, path);
+    const layer = out.layers.find(entry => entry.path === path);
+    assert.ok(layer, 'the main checkout project file is a layer');
+    assert.equal(layer.exists, true);
+  });
+
+  it('a review route names a review profile, so flash is read back as flash-review', () => {
+    writeProject({ review_routes: { default: ['flash'] } });
+    const out = showJson();
+    assert.deepEqual(out.effective['review_routes.default'], ['flash-review']);
+    assert.deepEqual(out.effective['review_routes.deepseek'], ['flash-review']);
+    assert.deepEqual(out.effective['review_routes.tencent'], ['flash-review']);
+  });
+
+  it('an invalid layer exits 2 naming the file and the key, never falling back', () => {
+    const cases = [
+      { name: 'invalid JSON', content: '{"executor_routes": ', key: null, detail: /invalid JSON/ },
+      { name: 'unknown key', content: { bogus: {} }, key: 'bogus' },
+      { name: 'unknown profile', content: { executor_routes: { default: ['nope'] } },
+        key: 'executor_routes.default', detail: /nope/ },
+      { name: 'executor is a review profile', content: { executor_routes: { default: ['flash-review'] } },
+        key: 'executor_routes.default' },
+      { name: 'repeated profile', content: { executor_routes: { default: ['flash', 'deepseek-light'] } },
+        key: 'executor_routes.default', detail: /repeated profile/ },
+      { name: 'review is not a review profile', content: { review_routes: { default: ['codex'] } },
+        key: 'review_routes.default' },
+    ];
+    for (const testCase of cases) {
+      const path = writeProject(testCase.content);
+      const res = delegate(['config', 'show']);
+      assert.equal(res.status, 2, `${testCase.name}: ${res.stderr}`);
+      assert.ok(res.stderr.includes(path), `${testCase.name} names the file: ${res.stderr}`);
+      if (testCase.key) assert.ok(res.stderr.includes(testCase.key),
+        `${testCase.name} names the key: ${res.stderr}`);
+      if (testCase.detail) assert.match(res.stderr, testCase.detail, testCase.name);
+      const check = delegate(['config', 'check']);
+      assert.equal(check.status, 2, `${testCase.name} check: ${check.stderr}`);
+    }
+  });
+
+  it('config check prints the number of existing layers when every one is valid', () => {
+    writeProject({ orchestrator_family: 'openai' });
+    const res = delegate(['config', 'check']);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout.trim(), 'ok: 1 layer(s)');
+  });
+
+  it('config get prints the effective value and refuses an unknown key', () => {
+    writeProject({ executor_routes: { default: ['flash', 'savant'] } });
+    const ok = delegate(['config', 'get', 'executor_routes.default']);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(ok.stdout.trim(), 'flash,savant');
+    const bad = delegate(['config', 'get', 'executor_routes.nope']);
+    assert.equal(bad.status, 2);
+    assert.match(bad.stderr, /unknown key/);
+  });
+});
