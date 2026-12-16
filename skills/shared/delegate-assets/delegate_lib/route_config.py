@@ -12,17 +12,24 @@ nearest ancestor holding `.atomic-skills` (outside git). A missing file is not
 an error; a file that does not follow the schema is, and it stops the command
 with exit 2 instead of falling back to a built-in route.
 
+`write_value` and `remove_value` persist one key for one scope: they validate
+the whole document before and after the change, write it atomically under a
+lock, and leave one `config_change` record in the audit log.
+
 This module imports only `delegate_lib.config` and `delegate_lib.core` so that
 `availability.py` can import it later without a cycle.
 """
+import fcntl
 import json
+import os
+import tempfile
 from pathlib import Path
 
 from delegate_lib.config import (
     ALIASES, EXECUTOR_ROUTES, FAMILIES, HOME, MODELS, OPEN_DESIGN_ROUTE,
     REVIEW_PROFILES, REVIEW_ROUTES,
 )
-from delegate_lib.core import common_dir_path, git, usage_error
+from delegate_lib.core import append, common_dir_path, git, now, usage_error
 
 
 USER_CONFIG = HOME / "delegate" / "config.json"
@@ -339,8 +346,232 @@ def _format(value):
     return ",".join(value) if isinstance(value, list) else str(value)
 
 
+SCOPES = ("user", "project", "project-local")
+_MISSING = object()
+
+
+def _top_level(cwd):
+    """The top level of `cwd`: git's, or the nearest ancestor holding the tree."""
+    cwd = Path(cwd).resolve()
+    top = git(str(cwd), "rev-parse", "--show-toplevel")
+    if top:
+        return Path(top).resolve()
+    for candidate in (cwd, *cwd.parents):
+        if (candidate / PROJECT_DIR).is_dir():
+            return candidate
+    # Chosen by this executor: outside git with no `.atomic-skills` ancestor,
+    # the project scope is `cwd` itself (the writer creates the tree there).
+    return cwd
+
+
+def scope_path(scope, cwd=None):
+    """The file one scope writes to.
+
+    `project` is the top level of `cwd`; `project-local` is the primary
+    checkout, the parent of a common directory named `.git`, else that same
+    top level. An unknown scope is a usage error that names it.
+    """
+    cwd = Path.cwd() if cwd is None else Path(cwd)
+    if scope == "user":
+        return USER_CONFIG
+    if scope not in SCOPES:
+        usage_error(f"unknown scope {scope!r}; use user, project or project-local")
+    top = _top_level(cwd)
+    if scope == "project":
+        return top / PROJECT_DIR / PROJECT_FILE
+    common = common_dir_path(str(cwd))
+    main = Path(common).parent if common and Path(common).name == ".git" else top
+    return main / PROJECT_DIR / PROJECT_LOCAL_FILE
+
+
+def split_key(key):
+    """`(section, name)` of a dotted route key; None for `orchestrator_family`.
+
+    Chosen by this executor: an unknown key is a usage error that names it,
+    before any file is read.
+    """
+    if key == "orchestrator_family":
+        return None
+    section, _, name = key.partition(".")
+    allowed = EXECUTOR_KEYS if section == "executor_routes" else ("default", *FAMILIES)
+    if section in ("executor_routes", "review_routes") and name in allowed:
+        return section, name
+    usage_error(f"unknown config key {key!r}; use orchestrator_family, "
+                "executor_routes.<key> or review_routes.<key>")
+
+
+def _lookup(document, key):
+    if key == "orchestrator_family":
+        return document.get(key, _MISSING)
+    section, name = key.split(".", 1)
+    routes = document.get(section)
+    if isinstance(routes, dict) and name in routes:
+        return routes[name]
+    return _MISSING
+
+
+def _apply(document, key, value, remove):
+    if key == "orchestrator_family":
+        if remove:
+            document.pop(key, None)
+        else:
+            document[key] = value
+        return
+    section, name = key.split(".", 1)
+    if remove:
+        routes = document.get(section)
+        if not isinstance(routes, dict):
+            return
+        routes.pop(name, None)
+        if not routes:
+            document.pop(section, None)
+        return
+    routes = document.get(section)
+    if not isinstance(routes, dict):
+        routes = {}
+        document[section] = routes
+    routes[name] = value
+
+
+def _read_document(path):
+    """The document at `path`; an absent file is `{}`.
+
+    A path that exists but cannot be read or parsed is a ConfigError, like a
+    layer in `load`.
+    """
+    if not path.exists() and not path.is_symlink():
+        return {}
+    if not path.is_file():
+        raise ConfigError(f"{path}: cannot read: not a regular file")
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ConfigError(f"{path}: invalid JSON: {exc}")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"{path}: cannot read: {exc}")
+    if not isinstance(document, dict):
+        raise ConfigError(f"{path}: <document>: expected a JSON object")
+    return document
+
+
+def _check(document, path):
+    errors = _validate_document(document, path)
+    if errors:
+        raise ConfigError("\n".join(errors))
+
+
+class _FileLock:
+    """Exclusive `flock` of `<file>.lock`, like `SlotLock`; the lock file stays."""
+
+    def __init__(self, path):
+        self.path = Path(f"{path}.lock")
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.handle = open(self.path, "a+")
+        fcntl.flock(self.handle, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        try:
+            fcntl.flock(self.handle, fcntl.LOCK_UN)
+            self.handle.close()
+        except (OSError, ValueError):
+            pass
+
+
+def _write_atomic(path, document):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(document, indent=2) + "\n")
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def _record_change(scope, path, key, before, after):
+    append({"kind": "config_change", "at": now().isoformat(timespec="seconds"),
+            "scope": scope, "path": str(path), "key": key,
+            "before": None if before is _MISSING else before, "after": after})
+
+
+def write_value(scope, key, value, cwd=None):
+    """Persist one key in one scope and log the change; returns the file path.
+
+    The file is read, validated, changed, validated again and replaced under
+    the lock, so a reader never sees a half-written or invalid document, and an
+    invalid hand edit is refused (ConfigError) instead of overwritten. A file
+    this creates carries `"version": 1`.
+    """
+    path = scope_path(scope, cwd)
+    split_key(key)
+    with _FileLock(path):
+        document = _read_document(path)
+        if not path.exists() and not path.is_symlink():
+            document = {"version": CONFIG_VERSION, **document}
+        _check(document, path)
+        before = _lookup(document, key)
+        _apply(document, key, value, remove=False)
+        _check(document, path)
+        _write_atomic(path, document)
+        _record_change(scope, path, key, before, value)
+    return path
+
+
+def remove_value(scope, key, cwd=None):
+    """Remove one key from one scope and log the change; returns the file path.
+
+    A key that is not there is a successful no-op: nothing is written and
+    nothing is logged. An invalid file is still refused (ConfigError).
+    """
+    path = scope_path(scope, cwd)
+    split_key(key)
+    with _FileLock(path):
+        if not path.exists() and not path.is_symlink():
+            return path
+        document = _read_document(path)
+        _check(document, path)
+        before = _lookup(document, key)
+        if before is _MISSING:
+            return path
+        _apply(document, key, None, remove=True)
+        _check(document, path)
+        _write_atomic(path, document)
+        _record_change(scope, path, key, before, None)
+    return path
+
+
+def _cli_value(key, raw):
+    if key == "orchestrator_family":
+        return raw
+    # A route is the comma-separated form `config get` prints.
+    return ",".join(part.strip() for part in raw.split(",") if part.strip())
+
+
+def _write_command(a):
+    if not a.key:
+        usage_error(f"config {a.action} needs a key")
+    if not a.scope:
+        usage_error(f"config {a.action} needs --scope user, project or project-local")
+    if a.action == "set":
+        if a.value is None:
+            usage_error("config set needs a value")
+        write_value(a.scope, a.key, _cli_value(a.key, a.value), a.cwd)
+    else:
+        remove_value(a.scope, a.key, a.cwd)
+
+
 def cmd_config(a):
-    """`config show|get|check`: read-only views of the layered route config."""
+    """`config show|get|check` read the layered config; `set|unset` write it."""
+    if a.action in ("set", "unset"):
+        _write_command(a)
+        return
     config = load(a.cwd)
     if a.action == "check":
         print(f"ok: {sum(1 for layer in config.layers if layer['exists'])} layer(s)")
@@ -368,9 +599,11 @@ def cmd_config(a):
 
 
 def add_config_parser(sub):
-    parser = sub.add_parser("config", help="show, read or check the layered route config")
-    parser.add_argument("action", choices=["show", "get", "check"])
-    parser.add_argument("key", nargs="?", help="get: the dotted key to print")
+    parser = sub.add_parser("config", help="show, read, check or write the layered route config")
+    parser.add_argument("action", choices=["show", "get", "check", "set", "unset"])
+    parser.add_argument("key", nargs="?", help="get/set/unset: the dotted key")
+    parser.add_argument("value", nargs="?", help="set: the value; a route is comma-separated")
+    parser.add_argument("--scope", help="set/unset: user, project or project-local")
     parser.add_argument("--cwd", default=".", help="the repository to resolve the project layers for")
     parser.add_argument("--json", action="store_true", help="show: print layers, effective and sources as JSON")
     parser.add_argument("--all", action="store_true", help="show: also print every built-in key")

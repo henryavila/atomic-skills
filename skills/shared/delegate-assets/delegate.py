@@ -20,7 +20,7 @@ Subcommands:
             quota or a free slot, or finish one (--id).
   route     print the executor route and the review routes for a role, with the
             profiles that can run now first and the limits still in force.
-  config    show, read or check the layered route config (user, project,
+  config    show, read, check or write the layered route config (user, project,
             project-local, each overriding the one before).
   profiles  list configured profiles and whether each executor CLI is available.
   remote-gc     free what old remote checkouts hold on a host (with --host).
