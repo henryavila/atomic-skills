@@ -201,6 +201,20 @@ describe('delegate.py pipeline reads the layered route config', () => {
     assert.throws(() => readLogRecords(atomicHome), { code: 'ENOENT' });
   });
 
+  it('an invalid config exits 2 even when both route flags are given', () => {
+    const path = writeProject({ executor_routes: { default: ['nope'] } });
+    const res = runDelegate(
+      pipelineArgs(['--route', 'hy4-flash', '--review-route', 'savant-review']),
+      steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, cleanReview()]),
+    );
+    assert.equal(res.status, 2, res.stderr);
+    assert.ok(res.stderr.includes(path), res.stderr);
+    assert.ok(res.stderr.includes('executor_routes.default'), res.stderr);
+    assert.match(res.stderr, /nope/);
+    assert.doesNotMatch(res.stderr, /Traceback/);
+    assert.throws(() => readLogRecords(atomicHome), { code: 'ENOENT' });
+  });
+
   it('--cwd in a linked worktree reads the main checkout project file', () => {
     const linked = join(root, 'linked');
     git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/config-pipeline', linked);

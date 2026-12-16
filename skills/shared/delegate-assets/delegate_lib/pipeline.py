@@ -155,21 +155,18 @@ def _canonical_or_exit(canonical, raw):
 
 def pipeline_route_pair(a):
     """The route and the review route: the flags, else the layered config."""
-    route_flag, review_flag = a.route, a.review_route
-    cfg = None
-    if route_flag is None or review_flag is None:
-        # Chosen by this executor: the config is read only when a flag is
-        # missing, so a pipeline that names both never fails on a broken layer.
-        try:
-            cfg = route_config.load(getattr(a, "cwd", None))
-        except route_config.ConfigError as exc:
-            usage_error(str(exc))
+    # The config is loaded even when both flags are given: an invalid layer
+    # stops the pipeline before anything runs, whichever route it would use.
+    try:
+        cfg = route_config.load(getattr(a, "cwd", None))
+    except route_config.ConfigError as exc:
+        usage_error(str(exc))
+    route_flag = a.route
     if route_flag is None:
-        assert cfg is not None  # a missing flag loaded it above
         route_flag = cfg.executor_route(a.role, open_design=(a.risk == "high"))
     route = _canonical_or_exit(canonical_route, route_flag)
+    review_flag = a.review_route
     if review_flag is None:
-        assert cfg is not None  # a missing flag loaded it above
         # The family of the first executor picks the review route, as `route` does.
         review_flag = cfg.review_route(MODELS[route[0]][2])
     return route, _canonical_or_exit(canonical_review_route, review_flag)
