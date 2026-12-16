@@ -18,7 +18,7 @@ About to start the next leva, or a finding from outside, in the same session aft
 
 The front keeps one living state file (the file the project reads first after a `/clear` or a compaction). The leva's card list, each card's state, the usage readings and the "next leva" section live there, not in a second file. `workstream batch open --state <path>` records its path, and the `SessionStart` hook prints it with the hint to call this skill, for the open leva or the last one closed, whatever the session id is after the `/clear`.
 
-The workstream's `--home` must be a worktree of its own for the orchestration, never the package branch: the runner commits one event per change there.
+The workstream's `--home` must be a worktree of its own for the orchestration, never the package branch: the runner commits one event per change there. Like every worktree of the flow it lives in `<repo>-delegate/<slug>` beside the primary tree, for example `/code/shop-delegate/ws`.
 
 ## Open
 
