@@ -119,6 +119,30 @@ describe('delegate.py layered route config', () => {
     assert.deepEqual(out.effective['executor_routes.implement'], ['savant']);
   });
 
+  it('an inherited route reports the source of the key it fell back to', () => {
+    const userPath = writeUser({
+      executor_routes: { default: ['flash'] },
+      review_routes: { default: ['codex-review'] },
+    });
+    let out = showJson();
+    assert.equal(out.sources['executor_routes.default'].source, 'user');
+    assert.equal(out.sources['executor_routes.implement'].source, 'user');
+    assert.equal(out.sources['executor_routes.implement'].path, userPath);
+    assert.equal(out.sources['executor_routes.open_design'].source, 'user');
+    assert.equal(out.sources['review_routes.tencent'].source, 'user');
+    assert.equal(out.sources['orchestrator_family'].source, 'builtin');
+    const all = delegate(['config', 'show', '--all']);
+    assert.equal(all.status, 0, all.stderr);
+    assert.match(all.stdout, /^executor_routes\.implement: .* \[user\]$/m);
+
+    // A key set directly keeps its own source, and open_design never borrows a role key.
+    writeProject({ executor_routes: { implement: ['codex'] } });
+    out = showJson();
+    assert.equal(out.sources['executor_routes.implement'].source, 'project');
+    assert.equal(out.sources['executor_routes.fix'].source, 'user');
+    assert.equal(out.sources['executor_routes.open_design'].source, 'user');
+  });
+
   it('from a linked worktree it reads the project files of the main checkout', () => {
     const linked = join(root, 'linked');
     git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/config', linked);

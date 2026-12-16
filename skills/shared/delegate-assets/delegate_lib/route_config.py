@@ -306,6 +306,43 @@ class RouteConfig:
             out[f"review_routes.{family}"] = self.review_route(family)
         return out
 
+    def _source(self, key=None):
+        """Where `key` came from, or the builtin entry when no file set it."""
+        if key is None:
+            return {"source": "builtin", "path": None}
+        return self.sources.get(key, {"source": "builtin", "path": None})
+
+    def resolved_sources(self):
+        """The layer that really supplied each key of `effective()`.
+
+        Follows exactly the fallbacks of the getters: a key set directly keeps
+        its source, a key that fell back to `default` takes the source of
+        `default`, and a key with no configured ancestor is `builtin`.
+        """
+        executor_routes = self.data.get("executor_routes") or {}
+        review_routes = self.data.get("review_routes") or {}
+        out = {}
+        for key in self.effective():
+            if key.startswith("executor_routes."):
+                name = key.split(".", 1)[1]
+                if name in executor_routes:
+                    out[key] = self._source(key)
+                elif "default" in executor_routes:
+                    out[key] = self._source("executor_routes.default")
+                else:
+                    out[key] = self._source()
+            elif key.startswith("review_routes."):
+                family = key.split(".", 1)[1]
+                if family in review_routes:
+                    out[key] = self._source(key)
+                elif "default" in review_routes:
+                    out[key] = self._source("review_routes.default")
+                else:
+                    out[key] = self._source()
+            else:
+                out[key] = self._source(key)
+        return out
+
 
 def _builtins():
     # Chosen by this executor: a family with no REVIEW_ROUTES entry (anthropic)
@@ -608,12 +645,13 @@ def cmd_config(a):
         return
     if a.json:
         print(json.dumps({"layers": config.layers, "effective": effective,
-                          "sources": config.sources}, indent=2))
+                          "sources": config.resolved_sources()}, indent=2))
         return
     for layer in config.layers:
         print(f"{layer['label']} {layer['path']} {'present' if layer['exists'] else 'missing'}")
+    sources = config.resolved_sources() if a.all else config.sources
     for key, value in effective.items():
-        source = config.sources.get(key, {}).get("source", "builtin")
+        source = sources.get(key, {}).get("source", "builtin")
         if source == "builtin" and not a.all:
             continue
         print(f"{key}: {_format(value)} [{source}]")
