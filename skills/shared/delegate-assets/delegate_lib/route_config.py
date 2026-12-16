@@ -249,6 +249,18 @@ class RouteConfig:
             return self._executor("default")
         return list(EXECUTOR_ROUTES[role])
 
+    def executor_source(self, role, open_design=False):
+        """The layer that supplied the route `executor_route` resolves, or builtin."""
+        routes = self.data.get("executor_routes") or {}
+        if open_design:
+            key = ("open_design" if "open_design" in routes
+                   else "default" if "default" in routes else None)
+        else:
+            key = role if role in routes else "default" if "default" in routes else None
+        if key is None:
+            return "builtin"
+        return self.sources.get(f"executor_routes.{key}", {}).get("source", "builtin")
+
     def review_route(self, family):
         """The review route of a family: the family key, else `default`, else
         the built-in route (none for a family the table does not name)."""
@@ -258,6 +270,15 @@ class RouteConfig:
         if "default" in routes:
             return self._review("default")
         return list(REVIEW_ROUTES.get(family, []))
+
+    def review_families(self):
+        """Every family `route` prints a review route for: the built-in keys,
+        then any family a config file names, never `default`."""
+        families = list(REVIEW_ROUTES)
+        for family in (self.data.get("review_routes") or {}):
+            if family != "default" and family not in families:
+                families.append(family)
+        return families
 
     def orchestrator_family(self):
         return self.data.get("orchestrator_family") or "anthropic"

@@ -11,8 +11,9 @@ from delegate_lib.config import (
 )
 from delegate_lib.model_catalog import agy_models, resolve_model
 from delegate_lib.core import (
-    find_optional, in_peak, now,
+    find_optional, in_peak, now, usage_error,
 )
+from delegate_lib import route_config
 from delegate_lib.failures import (
     claude_login, claude_login_help, claude_login_problem,
 )
@@ -409,8 +410,11 @@ def review_warning(profile, avail, cheap=None, review_routes=None, review_class=
     return f"{profile}: {reason}{fallback}"
 
 
-def executor_route(role, open_design=False):
-    """The fixed route for a role. Flash leads at every hour; no route names Muse."""
+def executor_route(role, open_design=False, cfg=None):
+    """The route for a role: the layered config's when one is given, else the
+    fixed route. No route names Muse unless the config does."""
+    if cfg is not None:
+        return cfg.executor_route(role, open_design)
     return list(OPEN_DESIGN_ROUTE if open_design else EXECUTOR_ROUTES[role])
 
 
@@ -528,15 +532,57 @@ def route_short_warnings(review_class, route, review_routes, cheap, avail):
     return short_review_routes(route, [], lambda p: usable(p, avail), per_family=per_family)
 
 
+def load_route_config(cwd="."):
+    """The layered route config of `cwd`; a bad layer ends the command with exit 2."""
+    try:
+        return route_config.load(cwd)
+    except route_config.ConfigError as exc:
+        usage_error(str(exc))
+
+
+def route_line(route, source):
+    """The `route:` line, naming the layer when it is not the built-in route."""
+    return "route: " + ",".join(route) + ("" if source == "builtin" else f" [{source}]")
+
+
+def config_lines(cfg):
+    """One `config:` line per layer that exists."""
+    return [f"config: {layer['label']} {layer['path']}"
+            for layer in cfg.layers if layer["exists"]]
+
+
+def chosen_family(flag, cfg):
+    """The --orchestrator-family flag, else the config's family."""
+    return flag or cfg.orchestrator_family()
+
+
+def configured_review_routes(cfg, avail, review_class, cheap):
+    """Every family's review route from the config, ordered and classed."""
+    return review_class_routes(
+        {family: order_route(cfg.review_route(family), avail)
+         for family in cfg.review_families()},
+        review_class, cheap)
+
+
+def print_cooling(avail):
+    """The `cooling:` lines, grouped by reset time and source."""
+    groups: dict[tuple, list] = {}
+    for name, state in avail.items():
+        if state["cooling_until"]:
+            groups.setdefault((state["cooling_until"], state["reset_source"]), []).append(name)
+    for (until, source), names in sorted(groups.items()):
+        print(f"cooling: {', '.join(names)} until {until} ({source})")
+
+
 def cmd_route(a):
+    cfg = load_route_config(a.cwd)
+    orchestrator_family = chosen_family(a.orchestrator_family, cfg)
     avail = availability()
     peak = in_peak()
     risk = "high" if a.open_design or a.review_class == "fidelity" else a.risk
-    cheap = cheap_reviewer(a.orchestrator_family, risk)
-    route = order_route(executor_route(a.role, a.open_design), avail)
-    review_routes = review_class_routes(
-        {family: order_route(profiles, avail) for family, profiles in REVIEW_ROUTES.items()},
-        a.review_class, cheap)
+    cheap = cheap_reviewer(orchestrator_family, risk)
+    route = order_route(executor_route(a.role, a.open_design, cfg), avail)
+    review_routes = configured_review_routes(cfg, avail, a.review_class, cheap)
     warnings = [w for w in (review_warning(p, avail, cheap, review_routes, a.review_class)
                             for p in route) if w]
     load_warning = oversubscription_warning(len(get_active_slots()), cpu_count())
@@ -558,16 +604,19 @@ def cmd_route(a):
     if a.json:
         payload = {"role": a.role, "route": route, "peak": peak, "review_routes": review_routes,
                    "review_class": a.review_class,
-                   **reserve_payload(cheap, risk, a.orchestrator_family),
+                   **reserve_payload(cheap, risk, orchestrator_family),
                    "profiles": avail, "quota": quota, "warnings": warnings,
-                   "long_limits": long_limits(avail)}
+                   "long_limits": long_limits(avail),
+                   "config": {"layers": cfg.layers, "sources": cfg.sources}}
         if bad_names:
             payload["incompatible"] = {"profiles": bad_names, "opencode": bad_version,
                                        "fix": incompatible_message(bad_version)}
         print(json.dumps(payload, indent=2))
         return
-    print("route: " + ",".join(route))
+    print(route_line(route, cfg.executor_source(a.role, a.open_design)))
     print(f"review class: {a.review_class}")
+    for line in config_lines(cfg):
+        print(line)
     print_lines(long_limit_lines(avail))
     if load_warning:
         print(load_warning)
@@ -584,13 +633,8 @@ def cmd_route(a):
     for profile in route:
         family = MODELS[profile][2]
         print(f"review route after {profile} ({family}): " + ",".join(review_routes[family]))
-    print_reserve(cheap, risk, a.orchestrator_family, a.review_class)
-    groups: dict[tuple, list] = {}
-    for name, state in avail.items():
-        if state["cooling_until"]:
-            groups.setdefault((state["cooling_until"], state["reset_source"]), []).append(name)
-    for (until, source), names in sorted(groups.items()):
-        print(f"cooling: {', '.join(names)} until {until} ({source})")
+    print_reserve(cheap, risk, orchestrator_family, a.review_class)
+    print_cooling(avail)
     missing = sorted({state["executor"] for state in avail.values() if not state["found"]})
     if missing:
         print("missing CLI: " + ", ".join(missing))

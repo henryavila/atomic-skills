@@ -474,8 +474,11 @@ def add_route_parser(sub):
                               "approved design or a document against its source: only a reviewer "
                               "with a shell reviews it), logic (default), mechanical (a logic review "
                               "whose route puts the cheap reviewer first)")
-    p_route.add_argument("--orchestrator-family", choices=FAMILIES, default="anthropic",
-                         help="family of the model orchestrating this session, default anthropic; "
+    p_route.add_argument("--cwd", default=".",
+                         help="the repository to resolve the project layers for")
+    p_route.add_argument("--orchestrator-family", choices=FAMILIES, default=None,
+                         help="family of the model orchestrating this session; the config's "
+                              "orchestrator_family fills it when the flag is absent, else anthropic; "
                               "it decides the cheap reviewer")
     p_route.add_argument("--json", action="store_true")
     p_route.set_defaults(f=cmd_route)
