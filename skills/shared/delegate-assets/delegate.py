@@ -282,10 +282,12 @@ def add_pipeline_parser(sub):
     pipe.add_argument("--role", choices=["implement", "fix", "mechanical", "test"])
     pipe.add_argument("--cwd")
     pipe.add_argument("--card")
-    pipe.add_argument("--route")
+    pipe.add_argument("--route",
+                      help="executor route; default: the layered route config (`config show`)")
     pipe.add_argument("--gate")
     pipe.add_argument("--review-card")
-    pipe.add_argument("--review-route")
+    pipe.add_argument("--review-route",
+                      help="review route; default: the layered route config (`config show`)")
     pipe.add_argument("--review-class", choices=REVIEW_CLASSES, default="logic",
                       help="what kind of review the card needs: fidelity (a screen against an "
                            "approved design or a document against its source: only a reviewer with "

@@ -35,6 +35,7 @@ from delegate_lib.prompts import (
 from delegate_lib.remote_protocol import (
     safe_remote_name,
 )
+from delegate_lib import route_config
 from delegate_lib.review_routes import (
     canonical_review_route, canonical_route,
 )
@@ -143,14 +144,33 @@ class PipelineState:
     run_token: object = None
 
 
-def pipeline_route_pair(a):
-    """The route and the review route as the operator wrote them."""
+def _canonical_or_exit(canonical, raw):
+    """Run one route normalizer; a refusal keeps the command's exit shape."""
     try:
-        route, review_route = canonical_route(a.route), canonical_review_route(a.review_route)
+        return canonical(raw)
     except ValueError as exc:
         message = str(exc)
         sys.exit(message if message.startswith("delegate:") else f"delegate: {message}")
-    return route, review_route
+
+
+def pipeline_route_pair(a):
+    """The route and the review route: the flags, else the layered config."""
+    route_flag, review_flag = a.route, a.review_route
+    cfg = None
+    if route_flag is None or review_flag is None:
+        # Chosen by this executor: the config is read only when a flag is
+        # missing, so a pipeline that names both never fails on a broken layer.
+        try:
+            cfg = route_config.load(getattr(a, "cwd", None))
+        except route_config.ConfigError as exc:
+            usage_error(str(exc))
+    if route_flag is None:
+        route_flag = cfg.executor_route(a.role, open_design=(a.risk == "high"))
+    route = _canonical_or_exit(canonical_route, route_flag)
+    if review_flag is None:
+        # The family of the first executor picks the review route, as `route` does.
+        review_flag = cfg.review_route(MODELS[route[0]][2])
+    return route, _canonical_or_exit(canonical_review_route, review_flag)
 
 
 def check_pipeline_routes(a, role, route, review_route):

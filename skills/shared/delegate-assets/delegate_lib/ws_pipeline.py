@@ -26,12 +26,15 @@ from delegate_lib.ws_store import (
     git_run, last_line, read_registry, workstream_folder,
 )
 
-FILL_OPTIONS = ("id", "task", "role", "cwd", "card", "route", "gate",
-                "review_card", "review_route")
+FILL_OPTIONS = ("id", "task", "role", "cwd", "card", "gate", "review_card")
+# The route flags are not required in the explicit form: pipeline fills a
+# missing one from the layered route config. A workstream item still fills
+# both, so giving one with --workstream would be silently lost and is refused.
+ROUTE_OPTIONS = ("route", "review_route")
 # The item fills these on the command line too, so giving one explicitly would
 # be silently lost. `--forbidden-path` stays out: a workstream item has no
 # forbidden list, so an explicit one is kept.
-ITEM_OPTIONS = (*FILL_OPTIONS, "files")
+ITEM_OPTIONS = (*FILL_OPTIONS, *ROUTE_OPTIONS, "files")
 
 
 def _given_fill_options(a):
