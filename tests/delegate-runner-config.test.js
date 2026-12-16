@@ -1,11 +1,14 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { spawn } from 'node:child_process';
 import {
   existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
+  DELEGATE_PY,
+  PYTHON3,
   git,
   initGitRepo,
   readLogRecords,
@@ -14,14 +17,27 @@ import {
 
 const BUILTIN_EXECUTOR = ['hy4-flash', 'flash', 'savant', 'codex', 'agy'];
 
+// Holds the config file lock for a while: `locked` says it has it, then it
+// sleeps before releasing.
+const LOCK_HOLDER = `
+import fcntl, sys, time
+handle = open(sys.argv[1], "a+")
+fcntl.flock(handle, fcntl.LOCK_EX)
+print("locked", flush=True)
+time.sleep(float(sys.argv[2]))
+fcntl.flock(handle, fcntl.LOCK_UN)
+`;
+
 describe('delegate.py layered route config', () => {
   let root;
   let atomicHome;
   let emptyHome;
   let repoDir;
   let baseEnv;
+  let children;
 
   beforeEach(() => {
+    children = [];
     root = realpathSync(mkdtempSync(join(tmpdir(), 'as-delegate-config-')));
     atomicHome = join(root, 'atomic-home');
     emptyHome = join(root, 'empty-home');
@@ -37,8 +53,53 @@ describe('delegate.py layered route config', () => {
   });
 
   afterEach(() => {
+    for (const child of children.splice(0)) {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    }
     rmSync(root, { recursive: true, force: true });
   });
+
+  function holdLock(path, seconds) {
+    const child = spawn(PYTHON3, ['-c', LOCK_HOLDER, path, String(seconds)], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    children.push(child);
+    return new Promise((resolve, reject) => {
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (chunk) => {
+        out += chunk;
+        if (out.includes('locked')) resolve(child);
+      });
+      child.stderr.on('data', (chunk) => { err += chunk; });
+      child.on('error', reject);
+      child.on('exit', (code) => {
+        if (!out.includes('locked')) reject(new Error(`lock holder exited ${code}: ${err}`));
+      });
+    });
+  }
+
+  function waitExit(child) {
+    if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+    return new Promise((done) => child.once('close', done));
+  }
+
+  function spawnSet(key, value) {
+    const child = spawn(PYTHON3, [DELEGATE_PY, 'config', 'set', key, value, '--scope', 'project'], {
+      cwd: repoDir,
+      env: { ...process.env, ...baseEnv },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    children.push(child);
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    return new Promise((resolve, reject) => {
+      child.on('error', reject);
+      child.on('close', (status) => resolve({ status, stdout, stderr }));
+    });
+  }
 
   function projectPath(name = 'delegate.json') {
     return join(repoDir, '.atomic-skills', name);
@@ -285,6 +346,35 @@ describe('delegate.py layered route config', () => {
     // The replacement and the removal never drop the value of another key.
     assert.deepEqual(JSON.parse(readFileSync(projectPath(), 'utf8')),
       { version: 1, orchestrator_family: 'openai' });
+  });
+
+  it('config set waits for the lock, and two sets keep both keys', async () => {
+    const path = projectPath();
+    const lockPath = `${path}.lock`;
+    mkdirSync(dirname(lockPath), { recursive: true });
+    const holder = await holdLock(lockPath, 1);
+    try {
+      const started = Date.now();
+      const res = delegate(['config', 'set', 'executor_routes.default', 'flash', '--scope', 'project']);
+      const waited = Date.now() - started;
+      assert.equal(res.status, 0, res.stderr);
+      assert.ok(waited >= 400, `config set waited for the lock (${waited} ms)`);
+      assert.ok(waited < 5000, `config set did not wait forever (${waited} ms)`);
+    } finally {
+      await waitExit(holder);
+    }
+    // Two writers of different keys run together: the lock serializes them and
+    // each one reads the other's write before changing its own key.
+    const [first, second] = await Promise.all([
+      spawnSet('executor_routes.implement', 'savant'),
+      spawnSet('review_routes.tencent', 'flash-review'),
+    ]);
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(second.status, 0, second.stderr);
+    const written = JSON.parse(readFileSync(path, 'utf8'));
+    assert.equal(written.executor_routes.default, 'flash');
+    assert.equal(written.executor_routes.implement, 'savant');
+    assert.equal(written.review_routes.tencent, 'flash-review');
   });
 
   it('an invalid profile exits 2 and leaves the file byte-identical', () => {
