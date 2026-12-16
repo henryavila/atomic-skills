@@ -165,9 +165,11 @@ def pipeline_route_pair(a):
         except route_config.ConfigError as exc:
             usage_error(str(exc))
     if route_flag is None:
+        assert cfg is not None  # a missing flag loaded it above
         route_flag = cfg.executor_route(a.role, open_design=(a.risk == "high"))
     route = _canonical_or_exit(canonical_route, route_flag)
     if review_flag is None:
+        assert cfg is not None  # a missing flag loaded it above
         # The family of the first executor picks the review route, as `route` does.
         review_flag = cfg.review_route(MODELS[route[0]][2])
     return route, _canonical_or_exit(canonical_review_route, review_flag)
