@@ -47,7 +47,7 @@ export function renderTemplate(content, vars = {}, ideId = '', scope = '') {
   const ide = IDE_CONFIG[ideId];
   const scopePrefix = scope === 'user' ? '~/' : '';
   if (ide) {
-    allVars.ASSETS_PATH = `${scopePrefix}${getAssetsDir(ideId)}`;
+    allVars.ASSETS_PATH = `${scopePrefix}${getAssetsDir(ideId, scope)}`;
   } else {
     allVars.ASSETS_PATH = `${scopePrefix}_assets`;
   }

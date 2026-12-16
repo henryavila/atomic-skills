@@ -73,7 +73,7 @@ export function computeSkillsFileSet(config) {
       const format = getSkillFormat(ideId);
       const renderOpts = skillMeta.argument_hint ? { argumentHint: skillMeta.argument_hint } : {};
       const content = renderForIDE(format, skillMeta.name, skillMeta.description, body, renderOpts);
-      add(getSkillPath(ideId, skillMeta.name), content, sourceTag);
+      add(getSkillPath(ideId, skillMeta.name, scope), content, sourceTag);
     }
   };
 
@@ -89,7 +89,7 @@ export function computeSkillsFileSet(config) {
   if (existsSync(sharedDir)) {
     const assetSources = collectSharedAssetSources(sharedDir);
     for (const ideId of ides) {
-      const destBase = getAssetsDir(ideId);
+      const destBase = getAssetsDir(ideId, scope);
       for (const sourceRelativePath of assetSources) {
         const destinationSegments = sourceRelativePath.split('/');
         if (destinationSegments[0].endsWith('-assets')) destinationSegments.shift();
@@ -106,7 +106,7 @@ export function computeSkillsFileSet(config) {
 
   // Namespace root SKILL.md for markdown-format IDEs.
   for (const ideId of ides) {
-    const rootPath = getNamespaceRootPath(ideId);
+    const rootPath = getNamespaceRootPath(ideId, scope);
     if (!rootPath) continue;
     add(rootPath, generateNamespaceRoot(), '_namespace');
   }
