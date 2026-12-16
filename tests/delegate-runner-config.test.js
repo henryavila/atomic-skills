@@ -243,16 +243,24 @@ describe('delegate.py layered route config', () => {
     assert.equal(get.stdout.trim(), 'codex');
   });
 
-  it('a set leaves one config_change record with the old and the new value', () => {
-    const res = delegate(['config', 'set', 'executor_routes.default', 'savant,codex', '--scope', 'project']);
-    assert.equal(res.status, 0, res.stderr);
+  it('every config_change record keeps the old and the new value on set, replace and unset', () => {
+    const family = delegate(['config', 'set', 'orchestrator_family', 'openai', '--scope', 'project']);
+    assert.equal(family.status, 0, family.stderr);
+    for (const [action, value] of [['set', 'savant,codex'], ['set', 'flash'], ['unset']]) {
+      const args = ['config', action, 'executor_routes.default', ...(value ? [value] : []), '--scope', 'project'];
+      const res = delegate(args);
+      assert.equal(res.status, 0, `${action}: ${res.stderr}`);
+    }
     const records = readLogRecords(atomicHome).filter(record => record.kind === 'config_change');
-    assert.equal(records.length, 1);
-    assert.equal(records[0].key, 'executor_routes.default');
-    assert.equal(records[0].scope, 'project');
-    assert.equal(records[0].path, projectPath());
-    assert.equal(records[0].before, null);
-    assert.equal(records[0].after, 'savant,codex');
+    assert.deepEqual(records.map(({ scope, path, key, before, after }) => ({ scope, path, key, before, after })), [
+      { scope: 'project', path: projectPath(), key: 'orchestrator_family', before: null, after: 'openai' },
+      { scope: 'project', path: projectPath(), key: 'executor_routes.default', before: null, after: 'savant,codex' },
+      { scope: 'project', path: projectPath(), key: 'executor_routes.default', before: 'savant,codex', after: 'flash' },
+      { scope: 'project', path: projectPath(), key: 'executor_routes.default', before: 'flash', after: null },
+    ]);
+    // The replacement and the removal never drop the value of another key.
+    assert.deepEqual(JSON.parse(readFileSync(projectPath(), 'utf8')),
+      { version: 1, orchestrator_family: 'openai' });
   });
 
   it('an invalid profile exits 2 and leaves the file byte-identical', () => {
