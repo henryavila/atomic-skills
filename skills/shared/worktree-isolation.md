@@ -22,15 +22,15 @@ From the primary tree, branched off the task's base ref:
 
 ```bash
 # Branch does NOT exist yet — create it:
-git worktree add -b <task-branch> <path-outside-the-repo> <base-ref>
-# e.g. git worktree add -b impl/t-003 ../.wt-t-003 HEAD
+git worktree add -b <task-branch> <repo>-delegate/<slug> <base-ref>
+# e.g. from /code/shop: git worktree add -b impl/t-003 ../shop-delegate/t-003 HEAD
 
 # Branch already exists — reuse the branch without `-b` (Git fails if you pass -b):
-git worktree add <path-outside-the-repo> <existing-branch>
-# e.g. git worktree add .worktrees/plan-b plan/plan-b
+git worktree add <repo>-delegate/<slug> <existing-branch>
+# e.g. from /code/shop: git worktree add ../shop-delegate/plan-b plan/plan-b
 ```
 
-- **Path placement.** For plan homes prefer inside-repo `.worktrees/<slug>` (git-ignored). For Mode 2 task isolation, put the worktree OUTSIDE the primary tree's path (a sibling dir) so file watchers, globs, and the build never recurse into it. Confirm with `git check-ignore` that the path is not accidentally tracked.
+- **Path placement — always `<repo>-delegate/<slug>`.** Every worktree this flow creates (a workstream or plan home, a task worktree, a phase worktree) lives in ONE folder beside the primary tree, named after it with `-delegate`: for a primary tree at `/code/shop`, the folder is `/code/shop-delegate/` and a worktree is `/code/shop-delegate/<slug>` (for example `shop-delegate/ws` for the orchestration home and `shop-delegate/t-003` for a task). Create the folder with `mkdir -p` when it is missing. Never inside the primary tree (`.worktrees/`, `.wt-*`): its build, test runner, formatter, file watchers and globs would recurse into a second copy of the project, its `vendor/` and `node_modules/` included. Never loose beside it (`../shop-t-003`): one folder keeps the parent directory readable and says at a glance that everything in it belongs to the delegate flow. The slug is short and names the task or phase (`ws`, `t-003`, `crm-f2`). A worktree that already exists elsewhere is reused where it is, not moved.
 - **Branch, never detached.** Prefer a named branch and a clean merge target. A detached worktree strands commits.
 - **Reuse without `-b`.** When the plan/task branch already exists, omit `-b` and attach a worktree to that branch. Passing `-b` against an existing branch is a hard failure (`fatal: a branch named '…' already exists`).
 - **Base ref.** When creating a new branch, seed from the exact ref the task plans against (usually `HEAD` of the primary tree's current branch), so the diff is attributable.
