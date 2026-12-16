@@ -616,7 +616,7 @@ async function runInteractiveInstall(context) {
   });
   if (global.cancelled) return;
   const result = executeInstall(context, config.lang, config.ides, global.value);
-  showPostInstall(result, config.ides, config.lang, context.isFirstInstall);
+  showPostInstall(result, config.ides, config.lang, context.isFirstInstall, context.scope);
 }
 
 export async function install(projectDir, options = {}) {

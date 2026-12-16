@@ -25,8 +25,15 @@ import { GLOBAL_INSTRUCTION_PATHS } from './global-instruction-paths.js';
 export function ideRootNames() {
   const names = new Set();
   for (const ide of Object.values(IDE_CONFIG)) {
-    const top = String(ide?.dir || '').replace(/\\/g, '/').split('/').filter(Boolean)[0];
-    if (top) names.add(top);
+    for (const dir of [ide?.dir, ide?.userDir]) {
+      const segments = String(dir || '').replace(/\\/g, '/').split('/').filter(Boolean);
+      // Every ancestor of an IDE tree can be the symlinked root: for
+      // ~/.config/opencode/skills both ~/.config and ~/.config/opencode may be
+      // links. The outermost matching ancestor wins at relocation time.
+      for (let i = 1; i < segments.length; i++) {
+        names.add(segments.slice(0, i).join('/'));
+      }
+    }
   }
   return [...names];
 }
@@ -78,12 +85,14 @@ export function readIdeSymlinkRoots(basePath, opts = {}) {
  * @returns {Set<string>}
  */
 export function ideRootNamesInPaths(paths) {
-  const known = new Set(ideRootNames());
+  const known = ideRootNames();
   const found = new Set();
   for (const logicalPath of paths) {
     if (typeof logicalPath !== 'string' || logicalPath.length === 0) continue;
-    const top = logicalPath.replace(/\\/g, '/').split('/').filter(Boolean)[0];
-    if (top && known.has(top)) found.add(top);
+    const norm = logicalPath.replace(/\\/g, '/');
+    for (const name of known) {
+      if (norm === name || norm.startsWith(name + '/')) found.add(name);
+    }
   }
   return found;
 }
@@ -97,12 +106,17 @@ export function relocateLogicalPath(logicalPath, roots) {
   if (typeof logicalPath !== 'string' || logicalPath.length === 0) return null;
   const norm = logicalPath.replace(/\\/g, '/');
   if (norm.startsWith('/') || norm.split('/').includes('..')) return null;
-  const slash = norm.indexOf('/');
-  if (slash <= 0) return null;
-  const rootName = norm.slice(0, slash);
+  let rootName = null;
+  for (const name of roots.keys()) {
+    // Outermost symlinked ancestor wins: once a root is resolved, anything
+    // nested under it is left to the engine, which refuses further links.
+    if (norm.startsWith(name + '/') && (!rootName || name.length < rootName.length)) {
+      rootName = name;
+    }
+  }
+  if (!rootName) return null;
   const realBase = roots.get(rootName);
-  if (!realBase) return null;
-  const innerPath = norm.slice(slash + 1);
+  const innerPath = norm.slice(rootName.length + 1);
   if (!innerPath) return null;
   return { rootName, realBase, innerPath, logicalPath: norm };
 }
@@ -175,13 +189,17 @@ function collectDesiredFiles(desired, roots, normalDesired, groups) {
  * @returns {string|null}
  */
 function currentRealBase(basePath, logicalPath) {
-  const top = logicalPath.replace(/\\/g, '/').split('/').filter(Boolean)[0];
-  if (!top) return null;
-  try {
-    const st = lstatSync(join(basePath, top));
-    if (!st.isSymbolicLink() && st.isDirectory()) return realpathSync(join(basePath, top));
-  } catch {
-    return null;
+  const norm = String(logicalPath || '').replace(/\\/g, '/');
+  const candidates = ideRootNames()
+    .filter((name) => norm.startsWith(name + '/'))
+    .sort((a, b) => b.length - a.length);
+  for (const name of candidates) {
+    try {
+      const st = lstatSync(join(basePath, name));
+      if (!st.isSymbolicLink() && st.isDirectory()) return realpathSync(join(basePath, name));
+    } catch {
+      /* keep checking shorter ancestors */
+    }
   }
   return null;
 }
@@ -206,7 +224,7 @@ function collectPreviousRows(basePath, previous, roots, state) {
       const stored = typeof row.resolvedBase === 'string' ? row.resolvedBase : null;
       const now = currentRealBase(basePath, row.path);
       if (stored && stored !== now) {
-        queueOrphan(orphans, stored, innerFromLogical(row.path), row.installedHash);
+        queueOrphan(orphans, stored, row.resolvedInner ?? innerFromLogical(row.path), row.installedHash);
         continue;
       }
       normalPrevious.push(row);
@@ -242,7 +260,7 @@ function applyRelocatedGroups(originalApply, groups, out) {
       if (!logical) {
         throw new Error(`relocated reconcile lost logical path for "${row.path}"`);
       }
-      out.push({ ...row, path: logical, resolvedBase: group.realBase });
+      out.push({ ...row, path: logical, resolvedBase: group.realBase, resolvedInner: row.path });
     }
   }
 }
@@ -298,7 +316,7 @@ function resolveRevertTarget(basePath, row, roots) {
   if (!realBase) return null;
   const inner = (live && realBase === live.realBase)
     ? live.innerPath
-    : innerFromLogical(row.path);
+    : (row.resolvedInner ?? innerFromLogical(row.path));
   return { realBase, inner };
 }
 
@@ -358,7 +376,7 @@ function applyJsonMerge(originalApply, originalRevert, args) {
       path: loc.innerPath,
       previous,
     });
-    result = { ...applied, path: loc.logicalPath, resolvedBase: loc.realBase };
+    result = { ...applied, path: loc.logicalPath, resolvedBase: loc.realBase, resolvedInner: applied.path };
   }
 
   if (moved) {
@@ -386,7 +404,7 @@ function revertJsonMerge(originalRevert, ctx, beforeState) {
   if (!realBase) return originalRevert(ctx, beforeState);
   const inner = (live && realBase === live.realBase)
     ? live.innerPath
-    : innerFromLogical(beforeState.path);
+    : (beforeState.resolvedInner ?? innerFromLogical(beforeState.path));
   return originalRevert(
     { ...ctx, basePath: realBase },
     { ...beforeState, path: inner },

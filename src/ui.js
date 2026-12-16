@@ -1,6 +1,6 @@
 import * as p from '@clack/prompts';
 import pc from 'picocolors';
-import { IDE_CONFIG, SKILL_NAMESPACE } from './config.js';
+import { IDE_CONFIG, SKILL_NAMESPACE, getIdeDir } from './config.js';
 
 // ---------------------------------------------------------------------------
 // i18n Messages
@@ -195,7 +195,7 @@ function countFilesByIDE(result, ides) {
     const isSkill = f.source.startsWith('core/');
     for (const id of ides) {
       const cfg = IDE_CONFIG[id];
-      if (cfg && f.path.startsWith(cfg.dir + '/')) {
+      if (cfg && [cfg.dir, cfg.userDir].filter(Boolean).some((dir) => f.path.startsWith(dir + '/'))) {
         if (isSkill) byIDE[id].skills++;
         else byIDE[id].assets++;
       }
@@ -210,8 +210,9 @@ function countFilesByIDE(result, ides) {
  * @param {string[]} ides          - installed IDE IDs
  * @param {string} lang
  * @param {boolean} isFirstInstall
+ * @param {''|'user'|'project'} [scope]
  */
-export function showPostInstall(result, ides, lang, isFirstInstall) {
+export function showPostInstall(result, ides, lang, isFirstInstall, scope) {
   const m = msg(lang);
 
   // Count skills (not files) per IDE
@@ -223,9 +224,10 @@ export function showPostInstall(result, ides, lang, isFirstInstall) {
     const { skills, assets } = byIDE[id] ?? { skills: 0, assets: 0 };
     // Plugin delivery already nests under the package root; do not append
     // SKILL_NAMESPACE again (would print .../skills/atomic-skills/).
+    const ideDir = getIdeDir(id, scope);
     const dirLabel = cfg.delivery === 'plugin'
-      ? `${cfg.dir}/`
-      : `${cfg.dir}/${SKILL_NAMESPACE}/`;
+      ? `${ideDir}/`
+      : `${ideDir}/${SKILL_NAMESPACE}/`;
     const detail = assets > 0 ? ` ${pc.dim(`(+${assets} assets)`)}` : '';
     p.log.success(`${pc.bold(ideDisplayName(id))}  ${m.skillsCount(skills)}${detail} → ${pc.dim(dirLabel)}`);
   }

@@ -19,7 +19,7 @@ const SIBLING_PREFIXES = {
   cursor: '.cursor/',
   codex: '.agents/',
   antigravity: '.agent/',
-  opencode: '.opencode/',
+  opencode: ['.opencode/', '.config/opencode/'],
   'github-copilot': '.github/',
   grok: '.grok/',
 };
@@ -124,11 +124,14 @@ function renderVerification(verification) {
 }
 
 function ideFilesFor(allFiles, ideId, ideCfg) {
-  const ideDir = ideCfg.dir + '/';
+  const ideDirs = [ideCfg.dir, ideCfg.userDir].filter(Boolean).map((dir) => dir + '/');
   const siblingPrefix = SIBLING_PREFIXES[ideId];
+  const siblingPrefixes = siblingPrefix === undefined
+    ? []
+    : [].concat(siblingPrefix);
   return allFiles.filter((f) => {
-    if (f.startsWith(ideDir)) return true;
-    return siblingPrefix !== undefined && f.startsWith(siblingPrefix);
+    if (ideDirs.some((dir) => f.startsWith(dir))) return true;
+    return siblingPrefixes.some((prefix) => f.startsWith(prefix));
   });
 }
 

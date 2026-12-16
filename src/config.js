@@ -195,9 +195,18 @@ export const IDE_CONFIG = {
   'opencode': {
     name: 'OpenCode',
     dir: '.opencode/skills',
+    // User scope installs under $HOME, where OpenCode's global source is
+    // ~/.config/opencode/skills (not ~/.opencode/skills, which only resolves
+    // when the session runs from the home directory).
+    userDir: '.config/opencode/skills',
     format: 'markdown',
+    // OpenCode scans a skills source recursively, but a directory containing
+    // SKILL.md is ONE skill and is never searched inside. A namespace-root
+    // `atomic-skills/SKILL.md` therefore hides every nested skill; keep the
+    // nested layout but install no root file.
     filePattern: (skillName) => posix.join(SKILL_NAMESPACE, skillName, 'SKILL.md'),
     supportsUserScope: true,
+    namespaceRootFile: false,
   },
   'github-copilot': {
     name: 'GitHub Copilot',
@@ -298,9 +307,22 @@ export function normalizeIDESelection(ides) {
   return unique;
 }
 
-export function getSkillPath(ideId, skillName) {
+/**
+ * Install directory for an IDE, relative to the install base.
+ * User scope may differ from project scope (e.g. OpenCode reads
+ * ~/.config/opencode/skills globally but <repo>/.opencode/skills in a project).
+ * @param {string} ideId
+ * @param {''|'user'|'project'} [scope]
+ * @returns {string}
+ */
+export function getIdeDir(ideId, scope) {
   const ide = IDE_CONFIG[normalizeIdeId(ideId)];
-  return posix.join(ide.dir, ide.filePattern(skillName));
+  return scope === 'user' && ide.userDir ? ide.userDir : ide.dir;
+}
+
+export function getSkillPath(ideId, skillName, scope) {
+  const ide = IDE_CONFIG[normalizeIdeId(ideId)];
+  return posix.join(getIdeDir(ideId, scope), ide.filePattern(skillName));
 }
 
 /**
@@ -318,16 +340,17 @@ export function getSkillPath(ideId, skillName) {
  * Skills reference this via the {{ASSETS_PATH}} template variable; render.js
  * prefixes `~/` for user scope so it resolves cross-repo.
  */
-export function getAssetsDir(ideId) {
+export function getAssetsDir(ideId, scope) {
   const ide = IDE_CONFIG[normalizeIdeId(ideId)];
+  const ideDir = getIdeDir(ideId, scope);
   // Plugin delivery: assets are a sibling of skills/ inside the plugin package
   // (e.g. .grok/plugins/atomic-skills/_assets). Do not apply the generic
   // "parent of ide.dir + atomic-skills/_assets" formula — that would nest
   // assets outside the plugin package.
   if (ide.delivery === 'plugin') {
-    return `${posix.dirname(ide.dir)}/_assets`;
+    return `${posix.dirname(ideDir)}/_assets`;
   }
-  const parent = posix.dirname(ide.dir);
+  const parent = posix.dirname(ideDir);
   return ide.format === 'toml'
     ? `${parent}/${SKILL_NAMESPACE}-_assets`   // toml IDEs use the flat name pattern
     : `${parent}/${SKILL_NAMESPACE}/_assets`;  // markdown/command IDEs use the directory pattern
@@ -337,11 +360,14 @@ export function getSkillFormat(ideId) {
   return IDE_CONFIG[normalizeIdeId(ideId)].format;
 }
 
-export function getNamespaceRootPath(ideId) {
+export function getNamespaceRootPath(ideId, scope) {
   const ide = IDE_CONFIG[normalizeIdeId(ideId)];
   if (!ide || ide.format !== 'markdown') return null;
   // Plugin package IS the namespace (plugin.json); no nested atomic-skills/SKILL.md.
   if (ide.delivery === 'plugin') return null;
   if (ide.namespaceRoot === false) return null;
-  return posix.join(ide.dir, SKILL_NAMESPACE, 'SKILL.md');
+  // Nested layout that must not carry a root file (OpenCode: a root SKILL.md
+  // makes the scanner treat the namespace dir as one skill and skip children).
+  if (ide.namespaceRootFile === false) return null;
+  return posix.join(getIdeDir(ideId, scope), SKILL_NAMESPACE, 'SKILL.md');
 }
