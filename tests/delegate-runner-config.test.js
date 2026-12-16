@@ -172,6 +172,42 @@ describe('delegate.py layered route config', () => {
     assert.equal(res.stdout.trim(), 'ok: 1 layer(s)');
   });
 
+  it('an open-design request uses open_design, then default, never the role route', () => {
+    writeProject({ executor_routes: { implement: ['codex'] } });
+    let out = showJson();
+    assert.deepEqual(out.effective['executor_routes.open_design'], BUILTIN_EXECUTOR);
+    assert.deepEqual(out.effective['executor_routes.implement'], ['codex']);
+
+    writeProject({ executor_routes: { implement: ['codex'], default: ['savant'] } });
+    out = showJson();
+    assert.deepEqual(out.effective['executor_routes.open_design'], ['savant']);
+
+    writeProject({ executor_routes: { implement: ['codex'], default: ['savant'], open_design: ['flash'] } });
+    out = showJson();
+    assert.deepEqual(out.effective['executor_routes.open_design'], ['flash']);
+  });
+
+  it('a layer that is not valid UTF-8 exits 2 naming the file', () => {
+    const path = projectPath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, Buffer.from([0xff, 0xfe, 0x7b, 0x7d]));
+    const res = delegate(['config', 'check']);
+    assert.equal(res.status, 2, res.stderr);
+    assert.ok(res.stderr.includes(path), res.stderr);
+    assert.doesNotMatch(res.stderr, /Traceback/);
+  });
+
+  it('a directory at a config path is an error, not a missing layer', () => {
+    const path = projectPath();
+    mkdirSync(path, { recursive: true });
+    const check = delegate(['config', 'check']);
+    assert.equal(check.status, 2, check.stderr);
+    assert.ok(check.stderr.includes(path), check.stderr);
+    const show = delegate(['config', 'show']);
+    assert.equal(show.status, 2, show.stderr);
+    assert.ok(show.stderr.includes(path), show.stderr);
+  });
+
   it('config get prints the effective value and refuses an unknown key', () => {
     writeProject({ executor_routes: { default: ['flash', 'savant'] } });
     const ok = delegate(['config', 'get', 'executor_routes.default']);

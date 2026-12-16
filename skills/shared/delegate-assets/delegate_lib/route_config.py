@@ -227,16 +227,20 @@ class RouteConfig:
         return _review_profiles(routes[key])
 
     def executor_route(self, role, open_design=False):
-        """The route of a role: `open_design` when asked for, else the role
-        key, else `default`, else the built-in route."""
+        """The route of a role: `open_design` when asked for (then `default`),
+        else the role key, then `default`, then the built-in route."""
         routes = self.data.get("executor_routes") or {}
-        if open_design and "open_design" in routes:
-            return self._executor("open_design")
+        if open_design:
+            if "open_design" in routes:
+                return self._executor("open_design")
+            if "default" in routes:
+                return self._executor("default")
+            return list(OPEN_DESIGN_ROUTE)
         if role in routes:
             return self._executor(role)
         if "default" in routes:
             return self._executor("default")
-        return list(OPEN_DESIGN_ROUTE if open_design else EXECUTOR_ROUTES[role])
+        return list(EXECUTOR_ROUTES[role])
 
     def review_route(self, family):
         """The review route of a family: the family key, else `default`, else
@@ -301,16 +305,21 @@ def load(cwd=None):
     layers, errors = [], []
     data, sources = {}, {}
     for label, path in layer_files(cwd):
-        exists = path.is_file()
+        # A path that exists but is not a regular file (a directory, a broken
+        # symlink) is an error, never a missing layer.
+        exists = path.exists() or path.is_symlink()
         layers.append({"label": label, "path": str(path), "exists": exists})
         if not exists:
+            continue
+        if not path.is_file():
+            errors.append(f"{path}: cannot read: not a regular file")
             continue
         try:
             document = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             errors.append(f"{path}: invalid JSON: {exc}")
             continue
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             errors.append(f"{path}: cannot read: {exc}")
             continue
         errors += _validate_document(document, path)
