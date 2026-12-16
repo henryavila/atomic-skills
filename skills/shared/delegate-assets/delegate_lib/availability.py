@@ -540,9 +540,13 @@ def load_route_config(cwd="."):
         usage_error(str(exc))
 
 
+SOURCE_LABELS = {"project-local": "project local"}
+
+
 def route_line(route, source):
     """The `route:` line, naming the layer when it is not the built-in route."""
-    return "route: " + ",".join(route) + ("" if source == "builtin" else f" [{source}]")
+    label = SOURCE_LABELS.get(source, source)
+    return "route: " + ",".join(route) + ("" if source == "builtin" else f" [{label}]")
 
 
 def config_lines(cfg):

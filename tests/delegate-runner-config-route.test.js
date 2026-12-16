@@ -92,6 +92,13 @@ describe('delegate.py route reads the layered route config', () => {
     assert.doesNotMatch(text.stdout, /^config: user /m);
   });
 
+  it('a local override is named project local, not project-local', () => {
+    writeProject({ executor_routes: { default: ['savant'] } }, 'delegate.local.json');
+    const text = routeText();
+    assert.equal(text.status, 0, text.stderr);
+    assert.match(text.stdout, /^route: savant \[project local\]$/m);
+  });
+
   it('the role key overrides default, and another role still gets default', () => {
     writeProject({ executor_routes: { default: ['savant', 'codex'], implement: ['flash'] } });
     assert.deepEqual(routeJson().route, ['flash']);
