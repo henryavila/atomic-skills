@@ -130,6 +130,8 @@ describe('delegate.py pipeline reads the layered route config', () => {
     const pipe = pipelineRecord();
     assert.equal(pipe.executor_profile, 'flash');
     assert.equal(pipe.reviewer_profile, 'codex-review');
+    assert.deepEqual(pipe.route, ['flash']);
+    assert.deepEqual(pipe.review_route, ['codex-review']);
     assert.equal(pipe.outcome, 'reviewed');
   });
 
