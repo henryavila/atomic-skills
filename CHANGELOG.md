@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.8.2] - 2026-12-16
+
+### Fixed
+
+- **OpenCode gets skills where it discovers them.** OpenCode treats a directory containing `SKILL.md` as one skill and never searches inside it, so the namespace-root `atomic-skills/SKILL.md` hid every nested skill; it is no longer written for OpenCode. User scope installs into `~/.config/opencode/skills` instead of `~/.opencode/skills`, which only resolved when the session ran from the home directory. The installer resolves the outermost symlinked ancestor of an IDE tree and journals the inner path, so uninstall stays exact.
+
 ## [2.8.1] - 2026-12-14
 
 ### Fixed
@@ -646,7 +652,8 @@ before the paid codex pass, and so codex sees a CLEANED artifact without
 anchoring on local findings (reverse order would let self-preference bias
 contaminate the cross-model invariant).
 
-[Unreleased]: https://github.com/henryavila/atomic-skills/compare/v2.8.1...HEAD
+[Unreleased]: https://github.com/henryavila/atomic-skills/compare/v2.8.2...HEAD
+[2.8.2]: https://github.com/henryavila/atomic-skills/releases/tag/v2.8.2
 [2.8.1]: https://github.com/henryavila/atomic-skills/releases/tag/v2.8.1
 [2.8.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.8.0
 [2.7.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.7.0
