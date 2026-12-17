@@ -368,7 +368,8 @@ def load(cwd=None):
     """
     cwd = Path.cwd() if cwd is None else Path(cwd)
     layers, errors = [], []
-    data, sources = {}, {}
+    data: dict = {}
+    sources = {}
     for label, path in layer_files(cwd):
         # A path that exists but is not a regular file (a directory, a broken
         # symlink) is an error, never a missing layer.
