@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-17
+
+### Added
+
+- **Delegate: routing can be configured for the user or for a project.** A new `delegate.py config` subcommand (`show`, `get`, `set`, `unset`, `check`) reads a layered document: the built-in routes, `$ATOMIC_SKILLS_HOME/delegate/config.json`, `<repo>/.atomic-skills/delegate.json`, `<repo>/.atomic-skills/delegate.local.json` and the `--route`/`--review-route` flags of one invocation, in that order of precedence. An agent can persist a route with one command; a new session then starts with it. `route` and `pipeline` resolve the effective routes and name the layer that supplied each value. A project file is discovered from `--cwd` through the git common directory, so a linked worktree reads the files of its main checkout. Writes hold a lock, are atomic and append a `config_change` record to the audit log. An invalid file is refused with exit 2 naming the file and the key, never silently replaced by the built-in route. The documented route config never bypasses `--confirmed`, the reviewer family rule, the Savant and Muse warnings, the cheap reviewer's yes or the slot limits.
+
 ## [2.8.2] - 2026-12-16
 
 ### Fixed
@@ -652,7 +658,8 @@ before the paid codex pass, and so codex sees a CLEANED artifact without
 anchoring on local findings (reverse order would let self-preference bias
 contaminate the cross-model invariant).
 
-[Unreleased]: https://github.com/henryavila/atomic-skills/compare/v2.8.2...HEAD
+[Unreleased]: https://github.com/henryavila/atomic-skills/compare/v2.9.0...HEAD
+[2.9.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.9.0
 [2.8.2]: https://github.com/henryavila/atomic-skills/releases/tag/v2.8.2
 [2.8.1]: https://github.com/henryavila/atomic-skills/releases/tag/v2.8.1
 [2.8.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.8.0
