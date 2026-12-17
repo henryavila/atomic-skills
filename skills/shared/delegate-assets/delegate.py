@@ -20,6 +20,8 @@ Subcommands:
             quota or a free slot, or finish one (--id).
   route     print the executor route and the review routes for a role, with the
             profiles that can run now first and the limits still in force.
+  config    show, read, check or write the layered route config (user, project,
+            project-local, each overriding the one before).
   profiles  list configured profiles and whether each executor CLI is available.
   remote-gc     free what old remote checkouts hold on a host (with --host).
   remote-clean  remove a remote task checkout, its kept copies and run files (with --host).
@@ -154,6 +156,9 @@ from delegate_lib.remote_run import (
 from delegate_lib.review_routes import (
     pending_files, first_reviewer_back, canonical_route,
 )
+from delegate_lib.route_config import (
+    add_config_parser,
+)
 from delegate_lib.review_summary import (
     review_findings, review_summary, review_pipeline_fields, conclude, final_lines,
     fix_step_lines, reviews_summary, fix_record,
@@ -277,10 +282,12 @@ def add_pipeline_parser(sub):
     pipe.add_argument("--role", choices=["implement", "fix", "mechanical", "test"])
     pipe.add_argument("--cwd")
     pipe.add_argument("--card")
-    pipe.add_argument("--route")
+    pipe.add_argument("--route",
+                      help="executor route; default: the layered route config (`config show`)")
     pipe.add_argument("--gate")
     pipe.add_argument("--review-card")
-    pipe.add_argument("--review-route")
+    pipe.add_argument("--review-route",
+                      help="review route; default: the layered route config (`config show`)")
     pipe.add_argument("--review-class", choices=REVIEW_CLASSES, default="logic",
                       help="what kind of review the card needs: fidelity (a screen against an "
                            "approved design or a document against its source: only a reviewer with "
@@ -469,8 +476,11 @@ def add_route_parser(sub):
                               "approved design or a document against its source: only a reviewer "
                               "with a shell reviews it), logic (default), mechanical (a logic review "
                               "whose route puts the cheap reviewer first)")
-    p_route.add_argument("--orchestrator-family", choices=FAMILIES, default="anthropic",
-                         help="family of the model orchestrating this session, default anthropic; "
+    p_route.add_argument("--cwd", default=".",
+                         help="the repository to resolve the project layers for")
+    p_route.add_argument("--orchestrator-family", choices=FAMILIES, default=None,
+                         help="family of the model orchestrating this session; the config's "
+                              "orchestrator_family fills it when the flag is absent, else anthropic; "
                               "it decides the cheap reviewer")
     p_route.add_argument("--json", action="store_true")
     p_route.set_defaults(f=cmd_route)
@@ -558,6 +568,7 @@ def main():
     add_peak_parser(sub)
     add_review_pending_parser(sub)
     add_route_parser(sub)
+    add_config_parser(sub)
     add_profiles_parser(sub)
     add_remote_clean_parser(sub)
     add_remote_gc_parser(sub)

@@ -350,6 +350,11 @@ def route_skip_fields(st):
 def pipeline_record(st, c, head, summary_file):
     """The pipeline record of a finished run."""
     outcome, findings = c["outcome"], c["counts"]
+    # Chosen by this executor: the card's final check reads the effective routes
+    # from this record, which carried only the winning profiles. `given` is the
+    # resolved executor route followed by the resolved review route, before the
+    # reorder by quota.
+    route_len = len(st.given) - len(st.review_route)
     if st.fix:
         failed_step = None if st.fix.get("state") == "reviewed" else "fix_" + st.fix.get("stage", "executor")
     else:
@@ -359,6 +364,7 @@ def pipeline_record(st, c, head, summary_file):
         "at": now().isoformat(timespec="seconds"),
         "final": c["final"], "executor_profile": st.executor_profile,
         "reviewer_profile": st.reviewer_profile,
+        "route": st.given[:route_len], "review_route": st.given[route_len:],
         "gate_exit": st.gate_exit, "gate_timed_out": st.gate_timed_out, "gate_timeout_s": st.a.gate_timeout,
         "gate_duration_s": st.gate_duration_s, **gate_record_fields(st.gate_result),
         "auto_committed": st.auto_committed, "findings": findings,

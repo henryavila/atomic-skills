@@ -667,7 +667,7 @@ describe('delegate.py pipeline from a workstream card', () => {
     const bare = pipeline([]);
     assert.equal(bare.status, 2);
     assert.match(bare.stderr,
-      /^delegate: the following arguments are required: --id, --task, --role, --cwd, --card, --route, --gate, --review-card, --review-route$/m);
+      /^delegate: the following arguments are required: --id, --task, --role, --cwd, --card, --gate, --review-card$/m);
 
     const noConfirmed = pipeline(['--id', 'C1', '--task', 'no confirmation',
       '--role', 'implement', '--cwd', repoDir, '--card', cardPath, '--route', 'flash',
