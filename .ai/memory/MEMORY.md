@@ -12,7 +12,9 @@ Os handoffs e notas abaixo que falam de automate, project flow ou dashboard são
 
 ## Arquivos de memória
 
-- [handoff-delegate-orquestracao-2026-11-18.md](handoff-delegate-orquestracao-2026-11-18.md) — **Entrada atual.** Delegate consolidado em `main` (PR #54) e instalado nos seis agentes em 18/11/2026; regras de modelo, armadilhas e o que falta (T2)
+- [reference-workstream-operator-control-2026-12-18.md](reference-workstream-operator-control-2026-12-18.md) — **Entrada atual (próxima sessão).** Plano `docs/plans/2026-12-18-workstream-operator-control.md` revisado (local + ground-truth); aguarda D1–D7 e implementação por levas de delegate (`list`/`inbox`/`say` + skill `/atomic-skills:workstream`)
+
+- [handoff-delegate-orquestracao-2026-11-18.md](handoff-delegate-orquestracao-2026-11-18.md) — Delegate consolidado em `main` (PR #54) e instalado nos seis agentes em 18/11/2026; regras de modelo, armadilhas e o que falta (T2)
 
 - [handoff-real-automate-2026-10-05.md](handoff-real-automate-2026-10-05.md) — Arquivo. O ciclo automate/implement foi abandonado em 2026-11-12. Não retomar.
 
