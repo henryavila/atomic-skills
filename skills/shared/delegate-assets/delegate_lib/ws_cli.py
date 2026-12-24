@@ -23,9 +23,9 @@ from delegate_lib.ws_state import (
     triaged_ids, untriaged_messages,
 )
 from delegate_lib.ws_store import (
-    read_events, read_inbox, read_registry, registry_dir, registry_root, repo_slug,
-    unpushed_count, workstream_folder, workstream_lock, write_event, write_events,
-    write_registry,
+    current_git_context, read_events, read_inbox, read_registries, read_registry,
+    registry_dir, repo_slug, resolved_path, unpushed_count, workstream_folder,
+    workstream_lock, write_event, write_events, write_registry,
 )
 
 
@@ -42,18 +42,21 @@ def _is_closed(home, ws_id):
 
 
 def open_candidates(slug):
-    base = registry_root(slug)
-    if not base.is_dir():
-        return []
-    found = []
-    for entry in sorted(base.iterdir()):
-        if not entry.is_dir():
-            continue
-        registry = read_registry(slug, entry.name)
-        home = registry.get("home") if registry else None
-        if home and not _is_closed(home, entry.name):
-            found.append(entry.name)
-    return found
+    return [ws_id for ws_id, reg in read_registries(slug)
+            if not _is_closed(reg["home"], ws_id)]
+
+
+def _resolve_registered_match(registries, top_resolved, branch):
+    """Match current worktree top-level first, then current branch, across all registered entries."""
+    if top_resolved:
+        for ws_id, reg in registries:
+            if resolved_path(reg.get("home")) == top_resolved:
+                return ws_id, reg["home"]
+    if branch:
+        for ws_id, reg in registries:
+            if reg.get("branch") == branch:
+                return ws_id, reg["home"]
+    return None
 
 
 def resolve_workstream(slug, explicit):
@@ -66,6 +69,10 @@ def resolve_workstream(slug, explicit):
         if not home:
             usage_error('workstream "%s" is not registered for this repository' % ws_id)
         return ws_id, home
+    top_resolved, branch = current_git_context()
+    matched = _resolve_registered_match(read_registries(slug), top_resolved, branch)
+    if matched:
+        return matched
     candidates = open_candidates(slug)
     if len(candidates) == 1:
         return candidates[0], read_registry(slug, candidates[0])["home"]
@@ -93,6 +100,24 @@ def _resolve_home(a):
     return home
 
 
+def _init_branch(home):
+    branch = git(str(home), "rev-parse", "--abbrev-ref", "HEAD")
+    if not branch or branch == "HEAD" or "\n" in branch:
+        usage_error("cannot read checked-out branch of --home %s (detached HEAD or unreadable)" % home)
+    return branch
+
+
+def _check_init_conflicts(slug, home, branch):
+    resolved_home = str(home)
+    for existing_id, reg in read_registries(slug):
+        if resolved_path(reg.get("home")) == resolved_home:
+            usage_error('worktree %s is already registered to workstream "%s"'
+                        % (home, existing_id))
+        if reg.get("branch") == branch:
+            usage_error('branch "%s" is already registered to workstream "%s"'
+                        % (branch, existing_id))
+
+
 def cmd_init(a):
     slug = require_slug()
     if not valid_id(a.id):
@@ -102,7 +127,9 @@ def cmd_init(a):
     home = _resolve_home(a)
     if registry_dir(slug, a.id).exists() or workstream_folder(home, a.id).exists():
         usage_error('workstream "%s" already exists' % a.id)
-    write_registry(slug, a.id, home)
+    branch = _init_branch(home)
+    _check_init_conflicts(slug, home, branch)
+    write_registry(slug, a.id, home, branch)
     data = {
         "goal": a.goal,
         "done_when": a.done_when,
@@ -632,9 +659,17 @@ def add_workstream_parser(sub):
     advance.add_argument("item")
     advance.add_argument("--workstream")
     advance.set_defaults(f=cmd_advance)
+    add_read_parsers(commands)
     add_wait_parser(commands)
     add_hook_parsers(commands)
     add_batch_parsers(commands)
+
+
+def add_read_parsers(commands):
+    """Register `list` and `inbox`; imported here to keep ws_cli.py under its line ceiling."""
+    from delegate_lib.ws_cli_read import add_read_parsers as _register
+
+    _register(commands)
 
 
 def add_batch_parsers(commands):

@@ -13,7 +13,7 @@ import subprocess
 import sys
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict
+from typing import Any, Dict
 
 from delegate_lib.config import HOME
 from delegate_lib.core import common_dir_path, git, local_machine, now, repo_identity
@@ -51,12 +51,59 @@ def read_registry(slug, ws_id):
     return value if isinstance(value, dict) else None
 
 
-def write_registry(slug, ws_id, home):
+def write_registry(slug, ws_id, home, branch=None):
     target = registry_file(slug, ws_id)
     target.parent.mkdir(parents=True, exist_ok=True)
-    value = {"home": str(home), "created": now().isoformat()}
+    value: Dict[str, Any] = {"home": str(home), "created": now().isoformat()}
+    if branch is not None:
+        value["branch"] = branch
     target.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return target
+
+
+def read_registries(slug):
+    """`(ws_id, registry_dict)` for every readable registry entry, sorted by id."""
+    base = registry_root(slug)
+    if not base.is_dir():
+        return []
+    found = []
+    for entry in sorted(base.iterdir(), key=lambda item: item.name):
+        if not entry.is_dir():
+            continue
+        registry = read_registry(slug, entry.name)
+        if registry and isinstance(registry.get("home"), str) and registry.get("home"):
+            found.append((entry.name, registry))
+    return found
+
+
+def resolved_path(raw):
+    """Resolved path string for comparison, or None on an OS error."""
+    if not raw:
+        return None
+    try:
+        return str(Path(raw).resolve())
+    except OSError:
+        return None
+
+
+def current_git_context(cwd=None):
+    """`(resolved_toplevel, branch)` of `cwd`; either element is None when unavailable."""
+    where = str(cwd or os.getcwd())
+    top = git(where, "rev-parse", "--show-toplevel")
+    top_resolved = resolved_path(top) if top and "\n" not in top else None
+    branch = git(where, "rev-parse", "--abbrev-ref", "HEAD")
+    if not branch or branch == "HEAD" or "\n" in branch:
+        branch = None
+    return top_resolved, branch
+
+
+def matches_binding(registry, top_resolved, branch):
+    """Whether `top_resolved` or `branch` matches a registered workstream's fixed binding."""
+    reg_home = resolved_path(registry.get("home") if registry else None)
+    if top_resolved and reg_home and reg_home == top_resolved:
+        return True
+    reg_branch = registry.get("branch") if registry else None
+    return bool(branch and reg_branch and reg_branch == branch)
 
 
 def local_folder(slug, ws_id):
