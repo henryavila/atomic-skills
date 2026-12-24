@@ -298,6 +298,19 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
     // Bind session to WS-M and set ATOMIC_SKILLS_WORKSTREAM=WS-M; neither affects list.bound.
     ok(['bind', 'WS-M', '--session', 'sess-1']);
     const headBefore = git(wtA, 'rev-parse', 'HEAD');
+    const headMBefore = git(wtM, 'rev-parse', 'HEAD');
+    const headZBefore = git(wtZ, 'rev-parse', 'HEAD');
+    const eventsBefore = {
+      'WS-A': eventCount(wtA, 'WS-A'),
+      'WS-M': eventCount(wtM, 'WS-M'),
+      'WS-Z': eventCount(wtZ, 'WS-Z'),
+    };
+    const statusBefore = {
+      wtA: git(wtA, 'status', '--porcelain'),
+      wtM: git(wtM, 'status', '--porcelain'),
+      wtZ: git(wtZ, 'status', '--porcelain'),
+    };
+    assert.deepEqual(statusBefore, { wtA: '', wtM: '', wtZ: '' });
 
     const jsonRes = ok(['list', '--json'],
       { ATOMIC_SKILLS_WORKSTREAM: 'WS-M', ATOMIC_SKILLS_SESSION: 'sess-1' }, wtA);
@@ -344,7 +357,17 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
     ]);
 
     assert.equal(existsSync(ghLog), false, 'list never called gh');
+    assert.equal(eventCount(wtA, 'WS-A'), eventsBefore['WS-A']);
+    assert.equal(eventCount(wtM, 'WS-M'), eventsBefore['WS-M']);
+    assert.equal(eventCount(wtZ, 'WS-Z'), eventsBefore['WS-Z']);
+    assert.equal(git(wtA, 'status', '--porcelain'), statusBefore.wtA);
+    assert.equal(git(wtM, 'status', '--porcelain'), statusBefore.wtM);
+    assert.equal(git(wtZ, 'status', '--porcelain'), statusBefore.wtZ);
+    assert.equal(git(wtBranchZ, 'status', '--porcelain'), '');
     assert.equal(git(wtA, 'rev-parse', 'HEAD'), headBefore);
+    assert.equal(git(wtM, 'rev-parse', 'HEAD'), headMBefore);
+    assert.equal(git(wtZ, 'rev-parse', 'HEAD'), headZBefore);
+    assert.equal(git(wtBranchZ, 'rev-parse', 'HEAD'), headZBefore);
   });
 
   it('inbox filters untriaged vs --all, preserves order, omits absent source, escapes CR/LF, and never writes or calls gh', () => {
