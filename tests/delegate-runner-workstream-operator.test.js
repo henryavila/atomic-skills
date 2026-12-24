@@ -326,6 +326,7 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
 
     // Check bound by branch from another worktree on feat/z (closed workstream).
     git(wtM, 'checkout', '-q', '-b', 'feat/other');
+    git(wtZ, 'checkout', '-q', '-b', 'feat/z-moved');
     const wtBranchZ = join(root, 'wt-branch-z');
     git(repoDir, 'worktree', 'add', '-q', wtBranchZ, 'feat/z');
     const branchList = JSON.parse(ok(['list', '--json'], {}, wtBranchZ).stdout);

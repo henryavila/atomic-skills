@@ -14,7 +14,7 @@ import {
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawn } from 'node:child_process';
-import { PYTHON3, initGitRepo, runDelegate, runDelegateAsync } from './helpers/delegate-runner-kit.js';
+import { PYTHON3, git, initGitRepo, runDelegate, runDelegateAsync } from './helpers/delegate-runner-kit.js';
 
 const GH_SCRIPT = `#!/usr/bin/env node
 const fs = require('fs');
