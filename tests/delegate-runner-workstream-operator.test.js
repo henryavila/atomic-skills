@@ -626,7 +626,7 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
       // Ten-id truncation + "+N" works identically via say.
       for (let i = 0; i < 8; i += 1) sayCapture(`extra ${i}`);
       const eleventh = sayCapture('eleventh');
-      assert.ok(eleventh.res.stdout.trim().endsWith(', +1'), eleventh.res.stdout);
+      assert.ok(eleventh.res.stdout.trim().endsWith(', +2'), eleventh.res.stdout);
     });
 
     it('say keeps legacy untriaged messages valid and refuses invalid text or unresolved workstreams', () => {
@@ -725,7 +725,8 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
       assert.equal('batch' in created['NEXT-IN'], false);
 
       const nextOpen = JSON.parse(ok(['next', '--json']).stdout);
-      assert.deepEqual(nextOpen.operator, []);
+      assert.deepEqual(nextOpen.operator.map((entry) => entry.item), ['IN-LEVA']);
+      assert.equal(nextOpen.action, null);
       assert.ok(nextOpen.outside.some((entry) => entry.item === 'NEXT-DEC'));
       assert.ok(nextOpen.outside.some((entry) => entry.item === 'NEXT-IN'));
 
