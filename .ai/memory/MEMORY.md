@@ -12,7 +12,7 @@ Os handoffs e notas abaixo que falam de automate, project flow ou dashboard são
 
 ## Arquivos de memória
 
-- [reference-workstream-operator-control-2026-12-18.md](reference-workstream-operator-control-2026-12-18.md) — **Entrada atual (próxima sessão).** Plano `docs/plans/2026-12-18-workstream-operator-control.md` em **needs-revision**: D1–D7 aprovadas, mas correções de 24/12 (ponto central por interação, vários workstreams ativos, vínculo fixo por worktree/branch) pedem **repensar o plano antes de implementar**; branch `feat/workstream-operator-control` preparada sem código novo
+- [reference-workstream-operator-control-2026-12-18.md](reference-workstream-operator-control-2026-12-18.md) — **Entrada atual (próxima sessão).** Plano `docs/plans/2026-12-18-workstream-operator-control.md` em **needs-revision**: correções de 24/12 (ponto central por interação, vários workstreams ativos, vínculo fixo por worktree/branch) pedem **repensar o plano antes de implementar**; revisão adversarial via delegate (3× DeepSeek Flash) registrada em `.atomic-skills/reviews/2026-12-24-1515-workstream-operator-control-adversarial.md` (39 achados → 21 clusters; 10 major/3 medium/8 minor; 0 refutados; `needs_changes`); branch `feat/workstream-operator-control` sem código novo
 
 - [handoff-delegate-orquestracao-2026-11-18.md](handoff-delegate-orquestracao-2026-11-18.md) — Delegate consolidado em `main` (PR #54) e instalado nos seis agentes em 18/11/2026; regras de modelo, armadilhas e o que falta (T2)
 
