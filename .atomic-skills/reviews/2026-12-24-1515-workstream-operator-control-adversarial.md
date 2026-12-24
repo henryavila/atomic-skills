@@ -135,5 +135,23 @@ each cluster (orchestrator triage status is shown in the Validation column).
 
 ## Fixes applied in this session
 
-- None applied. Triage only: the plan is `needs-revision` and the operator asked to rethink it;
-  no plan, code, tests, catalog or docs were modified by this review.
+- `docs/plans/2026-12-18-workstream-operator-control.md` revised to resolve all 21 consolidated
+  findings (C01–C21): commits `e8d904f1`, `88c650f6`, `52032f5c` on `wso-plan-fix` (from
+  `98083f66`), reviewed by `WSO-PLAN-FIX-REV2` (`hy4-flash-review`, 2 majors: F01 F4 test
+  order, F02 contradictory inbox-text heading) and fixed in `52032f5c`; follow-up review
+  `WSO-PLAN-FIX-FIX-REV` returned `FINDINGS 0`. Executor `flash` (DeepSeek V4.1 Flash),
+  reviewer `hy4-flash-review` (Tencent Hy4 Flash), author family `deepseek`.
+- Accepted the executor's two conservative open choices, both marked in the plan:
+  `workstream add --next` with no open leva is a no-op creating an unbatched item, and
+  single-use refusal covers any message id already in `triaged_ids(events)` (including prior
+  `triage`).
+- Host gate: `git diff --check` exit 0 and `bash scripts/qa.sh fast` exit 0 on `52032f5c`
+  (run with ignored `node_modules`/`qa/.venv` symlinks from the primary checkout; the pipeline's
+  first gate failed only because the fresh worktree lacked those dependencies). `npm run
+  validate-skills`/`check-docs` were not altered by this docs change.
+- Ground-truth receipt refreshed in the plan: `fp=c52cee13c6ac`, premises=48 (missing=0,
+  false=0), impacts=12 (direct=6, indirect=6); detector `find-plans-missing-ground-truth.js`
+  exit 0. Plan status remains `revised — aguardando re-aprovação explícita do operador`;
+  Leva 1 remains blocked; the operator has not yet re-approved.
+- Raw fix/review outputs: `~/.atomic-skills/delegate/out/wso-plan-fix/` (`WSO-PLAN-FIX-REV2`,
+  `WSO-PLAN-FIX-FIX`, `WSO-PLAN-FIX-FIX-REV`).
