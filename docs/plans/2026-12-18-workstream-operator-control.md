@@ -1,6 +1,6 @@
 # Plan: Workstream operator control via AI agent
 
-**Status:** proposed — aguarda as decisões abertas (§ Decisões abertas)
+**Status:** approved — D1–D7 fechadas pelo operador em 2026-12-24; pronto para a Leva 1 (F1+F2)
 **Created:** 2026-12-18
 **Design basis:** `docs/design/delegate-workstream.md` (`verified_by: docs/design/delegate-workstream.md:1-209`)
 **Code base:** `skills/shared/delegate-assets/delegate_lib/ws_*.py`, `skills/core/batch.md`, `skills/core/delegate.md` (`verified_by: ls skills/shared/delegate-assets/delegate_lib/ws_*.py skills/core/batch.md skills/core/delegate.md`)
@@ -80,7 +80,7 @@ Ambos os agentes podem estar ligados ao mesmo workstream (bindings por sessão j
 
 #### Tasks
 
-- **T-001 — Fechar D1–D7** (§ Decisões abertas). Registrar as respostas neste plano.
+- **T-001 — Fechar D1–D7** (§ Decisões aprovadas). **Concluída em 2026-12-24:** o operador aprovou as sete recomendações.
 - **T-002 — Documentar o papel do agente operador** em `docs/design/delegate-workstream.md` (seção curta) ou em `docs/design/delegate-workstream-operator.md`: matriz de verbos, HARD-GATEs, contrato `--message`, privacidade (`store_messages` default `false`), fronteira com `/batch`. Registrar também que o design doc é histórico onde diverge do código (`check`, `--allow-public`, `item_changed`; `verified_by: docs/design/delegate-workstream.md:46-48,68,147`; `ws_items.py:15-51`; `ws_cli.py:106-112`; `grep -n 'item_changed' ws_*.py` → 0).
 - **T-003 — Quebrar em cartões de delegate** por bloco de fase (F1+F2; F3+F4) e confirmar rota/leva com o dono, conforme `AGENTS.md`.
 
@@ -207,9 +207,9 @@ Ambos os agentes podem estar ligados ao mesmo workstream (bindings por sessão j
 
 Base verificada dos riscos: `decide`/`approve` amarrados a `--message` + sha256 (`verified_by: ws_cli.py:287-351`; `ws_approval.py:59-61`); `capture_message` sob `flock` (`verified_by: ws_hooks.py:130-148`); lock do workstream (`verified_by: ws_store.py:152-185`); `batch`/`close` decidem sob lock (`verified_by: ws_cli.py:382-408`; `ws_store.py:152-185,187-225`); escopo da leva em `next` (`verified_by: ws_next.py:339-357`).
 
-## Decisões abertas
+## Decisões aprovadas (2026-12-24)
 
-| # | Decisão | Recomendação |
+| # | Decisão | Resposta aprovada |
 |---|---|---|
 | D1 | Nome da skill | `workstream` (`/atomic-skills:workstream`) |
 | D2 | Sessão separada ou mesma sessão | Sessão própria do operador como padrão; mesma sessão permitida quando o usuário invocar a skill (o HARD-GATE continua obrigatório) |
@@ -218,6 +218,12 @@ Base verificada dos riscos: `decide`/`approve` amarrados a `--message` + sha256 
 | D5 | Edição de `policy`/itens no MVP | Adiar para F5 |
 | D6 | `list` chama `gh`? | Não: só fatos locais + cache de PR; `status`/`next` mantêm `gh` |
 | D7 | `inbox` mostra texto completo? | Sim, só em stdout local/`--json`; `status`/`next` seguem com ids/contagens; `store_messages` default `false` |
+
+## Estado de preparação (2026-12-24)
+
+- Branch `feat/workstream-operator-control` criada de `origin/main` (`95e716ef`, release 2.9.0), com este plano, o review e a memória da próxima sessão.
+- **Próxima sessão:** executar F0/T-002 e F0/T-003, mostrar a tabela da Leva 1 (F1+F2) e aguardar o sim do operador; depois implementar por cartões de `atomic-skills:delegate`.
+- Sem código de produto alterado ainda; F1–F5 intactas.
 
 ## Gates de verificação
 
@@ -241,7 +247,7 @@ Aceite final: teste de integração do laço operador sem hook verde; `workstrea
 
 ## Reviews
 
-- ground-truth: complete-with-findings | mode=ground-truth | fp=7a27c1fd8745 | premises=38 | impacts=9 @ uncommitted (2026-12-18T23:32:16Z)
+- ground-truth: complete-with-findings | mode=ground-truth | fp=55c487282547 | premises=38 | impacts=9 @ uncommitted (2026-12-24T16:49:21Z)
 
 ## Ground-truth review
 
@@ -249,7 +255,7 @@ Aceite final: teste de integração do laço operador sem hook verde; `workstrea
 **Codebase class:** populated
 **Scanned:** `skills/shared/delegate-assets/delegate_lib/ws_*.py` (17), `skills/core/{batch,delegate}.md`, `meta/catalog.yaml`, `scripts/{qa.sh,lib/validate-skills-core.js,generate-skill-docs.js}`, `src/{render.js,providers/skills-file-set.js,runtime-layers/workstream-hooks.js,global-instructions/{en,pt}.md}`, `tests/{delegate-runner-workstream-*,delegate-runner-python39,compatibility,skill-script-resolution,skill-byte-budget,install-uninstall-roundtrip,render,runtime-closure}.test.js`, `docs/design/delegate-workstream.md`, `qa/{ceilings,stacks}.tsv` → 40 files
 **Commit:** uncommitted
-**At:** 2026-12-18T23:32:16Z
+**At:** 2026-12-24T16:49:21Z
 
 ### A — Plan premises vs code
 
