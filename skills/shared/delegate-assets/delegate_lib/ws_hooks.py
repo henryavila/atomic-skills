@@ -20,7 +20,6 @@ as a `systemMessage`, which never blocks (see ws_batch_hook).
 import fcntl
 import json
 import os
-import re
 import shlex
 import sys
 from pathlib import Path
@@ -31,6 +30,7 @@ from delegate_lib.ws_batch_hook import session_batch_line, stop_notice
 from delegate_lib.ws_cli import valid_id, current_loose_ends, next_view, open_candidates, status_view
 from delegate_lib.ws_loose import pending_loose_ends
 from delegate_lib.ws_render import render_next_text, render_status_text
+from delegate_lib.ws_session import read_binding, write_binding
 from delegate_lib.ws_state import untriaged_messages, triaged_ids
 from delegate_lib.ws_store import (
     local_folder, read_events, read_inbox, read_registry, repo_slug,
@@ -50,35 +50,6 @@ TRIAGE_FORMS = (
     "workstream triage <ids...> --other-workstream <id>",
     "workstream add <type> --id <item> --title <title> --origin <id>",
 )
-
-
-def sessions_dir():
-    return HOME / "delegate" / "workstreams" / "sessions"
-
-
-def session_file(session):
-    """The binding file of one session; its id is made path-safe, never traversed."""
-    safe = re.sub(r"[^A-Za-z0-9._-]", "_", str(session))[:128]
-    return sessions_dir() / ("%s.json" % safe)
-
-
-def read_binding(session):
-    """The `{"slug", "id"}` binding of this session, or None."""
-    if not session:
-        return None
-    try:
-        value = json.loads(session_file(session).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return value if isinstance(value, dict) else None
-
-
-def write_binding(session, slug, ws_id):
-    target = session_file(session)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    value = {"slug": slug, "id": ws_id}
-    target.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return target
 
 
 def _registered_home(slug, ws_id):
