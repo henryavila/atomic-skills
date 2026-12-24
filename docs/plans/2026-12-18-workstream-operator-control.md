@@ -1,7 +1,8 @@
 # Plan: Workstream operator control via AI agent
 
-**Status:** needs-revision — correções de 2026-12-24 registradas; repensar o desenho na próxima sessão antes de implementar
+**Status:** revised — aguardando re-aprovação explícita do operador; Leva 1 bloqueada até lá
 **Created:** 2026-12-18
+**Revised:** 2026-12-24 (revisão adversarial C01–C21 resolvida; ver § Correções aplicadas)
 **Design basis:** `docs/design/delegate-workstream.md` (`verified_by: docs/design/delegate-workstream.md:1-209`)
 **Code base:** `skills/shared/delegate-assets/delegate_lib/ws_*.py`, `skills/core/batch.md`, `skills/core/delegate.md` (`verified_by: ls skills/shared/delegate-assets/delegate_lib/ws_*.py skills/core/batch.md skills/core/delegate.md`)
 **Implementação:** por cartões de `atomic-skills:delegate` (uma leva por bloco de fases), com gate no host e revisão cross-family. Este documento é só o plano.
@@ -10,81 +11,110 @@
 
 ## Problema
 
-O workstream já tem um backend de controle completo e auditável (event store, estados derivados, `next`, aprovação ligada à mensagem, hooks e leva; `verified_by: ws_store.py:1-7,187-225`; `ws_next.py:339-357`; `ws_approval.py:41-61`), mas hoje o único cliente desse backend é o **agente orquestrador**. As skills `delegate` e `batch` dão ao operador apenas o ritual da leva (tabela + sim) e a linha fixa de fechamento (`verified_by: skills/core/batch.md:1-9`; `skills/core/delegate.md:303-357`). O operador não tem uma superfície para ver a fila que o `next` já classifica como do operador (entradas `operator`: `decision`, `operator_task`; `action` `approve_route`; `inbox` sem triagem; `verified_by: ws_next.py:192-194,237-250`; `ws_cli.py:475-482`) nem para responder, triar, adicionar/remover demanda ou fechar o workstream sem digitar flags de CLI.
+O workstream já tem um backend de controle completo e auditável (event store, estados derivados, `next`, aprovação ligada à mensagem, hooks e leva; `verified_by: ws_store.py:1-7,187-225`; `ws_next.py:339-357`; `ws_approval.py:41-61`), mas hoje o único cliente desse backend é o **agente orquestrador**. As skills `delegate` e `batch` dão ao operador apenas o ritual da leva (tabela + sim) e a linha fixa de fechamento (`verified_by: skills/core/batch.md:1-9`; `skills/core/delegate.md:303-357`). O operador não tem uma superfície para ver a fila que o `next` já classifica como do operador (entradas `operator`: `decision`, `operator_task` sem `actor`; `action` pode ter `actor: "operator"`, como `approve_route`; `parallel` só tem ações de agente; `inbox` sem triagem; `verified_by: ws_next.py:192-194,205-250,307-330,339-357`; `ws_cli.py:475-482`) nem para responder, triar, adicionar/remover demanda ou fechar o workstream sem digitar flags de CLI.
 
-O objetivo é expor esse controle ao operador por um **agente operador** (skill `atomic-skills:workstream`), separado do orquestrador, sendo o CLI `delegate.py workstream` o único escritor e o runner a autoridade das regras.
+O objetivo é expor esse controle ao operador por um **agente operador** (skill `atomic-skills:workstream`), separado do orquestrador, sendo o CLI `delegate.py workstream` o único escritor e o runner a autoridade das regras. `skills/core/workstream.md` (`/atomic-skills:workstream`) é o **ponto central de interação do operador**: recebe ações explícitas do operador, nunca roda em background nem inicia leva sozinho, e faz handoff explícito para `/atomic-skills:batch` quando o operador pede para iniciar/continuar a próxima leva. `/batch` continua dono do ritual da leva (tabela + sim), de `workstream batch open/usage/close` e do registro de `workstream approve --message <id>` com a mensagem do sim do operador (hook ou `workstream say`).
 
 ## Estado atual verificado
 
 | Peça | Onde | Hoje | Evidência |
 |---|---|---|---|
-| CLI `workstream` | `ws_cli.py` (init, add, card, triage, decide, approve, done, drop, status, next, advance, wait-ci, bind, hook, close, batch) | Completo para o orquestrador; sem `list`, `inbox`, `say` | `verified_by: ws_cli.py:540-691` (parsers em `add_workstream_parser`; sem `list`/`inbox`/`say`) |
+| CLI `workstream` | `ws_cli.py` (init, add, card, triage, decide, approve, done, drop, status, next, advance, wait-ci, bind, hook, close, batch) | Completo para o orquestrador; sem `list`, `inbox`, `say` nem `add --next`; resolve por `--workstream`/`ATOMIC_SKILLS_WORKSTREAM`, senão um único aberto; não guarda branch | `verified_by: ws_cli.py:59-74,131-161,540-691` |
+| Registro de workstream | `ws_store.py` | `home.json` guarda `home` e `created`, sem branch; vários workstreams podem compartilhar `home`/branch | `verified_by: ws_store.py:30-59` |
 | Store de eventos | `ws_store.py`, `ws_state.py`, `ws_items.py` | Um arquivo de evento por mudança; commit só da pasta do workstream; lock por workstream; estados calculados de eventos + git + runs + `gh` | `verified_by: ws_store.py:30-59,106-125,140-149,152-185,187-225`; `ws_state.py:238-263,340-370`; `ws_pr.py:94-107` |
-| `next` | `ws_next.py` | Ordem fixa; `action`/`parallel` têm `actor: agent \| operator`; entradas em `operator` (decisão/`operator_task`) já carregam título/opções/recomendação sem campo `actor`; `approve_route` é ação com `actor: operator`; `--json` existe | `verified_by: ws_next.py:192-194,237-250,291-304,339-357`; `ws_cli.py:496-510` |
-| Aprovação | `ws_approval.py`, `cmd_approve` | Rota/review route presas a `--message <id>` da inbox, com sha256; `covers()` recusa cartão fora da rota | `verified_by: ws_approval.py:41-48,59-61`; `ws_cli.py:319-351` |
+| `next` | `ws_next.py` | Ordem fixa; entradas `operator` têm `item/kind/title/options/recommendation` sem `actor`; `action` pode ter `actor: "operator"` (`approve_route`); `parallel` só tem ações `actor: "agent"`; `outside` pode listar informações de operador com `actor: "operator"` via `_operator_info`; `--json` existe | `verified_by: ws_next.py:192-194,205-250,291-330,339-357`; `ws_cli.py:496-510` |
+| Aprovação e consentimento | `ws_approval.py`, `cmd_decide`, `cmd_approve` | Rota/review route presas a `--message <id>` da inbox, com sha256; `covers()` recusa cartão fora da rota; `decide`/`approve` só checam se o id existe na inbox e gravam evento `triaged` para ele; não recusam id já usado/triado; `decide` grava `message` + `message_sha256`; `approve` grava `message: {id, sha256}`; `store_messages` default `false` | `verified_by: ws_approval.py:41-61`; `ws_cli.py:287-351`; `ws_state.py:38-46` |
 | Proposta de pipeline | `ws_pipeline.py` | `pipeline --workstream WS --item ID` preenche tudo e recusa estado errado, colisão, vaga e rota não aprovada | `verified_by: ws_pipeline.py:51-87,181-183` |
-| Hooks | `ws_hooks.py`, `ws_batch_hook.py` | `SessionStart`/`UserPromptSubmit`/`Stop`, opt-in e só Claude Code; capturam prompt em `inbox.jsonl` local; falam com o modelo, não com o operador | `verified_by: ws_hooks.py:39-41,130-148,228-248`; `skills/core/delegate.md:343` |
-| Leva | `ws_batch.py`, `ws_batch_cli.py`, `skills/core/batch.md` | `batch open/usage/close` + ritual do orquestrador; checa veredito, processos, PR do pacote, eventos ilegíveis e budget | `verified_by: ws_batch.py:68-75,139-174,274-289`; `ws_batch_cli.py:186-212`; `skills/core/batch.md:1-9` |
+| Hooks e captura | `ws_hooks.py`, `ws_batch_hook.py` | `SessionStart`/`UserPromptSubmit`/`Stop`, opt-in e só Claude Code; capturam prompt em `inbox.jsonl` local sob `flock` sem campo `source`; helpers de binding de sessão em `ws_hooks.py`; falam com o modelo, não com o operador | `verified_by: ws_hooks.py:39-41,55-81,130-167,228-248`; `ws_batch_hook.py:32-34`; `skills/core/delegate.md:343` |
+| Leva | `ws_batch.py`, `ws_batch_cli.py`, `skills/core/batch.md` | `batch open/usage/close` + ritual do orquestrador; checa veredito, processos, PR do pacote, eventos ilegíveis e budget; `batch.md:37` manda o orquestrador rodar `workstream approve` com o sim; `CLOSE_MESSAGE` só é impressa por `batch close` e pelo hook `Stop` | `verified_by: ws_batch.py:68-75,139-174,274-289`; `ws_batch_cli.py:154-172`; `ws_batch_hook.py:84-95`; `skills/core/batch.md:1-9,37` |
 | Skills | `skills/core/delegate.md`, `skills/core/batch.md` | Do orquestrador; não existe skill voltada ao operador | `verified_by: ls skills/core/` (delegate.md, batch.md; sem workstream.md); `skills/core/delegate.md:303-357` |
+| Versão do pacote | `package.json` | `2.9.0` (release `95e716ef`), próxima minor `2.10.0` | `verified_by: package.json:3`; `CHANGELOG.md:10`; `git show --stat 95e716ef` |
 
 Lacunas que bloqueiam o controle pelo usuário:
 
-1. **Sem skill/agente de operador.** O operador só vê a tabela da leva, mensagens de hook e `STATUS.md` (`verified_by: ls skills/core/`; `skills/core/delegate.md:303-357`).
-2. **`decide`/`approve` dependem de hook.** Exigem `--message <id>` capturado por `UserPromptSubmit`; com hooks desligados ou em Codex/OpenCode/Cursor/Antigravity não há caminho íntegro para registrar a fala do operador (`verified_by: ws_cli.py:658-674`; `ws_hooks.py:241-245`; `skills/core/delegate.md:343`).
-3. **Sem `workstream list`.** Vários abertos só devolvem erro pedindo `--workstream`; fechados só por id explícito; não há como listar sem resolver um workstream (`verified_by: ws_cli.py:59-74,582-691`).
-4. **Texto da inbox não sai por comando.** `status --json` expõe só ids sem triagem; o texto fica em `inbox.jsonl` local (`verified_by: ws_cli.py:475-482`; `ws_state.py:394-398`; `ws_store.py:86-87`).
+1. **Sem skill/agente de operador nem ponto central de start.** O operador só vê a tabela da leva, mensagens de hook e `STATUS.md` (`verified_by: ls skills/core/`; `skills/core/delegate.md:303-357`); não há fluxo para “iniciar próxima leva” com handoff explícito para `/batch`.
+2. **`decide`/`approve` dependem de hook e reutilizam mensagens.** Exigem `--message <id>` capturado por `UserPromptSubmit`; com hooks desligados ou em Codex/OpenCode/Cursor/Antigravity não há caminho íntegro para registrar a fala do operador (`verified_by: ws_cli.py:658-674`; `ws_hooks.py:241-245`; `skills/core/delegate.md:343`); não há `say` nem recusa de id já consumido/triado (`verified_by: ws_cli.py:287-351`).
+3. **Sem `workstream list` nem vínculo fixo.** Vários abertos só devolvem erro pedindo `--workstream`; fechados só por id explícito; não há como listar sem resolver um workstream (`verified_by: ws_cli.py:59-74,582-691`). O registro não guarda branch e o vínculo por sessão/env é mutável (`verified_by: ws_store.py:54-59`; `ws_hooks.py:55-81`).
+4. **Texto da inbox não sai por comando.** `status --json` expõe só ids sem triagem; o texto da mensagem fica em `inbox.jsonl` local (`verified_by: ws_cli.py:475-482`; `ws_state.py:394-398`; `ws_store.py:86-87`). Texto de item `inbox` é diferente: `add inbox --text` o commita em `item_created` e `status --json` devolve o item inteiro com `text` (`verified_by: ws_items.py:46-50,221-236`; `ws_cli.py:153-156,464-478`).
 5. **`policy` só no `init`; sem edição de item.** `max_parallel`, `push`, `agent_does` e `store_messages` (fixo em `false`) não mudam depois; não há evento `item_changed` (`verified_by: ws_cli.py:110-111,542-553`; `grep -n 'item_changed' ws_*.py` → 0).
-6. **`init` exige worktree casa já existente.** Criar workstream continua artesanal (`verified_by: ws_cli.py:77-93`; `if not home.is_dir(): usage_error` em 89-90).
+6. **`init` exige worktree casa já existente e não grava branch nem recusa colisão.** Criar workstream continua artesanal (`verified_by: ws_cli.py:77-93`; `if not home.is_dir(): usage_error` em 89-90; `write_registry` grava só `home`/`created` em `ws_store.py:54-59`).
 
 ## Princípios
 
 - **P1 — O CLI é o único escritor; a skill é adaptador fino.** O agente operador lê `--json` e chama comandos; nunca edita eventos, `STATUS.md` ou cartões à mão, nunca recalcula estado.
-- **P2 — Consentimento ligado à fala do operador.** `decide` e `approve` continuam exigindo `--message <id>` de uma mensagem capturada (hook ou `say`), com o texto literal do operador; o agente nunca fabrica, parafraseia ou inventa a fala, nunca reutiliza id antigo e nunca responde pelo operador. No caminho sem hook, a única passagem do agente é colocar o texto literal da mensagem atual do operador em `workstream say --text`; `decide`/`approve` recebem só o id capturado.
-- **P3 — Separação de papéis.** O agente operador não roda `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, merge nem `workstream batch open/usage/close`; o orquestrador não decide nem aprova pelo operador. Os dois conversam só pelo store de eventos, inbox e lock existentes.
+- **P2 — Consentimento ligado à fala do operador, com limite explícito.** `decide` e `approve` exigem `--message <id>` de uma mensagem capturada (hook com `source: "hook"` ou `say` com `source: "cli"`), com o texto literal do operador; o id é **single-use** (id já consumido/triado é recusado com exit 2). O agente nunca fabrica, parafraseia, inventa ou reutiliza a fala e nunca responde pelo operador. No caminho sem hook, a única passagem do agente é colocar o texto literal da mensagem atual do operador em `workstream say --text`; `decide` recebe só o id capturado. `decide` fica na skill operadora; `approve` é executado pelo `/batch` (contexto do orquestrador) com o id da mensagem do sim explícito do operador. **Limite honesto:** o CLI não prova criptograficamente que um humano digitou o texto passado a `say --text`; a garantia é procedural (HARD-GATE + id single-use + `source`/sessão/timestamp gravados), nunca “unforgeable”.
+- **P3 — Separação de papéis.** O agente operador não roda `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, `wait-ci`, merge, `workstream batch open/usage/close` nem `workstream approve`, e não usa `workstream bind` para selecionar/trocar workstream. O orquestrador nunca escolhe uma rota nem dá o sim pelo operador; ele só registra, via `/batch`, a rota que o operador aprovou explicitamente, usando o id da mensagem capturada desse sim. Os dois conversam só pelo store de eventos, inbox e lock existentes.
 - **P4 — Funciona sem hooks.** Hooks são otimização do Claude Code; o fluxo do operador precisa funcionar em qualquer IDE com `workstream say` + `--message`.
-- **P5 — A leva continua sendo do `/batch`.** A skill do operador mostra o estado da leva e os motivos de `can_close`, mas abrir/fechar leva e dar a linha fixa continuam no ritual do orquestrador.
+- **P5 — A leva continua sendo do `/batch`.** A skill do operador só mostra prontidão (`can_close`, motivos, `state_file`, `spent`/budget) e cita a linha fixa somente quando o runner a imprime. `/batch` (no contexto do orquestrador) é dono da tabela + sim, de `batch open/usage/close` e do registro de `approve --message <id>`. O start/continuação da próxima leva só acontece por pedido explícito do operador no ponto central, com handoff para `/batch` na mesma conversa ou em sessão orquestradora separada; nunca automático ou em background.
 - **P6 — Recusas do runner são a verdade.** A skill mostra o motivo e nunca contorna; `--force` só a pedido explícito do dono, `close` de workstream só a pedido explícito.
 - **P7 — Skill body EN-only, sem nomes literais de ferramenta.** Segue a memória do repo (`decisao-skills-en-only`) e `CLAUDE.md` (`{{BASH_TOOL}}`, `{{ARG_VAR}}`); `{{ASSETS_PATH}}` vem do renderer (`src/render.js`).
+- **P8 — Vínculo fixo e muitos workstreams por repositório.** Cada workstream é vinculado uma vez ao seu `home` worktree e ao branch checado nele no `init`; o vínculo é imutável. Vários workstreams abertos no mesmo repositório são normais e permitidos. A resolução do workstream é somente leitura e nunca cria/reescreve vínculo; para outro workstream, use o worktree/branch/sessão dele ou `--workstream <id>` explícito naquele comando.
 
-Base verificada dos princípios: P1 (`verified_by: ws_store.py:1-7`); P2 (`verified_by: ws_cli.py:287-351`); P4 (`verified_by: ws_hooks.py:228-248`; `skills/core/delegate.md:343`); P5 (`verified_by: skills/core/batch.md:1-9`); P6 (`verified_by: ws_cli.py:59-74,382-408`); P7 (`verified_by: .ai/memory/decisao-skills-en-only.md:1-12`; `AGENTS.md:11-20`; `src/render.js:30-52`).
+Base verificada dos princípios: P1 (`verified_by: ws_store.py:1-7`); P2 (`verified_by: ws_cli.py:287-351`; `ws_state.py:38-46`); P4 (`verified_by: ws_hooks.py:228-248`; `skills/core/delegate.md:343`); P5 (`verified_by: skills/core/batch.md:1-9`; `ws_batch_cli.py:154-172`); P6 (`verified_by: ws_cli.py:59-74,382-408`); P7 (`verified_by: .ai/memory/decisao-skills-en-only.md:1-12`; `AGENTS.md:11-20`; `CLAUDE.md:15-17`; `src/render.js:30-52`); P8 (`verified_by: ws_store.py:54-59` hoje guarda só `home`/`created`; `ws_cli.py:59-74` resolve por env/único aberto).
 
 ## Escopo
 
-**Dentro (MVP):** `workstream list`, `workstream inbox`, `workstream say`; skill `skills/core/workstream.md` + entrada no catálogo + docs gerados; atualização da tabela de comandos em `delegate.md`; testes CLI/estado/skill e prova end-to-end sem hook; changelog.
+**Dentro (MVP):** `workstream list`, `workstream inbox`, `workstream say`, `workstream add --next`; vínculo fixo no `init`/resolução somente leitura; `decide`/`approve` single-use; `source` nas mensagens; helpers de captura em `ws_inbox.py` e de sessão em `ws_session.py`; handlers novos de `list`/`inbox`/`say` em `ws_cli_read.py`; skill `skills/core/workstream.md` + entrada no catálogo + docs gerados; atualização da tabela de comandos em `delegate.md` e da linha de fronteira em `batch.md`; testes CLI/estado/skill e prova end-to-end sem hook; changelog. A captura interna dos hooks pode mudar (`source: "hook"` e helper compartilhado em `ws_inbox.py`); a instalação/registro dos hooks permanece como está.
 
-**Fora do MVP (F5):** dashboard HTML/painel; edição de `policy` e de itens; `wait-ci` como fluxo da skill; sync GitHub; mudança dos hooks/instalador; helper de criação de worktree casa.
+**Fora do MVP (F5):** dashboard HTML/painel; edição de `policy` e de itens; `wait-ci` como fluxo da skill; sync GitHub; mudança na instalação/registro dos hooks (`src/runtime-layers/workstream-hooks.js` e instalador; `verified_by: src/runtime-layers/workstream-hooks.js:1-16`); helper de criação de worktree casa.
 
 ## Arquitetura alvo
 
 ```
 operador (humano)
-   │ conversa
+   │ conversa + ação explícita ("iniciar próxima leva", decidir, triar, adicionar, fechar)
    ▼
-agente operador  (/atomic-skills:workstream, sessão própria ligada ao workstream)
-   │ lê: workstream list / status --json / next --json / inbox --json
-   │ grava: say → decide / approve / triage / add / done / drop / close
-   ▼
+skills/core/workstream.md  (/atomic-skills:workstream) — ponto central de interação
+   │ lê: workstream list --json / status --json / next --json / inbox --json
+   │ grava: say / decide / triage / add [--next] / done / drop / close
+   │ handoff explícito de start ──►  /atomic-skills:batch (mesma conversa ou sessão orquestradora própria)
+   │                                  │ tabela + sim explícito; batch open/usage/close;
+   │                                  │ workstream approve --message <id> (sim capturado)
+   ▼                                  ▼
 delegate.py workstream  ──►  event store no worktree casa + inbox/runs locais + lock
    ▲
-   │ lê next/status e grava eventos de execução
+   │ lê next/status e grava eventos de execução / aprova a rota do sim capturado
 agente orquestrador  (/atomic-skills:batch + /atomic-skills:delegate)
 ```
 
-Ambos os agentes podem estar ligados ao mesmo workstream (bindings por sessão já existem, `verified_by: ws_hooks.py:55-81`); o store com lock já é o protocolo entre eles (`verified_by: ws_store.py:152-185`). Itens `inbox` adicionados pelo operador entram na fila de triagem do orquestrador (`verified_by: ws_cli.py:140-160`; `ws_next.py:42-60`).
+Os dois agentes podem estar ligados ao mesmo workstream, na mesma conversa ou em sessões separadas; o store com lock já é o protocolo entre eles (`verified_by: ws_store.py:152-185`). A skill operadora nunca seleciona workstream por binding de sessão mutável nem por `workstream bind`: o vínculo fixo (`home` + `branch`) gravado no `init` e a resolução somente leitura decidem o workstream; para outro workstream, use o worktree/branch/sessão dele ou `--workstream <id>` explícito naquele comando. Itens `inbox` adicionados pelo operador entram na fila de triagem do orquestrador (`verified_by: ws_cli.py:140-160`; `ws_next.py:42-60`).
 
-## Revisão pendente (correções de 2026-12-24)
+## Regras centrais do desenho revisado
 
-O desenho de interação precisa ser repensado na próxima sessão antes de qualquer implementação. A **Leva 1 está bloqueada** até o plano revisado ser re-aprovado. Restrições confirmadas pelo operador:
+### Ponto central, start e fronteira com `/batch`
 
-1. **Ponto central de interação, não automação.** O operador inicia/continua a leva por uma ação explícita dele num ponto central (ex.: “iniciar próxima leva”); nada roda em background, acorda sessão ou abre leva sozinho. O start continua passando pela tabela e pelo sim explícito do `/atomic-skills:batch`.
-2. **Vários workstreams ativos no repositório.** É normal e permitido haver mais de um workstream aberto/ativo ao mesmo tempo; nunca limitar a um por repositório.
-3. **Vínculo fixo por worktree/branch.** Cada workstream é vinculado ao seu worktree/branch uma vez e esse vínculo não muda (cada um tem um trabalho diferente). Não existe ponteiro de “workstream ativo” mutável nem troca/atualização de vínculo ao selecionar. Para outro workstream, outro worktree/branch/sessão.
-4. **Novos pedidos viram itens do workstream.** Novos recursos/demandas entram como itens no workstream; o orquestrador os transforma em cartões. A regra de destino quando uma leva já está aberta (leva atual × próxima leva/backlog) fica em aberto para a revisão.
-5. **Fronteira operator skill × `/batch` a revisar.** D4 (quem fecha leva), D2 (sessão separada × mesma sessão), o fluxo de `start` no ponto central e o texto de F1/F3 que hoje fala em `bound` por sessão/env precisam ser revistos à luz dessas restrições.
+- `skills/core/workstream.md` é o único ponto de interação do operador. Ele só age por ação explícita do operador; nada roda em background, acorda sessão ou abre leva sozinho.
+- A skill operadora nunca roda `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, `wait-ci`, merge, `workstream batch open/usage/close` nem `workstream approve`; também não usa `workstream bind` para selecionar/trocar workstream.
+- Quando o operador pede explicitamente para iniciar/continuar a próxima leva (“iniciar próxima leva”), a skill mostra a prontidão e faz handoff para `/atomic-skills:batch` **na mesma conversa**, ou o operador roda `/atomic-skills:batch` numa sessão orquestradora separada. `/batch` roda no contexto do orquestrador.
+- `/batch` é dono da tabela + sim explícito, de `workstream batch open/usage/close` e do registro da rota com `workstream approve --message <id>`, usando a mensagem do sim do operador capturada pelo hook ou por `workstream say --text` (texto literal do sim). A skill operadora nunca executa `approve`.
+- A skill operadora só exibe prontidão (`can_close`, motivos, `state_file`, `spent`/budget; `verified_by: ws_batch.py:200-215,225-238`; `ws_cli.py:483-485,502-504`) e cita a linha fixa somente quando o runner a imprime (`batch close` ou hook `Stop`; `status`/`next` não expõem a linha fixa; `verified_by: ws_batch_cli.py:154-172`; `ws_batch_hook.py:84-95`).
+
+### Vínculo fixo workstream ↔ worktree/branch
+
+- `workstream init` lê o branch checado no worktree `home` no momento do `init` e grava `home` + `branch` no registro. Recusa exit 2 quando o worktree está em HEAD destacado (detached HEAD) ou o branch não pode ser lido.
+- O vínculo é imutável: `init` recusa exit 2 quando outro workstream registrado já tem o mesmo `home` resolvido ou o mesmo `branch`. Vários workstreams abertos no mesmo repositório são permitidos, desde que cada um tenha `home`/branch próprios.
+- A resolução do workstream é somente leitura, nunca grava binding nem registro, e segue esta ordem: (1) `--workstream <id>` explícito; (2) `ATOMIC_SKILLS_WORKSTREAM`; (3) worktree git atual igual a um `home` registrado; (4) branch atual igual a um `branch` registrado; (5) só se nada acima casar e existir exatamente um workstream aberto, esse único; caso contrário, exit 2 listando os workstreams abertos.
+- Não há ponteiro mutável de “workstream ativo”, nem seleção/troca por binding de sessão ou `workstream bind`. Para outro workstream, use o worktree/branch/sessão dele ou `--workstream <id>` explícito naquele comando.
+- `workstream list` inclui `branch`; `bound` é `true` quando o worktree atual ou o branch atual casa o vínculo fixo daquele workstream, não por sessão/env.
+
+### Novos pedidos com leva aberta
+
+- `workstream add --next` cria um item de backlog/próxima leva: quando existe leva aberta e `--next` é passado, o item nasce **sem** o id da leva aberta, fica fora da leva atual (`next --json` lista o item em `outside`), não bloqueia o `batch close` atual, e a próxima leva o adota via `--item`/estado vivo. Sem leva aberta, `--next` não muda o resultado (item nasce sem batch, como hoje).
+- Sem `--next`, o comportamento existente permanece: item adicionado com leva aberta recebe o id da leva aberta.
+- Na skill operadora, enquanto uma leva está aberta, adicionar nova demanda usa `--next` por padrão e diz isso ao operador (vai para próxima leva/backlog). O item só entra na leva atual quando o operador pede explicitamente pela leva atual, com aviso de que isso bloqueia `batch close` e exige triagem antes do fechamento.
+- Mensagens `inbox` capturadas por hook durante a leva continuam na leva atual e precisam ser triadas antes do `batch close`.
+
+### Consentimento, privacidade e contratos
+
+- `decide` e `approve` são single-use: além de recusar id desconhecido, recusam exit 2 um id de mensagem já consumido/triado por `decide`, `approve` ou `triage` anterior (presente em `triaged_ids(events)`), sem escrever evento nem commit. O teste existente de “replace approval” passa a usar uma mensagem capturada nova para a segunda aprovação.
+- `say` grava `source: "cli"`; o hook `UserPromptSubmit` grava `source: "hook"`; mensagens legadas sem `source` continuam válidas e não triadas. O CLI não prova criptograficamente que um humano digitou o texto passado a `say --text`; a garantia é o HARD-GATE procedural + single-use + `source`/sessão/timestamp gravados.
+- Privacidade de **mensagens**: `inbox.jsonl` e o texto das mensagens são locais; com `store_messages: false` (default) o texto da mensagem não entra em eventos — o evento `decided` tem `message` (id) + `message_sha256` no topo, e o evento `approved` tem `message: {id, sha256}` aninhado; com `store_messages: true` o texto vai em `text` (comportamento atual preservado). `workstream inbox` mostra o texto da mensagem só em stdout local/`--json` (`verified_by: ws_cli.py:303-311,337-346`; `ws_store.py:86-87`).
+- Privacidade de **itens**: `workstream add inbox --text` cria um **item** do workstream cujo `text` é commitado em `item_created` e devolvido por `status --json`; o output texto de `status`, o output texto de `next` e o contexto de hook não imprimem o `text` do item (`verified_by: ws_items.py:46-50,221-236`; `ws_cli.py:464-478`; `ws_render.py:70-83,101-133`).
+- Contratos fixados: helpers de captura (`capture_message`, `untriaged_line` e o formatador compartilhado da linha `workstream <id>: captured as <m-id>; untriaged: <ids>`) ficam em `ws_inbox.py` e são usados por `prompt_output` (hook) e `say`; helpers de sessão (`sessions_dir`, `session_file`, `read_binding`, `write_binding`) vão para `ws_session.py`, com o import lazy de `ws_limits.py` atualizado (sem re-export necessário); `list.batch` é exatamente `{id, open, can_close}` construído de `batch_value(..., refresh=False)` (não o resumo completo); `inbox --json` omite a chave `source` quando ausente; output texto de uma linha escapa CR/LF como `\n` literal.
 
 ## Fases
 
-> **Revisão pendente:** as fases F0–F5 abaixo foram escritas antes das correções de 2026-12-24 e não devem ser implementadas até a revisão do plano.
+> **Bloqueio:** o plano está `revised — aguardando re-aprovação explícita do operador`. Nenhuma fase, tarefa ou leva pode ser implementada antes da re-aprovação explícita do operador; a Leva 1 permanece bloqueada até lá.
 
 ### F0 — Contrato e decisões
 
@@ -92,94 +122,118 @@ O desenho de interação precisa ser repensado na próxima sessão antes de qual
 
 #### Tasks
 
-- **T-001 — Fechar D1–D7** (§ Decisões aprovadas). **Histórico:** o operador aprovou as recomendações em 2026-12-24; o desenho de interação (D2/D4 e fluxo do ponto central) voltou à revisão na mesma data (ver § Revisão pendente).
-- **T-002 — Documentar o papel do agente operador** em `docs/design/delegate-workstream.md` (seção curta) ou em `docs/design/delegate-workstream-operator.md`: matriz de verbos, HARD-GATEs, contrato `--message`, privacidade (`store_messages` default `false`), fronteira com `/batch`. Registrar também que o design doc é histórico onde diverge do código (`check`, `--allow-public`, `item_changed`; `verified_by: docs/design/delegate-workstream.md:46-48,68,147`; `ws_items.py:15-51`; `ws_cli.py:106-112`; `grep -n 'item_changed' ws_*.py` → 0).
-- **T-003 — Quebrar em cartões de delegate** por bloco de fase (F1+F2; F3+F4) e confirmar rota/leva com o dono, conforme `AGENTS.md`.
+- **T-001 — Consolidar D1–D7** (§ Decisões consolidadas). **Histórico:** o operador aprovou as recomendações iniciais em 2026-12-24; a revisão adversarial reabriu o desenho de interação e consolidou D2/D4/D7 neste plano revisado, que aguarda re-aprovação explícita do operador antes de qualquer código.
+- **T-002 — Documentar o papel do agente operador** em `docs/design/delegate-workstream.md` (seção curta) ou em `docs/design/delegate-workstream-operator.md`: matriz de verbos, HARD-GATEs, contrato `--message` single-use, privacidade (mensagens × itens, `store_messages` default `false`), vínculo fixo, fronteira com `/batch` e handoff de start. Registrar também que o design doc é histórico onde diverge do código (`check`, `--allow-public`, `item_changed`; `verified_by: docs/design/delegate-workstream.md:46-48,68,147`; `ws_items.py:15-51`; `ws_cli.py:106-112`; `grep -n 'item_changed' ws_*.py` → 0).
+- **T-003 — Quebrar em cartões de delegate** por bloco de fase (F1+F2; F3+F4) e confirmar rota/leva com o dono, conforme `AGENTS.md`, somente depois da re-aprovação explícita do plano.
 
-**Exit gate:** D1–D7 respondidas; matriz e HARD-GATEs escritos; nenhum código de produto alterado.
+**Exit gate:** D1–D7 consolidadas no plano; matriz e HARD-GATEs escritos; re-aprovação explícita do operador registrada (pendente); nenhum código de produto alterado.
 
-### F1 — Superfície de leitura (`list` + `inbox`)
+### F1 — Vínculo fixo e superfície de leitura (`list` + `inbox`)
 
-**Goal:** o agente operador descobre workstreams e mostra a fila capturada sem ler arquivos crus.
+**Goal:** o agente operador resolve o workstream pelo vínculo fixo, descobre workstreams e mostra a fila capturada sem ler arquivos crus.
 
 #### Tasks
 
-- **T-001 — `workstream list [--json]`** em `ws_cli.py`:
+- **T-001 — Vínculo fixo no registro e resolução somente leitura** em `ws_store.py`, `ws_cli.py`, novo `ws_session.py` e `ws_limits.py`:
+  - `write_registry`/`read_registry` passam a guardar `home` e `branch` (além de `created`); `branch` é lido do worktree `home` no `init`; `init` recusa exit 2 HEAD destacado ou branch ilegível (`verified_by: ws_store.py:42-59`; `ws_cli.py:96-114` hoje grava só `home`/`created`);
+  - `init` recusa exit 2 quando outro workstream registrado já tem o mesmo `home` resolvido ou o mesmo `branch`; permite vários workstreams abertos no repositório com `home`/branch distintos;
+  - `resolve_workstream` somente leitura segue a ordem § Vínculo fixo (explícito → `ATOMIC_SKILLS_WORKSTREAM` → worktree atual = `home` registrado → branch atual = `branch` registrado → único aberto se nada casou → exit 2 listando os abertos); nunca grava `home.json` nem binding; não usa `read_binding`/sessão (`verified_by: ws_cli.py:44-74` hoje resolve por env/único aberto);
+  - mover os helpers de binding de sessão (`sessions_dir`, `session_file`, `read_binding`, `write_binding`) de `ws_hooks.py` (`verified_by: ws_hooks.py:55-81`) para novo `ws_session.py`; `ws_hooks.py` importa de `ws_session.py`; atualizar o import lazy de `read_binding` em `ws_limits.py:132-143` para `from delegate_lib.ws_session import read_binding` (sem re-export necessário); esses helpers continuam só para o comportamento existente de hooks/pipeline, nunca para a resolução de workstream nem para `list.bound`;
+  - o binding de sessão existente continua só para o comportamento legado de hooks/pipeline, nunca para a resolução de workstream nem para `list.bound`.
+- **T-002 — `workstream list [--json]`** em `ws_cli_read.py` (registrado por `ws_cli.py`):
   - itera o registro do repo (`registry_root(slug)`, `verified_by: ws_store.py:30-59`), lê `home.json` e eventos localmente (sem `gh`; diretório de registro ausente → saída vazia, exit 0; entrada sem `home.json` legível é ignorada);
-  - saída por workstream (abertos e fechados): `id`, `open` (ausência de `workstream_closed`, `verified_by: ws_cli.py:39-41`), `home`, `goal`, `done_when`, `bound` (bool: `read_binding(ATOMIC_SKILLS_SESSION)` aponta para este `id` ou `ATOMIC_SKILLS_WORKSTREAM == id`, `verified_by: ws_hooks.py:55-81`) e `batch` (`{id, open, can_close}` do último batch com fatos locais/cache de PR via `batch_value(..., refresh=False)`, ou `null`, `verified_by: ws_batch.py:274-289`);
-  - `--json`: objeto `{"workstreams": [...]}` em ordem alfabética de `id`, cada item com os campos acima;
-  - para evitar ciclo de import, mover os helpers de binding de sessão (`sessions_dir`, `session_file`, `read_binding`, `write_binding`) de `ws_hooks.py` (`verified_by: ws_hooks.py:55-81`) para um módulo baixo (`ws_store.py` ou `ws_session.py`), atualizando o import lazy de `read_binding` em `ws_limits.py` (ou reexportando o helper em `ws_hooks.py`; `verified_by: ws_limits.py:137`);
-  - texto: uma linha por workstream (`<id> <open|closed> <bound|unbound> <goal>`, com sufixo ` [batch <id> <open|closed> can_close=<true|false>]` quando houver leva); erro exit 2 fora de git.
-- **T-002 — `workstream inbox [--json] [--all]`**:
-  - resolve o workstream como os demais comandos (`verified_by: ws_cli.py:59-74`); lê `inbox.jsonl` local + eventos;
+  - saída por workstream (abertos e fechados): `id`, `open` (ausência de `workstream_closed`, `verified_by: ws_cli.py:39-41`), `home`, `branch`, `goal`, `done_when`, `bound` (bool: worktree git atual igual ao `home` registrado ou branch atual igual ao `branch` registrado; nunca por sessão/env) e `batch` exatamente `{id, open, can_close}` do último batch com fatos locais/cache de PR via `batch_value(..., refresh=False)` (ou `null`, `verified_by: ws_batch.py:200-215,274-289`);
+  - `--json`: objeto `{"workstreams": [...]}` em ordem alfabética de `id`, cada item com os campos acima; `batch` tem somente as três chaves `id`, `open`, `can_close`;
+  - texto: uma linha por workstream (`<id> <open|closed> <bound|unbound> branch=<branch> <goal>`, com sufixo ` [batch <id> <open|closed> can_close=<true|false>]` quando houver leva); erro exit 2 fora de git.
+- **T-003 — `workstream inbox [--json] [--all]`** em `ws_cli_read.py`:
+  - resolve o workstream pelo resolvedor fixo (§ Vínculo fixo); lê `inbox.jsonl` local + eventos;
   - default: mensagens sem triagem (`untriaged_messages`) + itens tipo `inbox` ainda abertos (`_inbox_state == "untriaged"`); `--all` inclui os já triados/fechados (`verified_by: ws_state.py:290-291,394-398`);
-  - `--json`: objeto `{"workstream": "<id>", "messages": [{id, at, session, source (quando houver), text, triaged}], "items": [{id, type: "inbox", title, text, state}]}`; mensagens em ordem de arquivo, itens em ordem de criação; o filtro default/`--all` se aplica às duas listas;
-  - texto: uma linha por mensagem com id, hora, sessão e o texto completo; uma linha por item `inbox` com id, `state`, título e texto completo (stdout local, nunca evento);
-  - nunca escreve evento nem faz commit; `status`/`next` continuam só com ids/contagens para não engordar o contexto de hooks (`verified_by: ws_cli.py:480`).
-- **T-003 — Testes** em `tests/delegate-runner-workstream-operator.test.js`:
-  - fora de git recusa; vários workstreams abertos e fechados; campos do `--json` e formato `{"workstreams": [...]}`; marcação `bound` com e sem binding de sessão; inbox default vs `--all`; `text` presente em mensagens e em itens `inbox`; texto completo no output; workstream desconhecido exit 2;
-  - `list`/`inbox` não criam arquivo de evento, não alteram working tree e não chamam `gh` (usar `DELEGATE_GH` apontando para inexistente e/ou stub que falha, `verified_by: ws_pr.py:21-23`).
+  - `--json`: objeto `{"workstream": "<id>", "messages": [{id, at, session, source (omitido quando ausente), text, triaged}], "items": [{id, type: "inbox", title, text, state}]}`; mensagens em ordem de arquivo, itens em ordem de criação; o filtro default/`--all` se aplica às duas listas; a chave `source` é omitida (não `null`) quando a mensagem é legada sem `source`;
+  - texto: uma linha por mensagem com `id`, hora, sessão e `text` completo; uma linha por item `inbox` com `id`, `state`, título e `text` completo; CR/LF no texto são escapados como `\n` literal para manter uma linha por registro; tudo em stdout local, nunca evento;
+  - nunca escreve evento nem faz commit; `status`/`next` continuam sem texto de mensagem (só ids/contagens; `verified_by: ws_cli.py:475-482`). Item `inbox` tem `text` commitado em `item_created` e devolvido por `status --json`, mas o output texto de `status`/`next` não imprime o `text` do item (`verified_by: ws_items.py:46-50,221-236`; `ws_cli.py:464-478`; `ws_render.py:70-83,101-133`).
+- **T-004 — Testes** em `tests/delegate-runner-workstream-operator.test.js`:
+  - fora de git recusa; vários workstreams abertos e fechados; campos do `--json`, ordem alfabética e formato `{"workstreams": [...]}`; `branch` presente em `list`; `list.batch` tem exatamente `{id, open, can_close}`; `bound` marca true/false por worktree/branch atual e ignora binding de sessão/`ATOMIC_SKILLS_WORKSTREAM` para `bound`;
+  - vínculo fixo: `init` recusa HEAD destacado, recusa `home` duplicado e branch duplicado; permite vários abertos distintos; resolução testa cada passo da ordem (explícito, env, worktree, branch, único aberto, exit 2 listando abertos quando vários e nada casou);
+  - inbox default vs `--all`; `text` presente em mensagens e em itens `inbox`; `source` omitido em mensagem legada sem `source`; texto completo no output e CR/LF escapado como `\n`; workstream desconhecido exit 2;
+  - `list`/`inbox` não criam arquivo de evento, não alteram working tree e não chamam `gh`: criar stub temporário gravável que registra invocações em log e sai non-zero, apontar `DELEGATE_GH` para ele, assertar log vazio e exit 0 (o teste com binário ausente seria vazio porque `_gh_list` engole `OSError`/exit não-zero e devolve `None`, `verified_by: ws_pr.py:72-92`).
+- **T-005 — Handlers em `ws_cli_read.py`:** criar `ws_cli_read.py` com os handlers de `list`, `inbox` e `say` (`cmd_list`, `cmd_inbox`, `cmd_say`), registrados por `add_workstream_parser` via import lazy como em `ws_batch_cli` (`verified_by: ws_cli.py:640-645`); `ws_cli.py` tem 691 linhas hoje e teto de 800 linhas (`verified_by: qa/ceilings.tsv:5`; `skills/shared/delegate-assets/delegate_lib/ws_cli.py` 691 linhas) — o split evita o teto.
 
-**Exit gate:** `npm run test:delegate` verde; testes provam leitura pura (sem escrita, sem rede).
+**Exit gate:** `npm run test:delegate`, `npm test` e `bash scripts/qa.sh fast` verdes; testes provam leitura pura (sem escrita, sem rede), vínculo fixo/resolução/recusas e `ws_cli.py` abaixo do teto.
 
-### F2 — Captura da fala do operador sem hook (`say`)
+### F2 — Captura da fala do operador sem hook (`say`), `add --next` e consentimento single-use
 
-**Goal:** qualquer IDE registra a resposta literal do operador com o mesmo contrato de mensagem do `UserPromptSubmit`.
+**Goal:** qualquer IDE registra a resposta literal do operador com o mesmo contrato de mensagem do `UserPromptSubmit`; novos pedidos podem ficar para a próxima leva; `decide`/`approve` recusam reuso.
 
 #### Tasks
 
-- **T-001 — Compartilhar `capture_message`.** Mover de `ws_hooks.py` (`verified_by: ws_hooks.py:130-148`) para módulo baixo (`ws_store.py` ou `ws_inbox.py`) com o mesmo append sob `flock`; hook grava `source: "hook"`; mensagens antigas sem `source` continuam válidas; compartilhar o formatador da linha de captura (`untriaged_line`, hoje em `ws_hooks.py`) ou expor um formatador no módulo baixo, para `say` imprimir a mesma linha sem ciclo de import com `ws_cli.py` (`verified_by: ws_hooks.py:31,151-167`).
-- **T-002 — `workstream say --text <text> [--session <id>] [--workstream <id>] [--json]`** em `ws_cli.py`:
-  - resolve o workstream como `decide`/`approve` (`verified_by: ws_cli.py:59-74,287-326`); sessão = `--session` senão `ATOMIC_SKILLS_SESSION` senão nula; recusa texto vazio/só espaços (exit 2), workstream desconhecido ou vários abertos sem `--workstream` (exit 2);
-  - grava só em `inbox.jsonl` local com `source: "cli"` via `capture_message` compartilhado; texto: imprime a mesma linha do hook, `workstream <id>: captured as <m-id>; untriaged: <ids>` (`verified_by: ws_hooks.py:162-167`); `--json`: imprime o objeto da mensagem `{id, at, session, source, text}`;
-  - nenhum evento, commit ou escrita no repo; o texto só entra em evento de `decide`/`approve` quando `policy.store_messages` for `true` (comportamento atual preservado; default `false`; `verified_by: ws_cli.py:309-311,344-346`).
-- **T-003 — Testes de fluxo sem hook** em `tests/delegate-runner-workstream-operator.test.js` (mesmo arquivo do F1):
-  - `say` → `decide D1 --answer "..." --message <id>` responde a decisão;
-  - `say` → `approve --message <id> --route ... --review-route ...` grava `approved` e cobre o cartão;
-  - `say` com texto vazio/só espaços recusa (exit 2); workstream desconhecido ou vários abertos sem `--workstream` recusa (exit 2); id inexistente em `decide`/`approve` continua recusado;
-  - evento de `decide`/`approve` com `store_messages: false` não contém o texto da mensagem (só `message` id + `message_sha256`; `decide` mantém `answer` e `approve` mantém rota/flags); com `store_messages: true` contém o texto — o caso `true` usa fixture de evento `workstream_created` como os testes existentes (`verified_by: tests/delegate-runner-workstream-approve.test.js:203-219`; `tests/delegate-runner-workstream-next.test.js:688-698`) porque `init` fixa `store_messages: false` (`verified_by: ws_cli.py:110-111`) e `policy set` só existe na F5; `inbox.jsonl` fica em `$ATOMIC_SKILLS_HOME/delegate/workstreams/...`, fora do repo;
-  - `say --json` devolve o objeto da mensagem; duas capturas seguidas/paralelas deixam o JSONL íntegro.
-- **T-004 — Atualizar `skills/core/delegate.md`** (seção Workstreams / tabela de comandos, `verified_by: skills/core/delegate.md:303-357`) com `list`, `inbox` e `say`; regenerar docs na F3.
+- **T-001 — Compartilhar captura em `ws_inbox.py`.** Criar `ws_inbox.py` com `capture_message(slug, ws_id, session, text, source)` (mesmo append sob `flock`, mensagem `{id, at, session, source, text}`), `untriaged_line(messages)` (só formata ids: os mais antigos, até dez, depois `+N`) e o formatador compartilhado da linha de captura `workstream <id>: captured as <m-id>; untriaged: <ids>`; mover de `ws_hooks.py` (`verified_by: ws_hooks.py:130-167`) e atualizar `prompt_output` para usar `capture_message(..., source="hook")` e o formatador compartilhado; `say` usa `capture_message(..., source="cli")` e o mesmo formatador, sem ciclo de import com `ws_cli.py` (`verified_by: ws_hooks.py:31,130-167`); mensagens legadas sem `source` continuam válidas/não triadas. A instalação/registro de hooks não muda (`src/runtime-layers/workstream-hooks.js` fora do MVP).
+- **T-002 — `workstream say --text <text> [--session <id>] [--workstream <id>] [--json]`** em `ws_cli_read.py`:
+  - resolve o workstream pelo resolvedor fixo; sessão = `--session` senão `ATOMIC_SKILLS_SESSION` senão nula; recusa texto vazio/só espaços (exit 2), workstream desconhecido ou vários abertos sem resolução (exit 2);
+  - grava só em `inbox.jsonl` local com `source: "cli"` via `ws_inbox.capture_message`; texto: imprime a linha compartilhada `workstream <id>: captured as <m-id>; untriaged: <ids>`; `--json`: imprime o objeto da mensagem `{id, at, session, source, text}`;
+  - nenhum evento, commit ou escrita no repo; working tree limpa; `inbox.jsonl` fica em `$ATOMIC_SKILLS_HOME/delegate/workstreams/...`, fora do repo (`verified_by: ws_store.py:30-35,62-64,86-87`; `ws_cli.py:110-111`);
+  - o texto só entra em evento de `decide`/`approve` quando `policy.store_messages` for `true` (comportamento atual preservado; default `false`; `verified_by: ws_cli.py:309-311,344-346`).
+- **T-003 — `workstream add --next`** em `ws_cli.py`:
+  - adicionar `--next` ao parser de `add` (`verified_by: ws_cli.py:555-579`); em `_add_item`, quando existe leva aberta e `a.next` é verdadeiro, criar o item sem `item["batch"]`; sem `--next`, manter o carimbo do id da leva aberta (`verified_by: ws_cli.py:153-156`); sem leva aberta, `--next` é aceito sem efeito (item nasce sem batch, como hoje);
+  - item `--next` fica fora de `members(batch, items)` (`verified_by: ws_batch.py:78-80`), aparece em `next --json` sob `outside` (`verified_by: ws_next.py:339-357`), não bloqueia `batch_check`/`batch close` da leva aberta (`verified_by: ws_batch.py:139-174`), e a próxima leva o adota via `--item` ou pelo estado vivo/carried (`verified_by: ws_batch.py:177-197`; `ws_batch_cli.py:67-77,102-114`).
+- **T-004 — `decide`/`approve` single-use** em `ws_cli.py`:
+  - em `cmd_decide` e `cmd_approve`, depois de achar a mensagem e antes de qualquer escrita, recusar exit 2 (`usage_error`) quando `a.message` está em `triaged_ids(events)` (id já consumido/triado por `decide`/`approve`/`triage` anterior), sem escrever evento/commit; continuar recusando id desconhecido (`verified_by: ws_cli.py:287-351`; `ws_state.py:38-46`);
+  - manter os formatos reais dos eventos: `decided` tem `message` (id) no topo + `message_sha256` (+ `text` só com `store_messages: true`); `approved` tem `message: {id, sha256}` aninhado (+ `text` só com `store_messages: true`; sem `message_sha256` no topo) (`verified_by: ws_cli.py:303-311,337-346`; `tests/delegate-runner-workstream-approve.test.js:181-220`);
+  - atualizar o teste existente de “replace approval” (`tests/delegate-runner-workstream-approve.test.js:221-239`) para capturar/usar uma mensagem nova na segunda aprovação; o primeiro id segue recusado para reuso.
+- **T-005 — Testes de fluxo sem hook, captura, privacidade e single-use** em `tests/delegate-runner-workstream-operator.test.js` (mesmo arquivo do F1):
+  - `say` → `decide D1 --answer "..." --message <id>` responde a decisão; `say` → `approve --message <id> --route ... --review-route ...` grava `approved` e cobre o cartão; `approve` é passo de fixture do orquestrador nos testes, não da skill operadora;
+  - reuso recusado (exit 2, sem evento/commit novo) em `decide` e em `approve` quando o mesmo id é usado de novo, inclusive após `triage`; mensagem capturada nova funciona;
+  - `say` não cria evento, não faz commit e não suja working tree; `say` grava `source: "cli"`, hook grava `source: "hook"`; mensagem legada sem `source` continua válida e não triada, e `inbox --json` omite `source` nesse caso; paridade de forma hook × sem hook (mesmos campos `id/at/session/source/text` e mesma linha de captura, mudando o valor de `source`);
+  - `say` com texto vazio/só espaços recusa (exit 2); workstream desconhecido ou vários abertos sem resolução recusa (exit 2); id inexistente em `decide`/`approve` continua recusado;
+  - eventos com `store_messages: false`: `decide` tem `message` + `message_sha256` sem `text`; `approve` tem `message: {id, sha256}` sem `text` nem `message_sha256` no topo; com `store_messages: true` o texto fica em `text` — os casos `true` usam fixture de evento `workstream_created` como os testes existentes (`verified_by: tests/delegate-runner-workstream-approve.test.js:203-220`; `tests/delegate-runner-workstream-next.test.js:686-702`) porque `init` fixa `store_messages: false` (`verified_by: ws_cli.py:110-111`) e `policy set` só existe na F5; `inbox.jsonl` fica em `$ATOMIC_SKILLS_HOME/delegate/workstreams/...`, fora do repo;
+  - `add --next` com leva aberta: item sem batch id, listado em `outside`, não bloqueia `batch close`; sem `--next` recebe batch id e participa da leva; próxima leva adota `--next` via `--item`/carried (prova completa também em F4/T-001);
+  - `say --json` devolve o objeto da mensagem; duas capturas seguidas/paralelas deixam o JSONL íntegro; duas capturas via hook + say mantêm forma de mensagem.
+- **T-006 — Atualizar `skills/core/delegate.md`** (seção Workstreams / tabela de comandos, `verified_by: skills/core/delegate.md:303-357`) com `list`, `inbox`, `say`, `add --next`, vínculo fixo e resolução; regenerar docs na F3.
 
-**Exit gate:** teste end-to-end decide + approve sem nenhum hook instalado; testes de hooks, approve e batch existentes verdes; `npm test` verde.
+**Exit gate:** `npm run test:delegate`, `npm test` e `bash scripts/qa.sh fast` verdes; teste end-to-end decide + approve sem nenhum hook com id single-use; testes de hooks, approve e batch existentes verdes; `ws_cli.py` continua abaixo do teto com `ws_cli_read.py` (F1/T-005).
 
 ### F3 — Skill do operador `/atomic-skills:workstream`
 
-**Goal:** superfície conversacional do operador, fina sobre o CLI, com HARD-GATEs claros.
+**Goal:** superfície conversacional do operador, fina sobre o CLI, com HARD-GATEs claros; ponto central de interação e handoff explícito para `/batch`.
 
 #### Tasks
 
-- **T-001 — Criar `skills/core/workstream.md`** (corpo EN-only, sem nomes literais de ferramenta, `{{ASSETS_PATH}}/delegate.py`, `{{ARG_VAR}}`):
+- **T-001 — Criar `skills/core/workstream.md`** (corpo EN-only, sem nomes literais de ferramenta, `{{ASSETS_PATH}}/delegate.py`, `{{ASSETS_PATH}}` do renderer, `{{ARG_VAR}}`):
   - **Iron Law (heading `## Iron Law`; linha exata e idêntica ao `iron_law` do catálogo — `validate-skills` cruza catálogo e corpo, `verified_by: scripts/lib/validate-skills-core.js:453-468`):** `THE OPERATOR SPEAKS; THE AGENT RECORDS; THE RUNNER DECIDES.`
-  - **HARD-GATE:** sem `approve`/`decide` sem mensagem explícita do operador desta conversa; sempre usar o id capturado pelo hook ou por `say` nesta conversa (nunca id antigo, nunca fabricar); no caminho sem hook, `say --text` recebe só o texto literal da mensagem atual do operador; nunca responder decisão pelo operador; nunca editar eventos/`STATUS.md`/cartões; nunca rodar `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, merge, `wait-ci` nem `workstream batch open/usage/close`; nunca `--force`/`close` sem pedido explícito do dono; mostrar a rota (executor, review route, cheap reviewer, aviso de Muse/risco) antes de aprovar; `--allow-claude-review`/`--allow-muse` só com sim próprio; recusa do runner é a resposta.
-  - **Sessão/workstream:** usar `ATOMIC_SKILLS_WORKSTREAM` ou `workstream list --json`; se houver vários abertos, mostrar e pedir qual; `workstream bind <id> [--session <id>]` quando preciso (exige `ATOMIC_SKILLS_SESSION` ou `--session`; não é pré-requisito para `--workstream`, `verified_by: ws_hooks.py:297-309`); `--workstream` nos comandos.
-  - **Painel:** goal/done-when e rota aprovada de `status --json`; fila do operador de `next --json`: entradas em `operator` (decisões com título/opções/recomendação e `operator_task`, sem campo `actor`, `verified_by: ws_next.py:237-250`) mais `action`/`parallel` com `actor: operator` (ex.: `approve_route`, `verified_by: ws_next.py:192-194`); `workstream inbox --json` para texto das mensagens sem triagem; leva aberta/última de `status`/`next` (vereditos, `spent`/budget, `can_close` + motivos, `state_file`, linha fixa); itens e `outside` como informação.
-  - **Fluxos:**
-    1. Ver painel / escolher workstream.
-    2. Responder decisão: mostrar pergunta/opções/recomendação → esperar resposta explícita → capturar via id do hook ou `workstream say --text "<literal>"` (texto literal da mensagem atual do operador) → `workstream decide <item> --answer "<resposta>" --message <id>` → reler e mostrar (`decided` + `triaged`).
-    3. Aprovar rota: mostrar perfis necessários e a tabela de rota/review/cheap reviewer → esperar "sim" explícito → `workstream approve --message <id> --route ... --review-route ...` (flags de exceção só com sim próprio) → reler.
-    4. Triar inbox: mostrar mensagens/texto (e itens `inbox`) → propor destino por id (`--no-demand`, `--covered-by`, `--other-workstream`, ou virar item) → confirmar → `workstream triage` em lote e `workstream add` quando for item.
-    5. Adicionar demanda: `inbox`, `decision`, `operator_task`, `wait`; escrita de cartão de execução e `card` continuam com o orquestrador.
-    6. Marcar `done`/`drop` com nota/razão; fechar workstream com pré-checagem (`status --json`, motivos de recusa) só a pedido explícito.
-    7. Leva: exibir estado/prontidão; abrir/fechar leva permanece no orquestrador (`/atomic-skills:batch`); a linha fixa é citada só quando o runner a imprime.
-- **T-002 — Entrada no `meta/catalog.yaml`** (`workstream`): name/title/description/purpose/when_to_use/when_not_to_use/examples/related (`delegate`, `batch`, `progress`)/tags/ide_compatibility (`claude-code`, `antigravity`, `cursor`, `codex` — as quatro IDEs do teste de render)/requires_args false/mutates_repo true/network_required true (status/next leem `gh`, `verified_by: ws_cli.py:453-510`)/one_liner 10–80 chars/emoji (obrigatório no schema v0.2, `verified_by: scripts/lib/validate-skills-core.js:39,198-219`)/dependencies (`git`, `python3`)/schema_version `0.2`/iron_law igual ao corpo/argument_hint `[status|decide|approve|triage|close]`/args opcional/version_added `2.9.0` (próxima minor após `package.json:3` `2.8.2`; formato X.Y.Z em `scripts/lib/validate-skills-core.js:221-227`).
-- **T-003 — Ponteiros nas skills existentes:** uma linha em `skills/core/delegate.md` (Workstreams) e `skills/core/batch.md` dizendo que o controle do operador é `/atomic-skills:workstream`, mantendo `batch` como ritual do orquestrador. `src/global-instructions/en.md:6` e `pt.md:6` já dizem que a rota do workstream é aprovada com `workstream approve` e que o runner recusa o que ela não cobre; nenhuma mudança nesses arquivos (`verified_by: src/global-instructions/en.md:6; src/global-instructions/pt.md:6`).
+  - **HARD-GATE:** sem `decide` sem mensagem explícita do operador desta conversa; sempre usar o id capturado pelo hook ou por `say` nesta conversa, uma única vez (nunca id antigo, já consumido/triado, nunca fabricar); no caminho sem hook, `say --text` recebe só o texto literal da mensagem atual do operador; nunca responder decisão pelo operador; nunca editar eventos/`STATUS.md`/cartões; a frase de verbos proibidos deve listar literalmente `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, `wait-ci`, `merge`, `workstream batch open/usage/close` e `workstream approve` (e nunca selecionar/trocar workstream por binding de sessão mutável); nunca iniciar/continuar leva automaticamente ou em background — só fazer handoff para `/batch` após pedido explícito do operador; nunca `--force`/`close` sem pedido explícito do dono; mostrar pergunta/opções/recomendação antes de decidir; mostrar a rota (executor, review route, cheap reviewer, aviso de Muse/risco) no painel, sem aprovar; recusa do runner é a resposta.
+  - **Contrato de `{{ARG_VAR}}`:** primeiro token opcional seleciona o fluxo: `status`, `decide`, `triage`, `add`, `start`, `close`. Ausente mostra o painel + fila do operador. `start` faz handoff para `/atomic-skills:batch`. `approve` não é aceito. Token desconhecido (inclusive `approve`) mostra a ajuda e pergunta, nunca adivinha.
+  - **Sessão/workstream:** resolver pelo vínculo fixo — `--workstream <id>` explícito quando preciso, `ATOMIC_SKILLS_WORKSTREAM`, worktree atual = `home` registrado, branch atual = `branch` registrado, ou único workstream aberto se nada casou; se nada casar e houver vários abertos, a resolução sai exit 2 listando os abertos, a skill mostra essa recusa sem adivinhar, e o operador usa o worktree/branch/sessão do workstream desejado ou `--workstream <id>` explícito naquele comando. Não há seleção/troca de workstream por binding de sessão mutável.
+  - **Painel:** goal/done-when e rota aprovada de `status --json`; fila do operador de `next --json`: entradas em `operator` (decisões com título/opções/recomendação e `operator_task`, sem campo `actor`, `verified_by: ws_next.py:237-250`) mais `action` com `actor: "operator"` quando houver (ex.: `approve_route`, `verified_by: ws_next.py:192-194`); `parallel` só tem ações de agente (`actor: "agent"`, `verified_by: ws_next.py:205-234`); `outside` é informação (e pode conter informação de operador com `actor: "operator"`, `verified_by: ws_next.py:307-330`); `workstream inbox --json` para texto das mensagens sem triagem; leva aberta/última de `status`/`next` (vereditos, `spent`/budget, `can_close` + motivos, `state_file`), sem linha fixa — a linha fixa só é citada quando o runner a imprime (`batch close` ou hook `Stop`; `verified_by: ws_batch_cli.py:154-172`; `ws_batch_hook.py:84-95`); itens e `outside` como informação.
+  - **Fluxos (mapeados ao `{{ARG_VAR}}`):**
+    1. `status` ou ausente — mostrar painel + fila do operador; não inicia nada.
+    2. `decide` — mostrar pergunta/opções/recomendação → esperar resposta explícita → capturar via id do hook ou `workstream say --text "<literal>"` (texto literal da mensagem atual do operador) → `workstream decide <item> --answer "<resposta>" --message <id>` → reler e mostrar (`decided` + `triaged`); nunca reutilizar id.
+    3. `triage` — mostrar mensagens/texto (e itens `inbox`) → propor destino por id (`--no-demand`, `--covered-by`, `--other-workstream`, ou virar item) → confirmar → `workstream triage` em lote e `workstream add` quando for item.
+    4. `add` — adicionar demanda (`inbox`, `decision`, `operator_task`, `wait`). Com leva aberta, o default é `--next` (vai para a próxima leva/backlog; dizer isso ao operador); o item só entra na leva atual quando o operador pedir explicitamente pela leva atual, com aviso de que bloqueia `batch close`. Mensagens `inbox` capturadas por hook durante a leva continuam na leva atual e precisam ser triadas antes do fechamento. Escrita de cartão de execução e `card` continuam com o orquestrador.
+    5. `start` — só em pedido explícito do operador (“iniciar próxima leva”): mostrar prontidão (`can_close`, motivos, `state_file`, `spent`/budget) → fazer handoff para `/atomic-skills:batch` na mesma conversa (ou o operador roda `/batch` numa sessão orquestradora separada); `/batch` mostra a tabela, espera o sim explícito, roda `batch open/usage/close` e registra `workstream approve --message <id>` com a mensagem do sim capturada (hook ou `say`). A skill operadora não roda `approve` nem comandos `batch`, e nunca inicia leva em background/automático.
+    6. `close` — marcar `done`/`drop` com nota/razão; fechar workstream com pré-checagem (`status --json`, motivos de recusa) só a pedido explícito; mostrar recusa do runner; `--force`/`close` só com pedido explícito do dono.
+- **T-002 — Entrada no `meta/catalog.yaml`** (`workstream`): name/title/description/purpose/when_to_use/when_not_to_use/examples/related (`delegate`, `batch`, `progress`)/tags/ide_compatibility (`claude-code`, `antigravity`, `cursor`, `codex` — as quatro IDEs cobertas pelo teste de render)/requires_args false/mutates_repo true/network_required true (`status`/`next` leem `gh`, `verified_by: ws_cli.py:453-510`)/one_liner 10–80 chars/emoji (obrigatório no schema v0.2, `verified_by: scripts/lib/validate-skills-core.js:39,198-219`)/dependencies (`git`, `python3`)/schema_version `0.2`/iron_law igual ao corpo/argument_hint `[status|decide|triage|add|start|close]`/args opcional/version_added `2.10.0` (próxima minor após `package.json:3` `2.9.0`; formato X.Y.Z em `scripts/lib/validate-skills-core.js:221-227`).
+- **T-003 — Ponteiros nas skills existentes:** atualizar `skills/core/delegate.md` (Workstreams) e a linha de fronteira em `skills/core/batch.md` (substituir a instrução de `batch.md:37` por: `/atomic-skills:workstream` é o ponto central do operador e faz handoff explícito para `/batch`; `/batch`, no contexto do orquestrador, é dono da tabela + sim, de `workstream batch open/usage/close` e registra a rota com `workstream approve --message <id>` usando a mensagem do sim do operador capturada por hook ou `workstream say`; a skill operadora nunca roda `approve` nem `batch`). `src/global-instructions/en.md:6` e `pt.md:6` já dizem que a rota do workstream é aprovada com `workstream approve` e que o runner recusa o que ela não cobre; nenhuma mudança nesses arquivos (`verified_by: skills/core/batch.md:37`; `src/global-instructions/en.md:6`; `src/global-instructions/pt.md:6`).
 - **T-004 — Docs e catálogo:** `npm run generate-docs` (README, `docs/skills/workstream.md`, `meta/catalog.json`, site, `verified_by: package.json:33-34`); conferir `npm run validate-skills` e `npm run check-docs`; `tests/install-uninstall-roundtrip.test.js` continua verde com o novo arquivo de skill; `tests/skill-byte-budget.test.js` se for adicionar teto (opcional; a lista atual é explícita, `verified_by: tests/skill-byte-budget.test.js:47-60`).
-- **T-005 — Guarda de contrato (teste)** `tests/workstream-operator-skill.test.js` (ou no arquivo operator): entrada de catálogo existe, corpo da skill cita `list`, `inbox`, `say`, `decide`, `approve`, `triage`, `close`, contém o heading `## Iron Law` com a linha exata do catálogo e o HARD-GATE, e não menciona `pipeline` como ação permitida; gerar docs já coberto por `check-docs`.
-
-**Exit gate:** `npm run validate-skills`, `npm run check-docs` e `npm test` verdes; skill instalada em tmp HOME renderiza para as quatro IDEs listadas (`claude-code`, `antigravity`, `cursor`, `codex`); nenhuma menção a nome literal de ferramenta.
+- **T-005 — Guarda de contrato (teste) `tests/workstream-operator-skill.test.js`**:
+  - catálogo tem `workstream` com `version_added === '2.10.0'` e `argument_hint === '[status|decide|triage|add|start|close]'`; corpo tem `## Iron Law` seguido da linha exata do `iron_law` do catálogo; corpo contém o bloco `<HARD-GATE>` e a frase de verbos proibidos contendo literalmente `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, `wait-ci`, `merge`, `workstream batch open/usage/close`, `workstream approve` e a regra de não selecionar/trocar workstream por binding de sessão;
+  - extrair do corpo todos os literais de comando `delegate.py` (regex sobre invocações `delegate.py (workstream )?<verbo>`) e assertar que o verbo pertence ao conjunto permitido (`list`, `inbox`, `say`, `status`, `next`, `decide`, `triage`, `add`, `done`, `drop`, `close`); menções aos verbos proibidos dentro da frase/HARD-GATE não são literais de comando e são permitidas; não usar checagem de ausência ambígua (“corpo não menciona `pipeline`”);
+  - assertar o contrato de `{{ARG_VAR}}`: os seis fluxos `status`, `decide`, `triage`, `add`, `start`, `close` documentados; ausente = painel + fila; `start` = handoff para `/batch`; token desconhecido (incluindo `approve`) = ajuda + pergunta, nunca adivinha; o corpo não usa `approve` como comando executável nem lista `approve` como fluxo permitido.
+- **Exit gate F3:** `npm run validate-skills`, `npm run check-docs`, `npm test` e `bash scripts/qa.sh fast` verdes; skill instalada em tmp HOME renderiza para as quatro IDEs listadas (`claude-code`, `antigravity`, `cursor`, `codex`); nenhuma menção a nome literal de ferramenta no corpo EN.
 
 ### F4 — Prova end-to-end e dogfood
 
-**Goal:** provar o laço operador ↔ orquestrador sem hook e com hook, e registrar o dogfood.
+**Goal:** provar o laço operador ↔ orquestrador sem hook e com hook, cobrindo leva aberta/fechada e itens `outside`, e registrar o dogfood.
 
 #### Tasks
 
-- **T-001 — Teste de integração** no arquivo operator: repo temp, workstream com `decision`, `operator_task`, `card` e `inbox`; simular o agente operador: `list` → `inbox` → `say` + `decide` → `say` + `approve` → `triage` → `add` (um `operator_task` novo) → `done` → `close` recusando porque o cartão segue aberto → `drop` do cartão com razão → `close` fechando; assertar: eventos/commits só na pasta do workstream (`verified_by: ws_store.py:140-149,187-225`), `next --json` reflete cada mudança (fila `operator` esvazia), `status --json` mostra aprovação e estados, nenhum `pipeline`/`advance` executado.
-- **T-002 — Dogfood** em repo de rascunho (não no tree do produto): sessão operador com `/atomic-skills:workstream` e sessão orquestrador com `/batch`; testar caminho sem hooks (`say`) e com hooks (linha `captured as`); anotar atritos como follow-up (não bloquear o MVP). `unverified: o resultado do dogfood só existe depois desta execução humana (F4/T-002)`.
-- **T-003 — Changelog e memória:** entrada em `CHANGELOG.md` sob `## [Unreleased]` (`verified_by: CHANGELOG.md:8`; `### Added`): skill `/atomic-skills:workstream`, `workstream list`, `inbox`, `say`; registrar lição em `.ai/memory/` se houver (`verified_by: ls .ai/memory/`).
+- **T-001 — Teste de integração** no arquivo operator: repo temp, workstream com `decision`, `operator_task`, `card` e `inbox` (mensagem e item); fixture orquestrador/CLI prepara o workstream e abre a Leva 1 via `workstream batch open` (passo de fixture do orquestrador; a skill operadora nunca chama isso). Simular o agente operador executando só verbos permitidos: `list` → `inbox` → `say` + `decide` (id novo) → `triage` → `add` de um `operator_task --next` (default do fluxo operador com leva aberta; fica fora da leva) → `add` na leva atual só com pedido explícito do operador (item recebe batch id e bloqueia o fechamento até ser resolvido) → `done`/`drop` → `close` (recusa enquanto item aberto, depois fecha). Fixture do orquestrador captura um sim via `say` e registra `approve --message <id>` (não a skill operadora) e fecha a Leva 1 via `workstream batch close`; depois abre a Leva 2 (`batch open`) que adota o item `--next` via `--item`/estado vivo. Assertar:
+  - `next --json` com **leva aberta**: `action`/`parallel`/`operator` só da leva; item `--next` e demais itens de fora sob `outside`; `outside` não bloqueia `batch close`; entradas `operator` de topo sem `actor`; `action` pode ter `actor: "operator"` (`approve_route`); toda entrada de `parallel` tem `actor: "agent"`;
+  - `next --json` com **leva fechada**: sem chave `outside` (`verified_by: ws_next.py:348-356`), `status.batch.open === false`, e a linha fixa só aparece quando o runner a imprime (`batch close`/hook), não em `status`/`next`;
+  - item `--next` em `outside` na Leva 1 é adotado pela Leva 2 (`batch_opened`/estado vivo); mensagens `say`/`decide`/`approve` são single-use; aprovação foi registrada pelo fixture do orquestrador com o id do sim capturado do operador, nunca pela skill operadora;
+  - eventos/commits só na pasta do workstream (`verified_by: ws_store.py:140-149,187-225`); `next --json` reflete cada mudança (fila `operator` esvazia); `status --json` mostra aprovação, estados e `text` de item `inbox`, sem imprimir `text` de item em `status`/`next` texto nem em hook; nenhum `pipeline`/`advance` executado e nenhum comando proibido da skill operadora usado.
+- **T-002 — Dogfood** em repo de rascunho (não no tree do produto): sessão operador com `/atomic-skills:workstream` e sessão orquestradora com `/atomic-skills:batch` (também testar handoff na mesma conversa); testar caminho sem hooks (`say`) e com hooks (linha `captured as`, `source: "hook"`); anotar atritos como follow-up (não bloquear o MVP). `unverified: o resultado do dogfood só existe depois desta execução humana (F4/T-002)`.
+- **T-003 — Changelog e memória:** entrada em `CHANGELOG.md` sob `## [Unreleased]` (`verified_by: CHANGELOG.md:8`; `### Added`): skill `/atomic-skills:workstream`, `workstream list`, `inbox`, `say`, `add --next`, vínculo fixo e consentimento single-use; registrar lição em `.ai/memory/` se houver (`verified_by: ls .ai/memory/`).
 
-**Exit gate:** teste de integração verde; notas do dogfood registradas; changelog atualizado; gates completos verdes.
+**Exit gate F4:** teste de integração verde cobrindo leva aberta, leva fechada, `outside`, adoção na próxima leva e fronteira de aprovação; notas do dogfood registradas; changelog atualizado; `npm test` e `bash scripts/qa.sh fast` verdes.
 
 ### F5 — Opcional (depois do MVP, não bloqueia)
 
@@ -187,55 +241,89 @@ O desenho de interação precisa ser repensado na próxima sessão antes de qual
 - `item_changed` para editar título/opções/recomendação de uma decisão antes de respondida.
 - `workstream overview --json` (todos os abertos + contagens de operador + leva) para painel/dashboard local.
 - Helper de criação do worktree casa em `<repo>-delegate/<slug>` para `workstream init`.
-- `wait-ci` como fluxo da skill e histórico `list --all`.
+- `wait-ci` como fluxo da skill.
+- (Removido `histórico list --all`: `workstream list` da F1 já lista abertos e fechados pelo registro.)
 
 ## Matriz de verbos do agente operador
 
 | Comando | Permitido | Condição |
 |---|---|---|
-| `workstream list [--json]`, `status --json`, `next --json`, `inbox [--json]` | sim | leitura |
-| `workstream say` | sim | grava só `inbox.jsonl` local com o texto literal do operador |
-| `workstream decide --message <id>` | sim | resposta explícita do operador + id capturado nesta conversa |
-| `workstream approve --message <id>` | sim | tabela de rota mostrada + sim explícito; flags de exceção com sim próprio |
+| `workstream list [--json]`, `status --json`, `next --json`, `inbox [--json]` | sim | leitura; `list`/`inbox` sem `gh`; `status`/`next` mantêm `gh` |
+| `workstream say` | sim | grava só `inbox.jsonl` local com o texto literal do operador, `source: "cli"`, sem evento/commit |
+| `workstream decide --message <id>` | sim | resposta explícita do operador + id capturado nesta conversa, novo/single-use |
 | `workstream triage` | sim | após mostrar mensagens/itens e o operador confirmar; aceita lote |
-| `workstream add` (`inbox`/`decision`/`operator_task`/`wait`), `done`, `drop` | sim | pedido explícito; `drop` com razão; cartão de execução fica com o orquestrador |
+| `workstream add` (`inbox`/`decision`/`operator_task`/`wait`), `done`, `drop` | sim | pedido explícito; `drop` com razão; cartão de execução fica com o orquestrador; com leva aberta `add` usa `--next` por padrão; entra na leva atual só com pedido explícito e aviso de que bloqueia `batch close` |
 | `workstream close` | sim | só a pedido explícito; pré-checagem mostra os motivos |
-| `workstream batch open/usage/close` | não | orquestrador via `/batch`; a skill do operador só exibe estado/prontidão |
-| `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, `wait-ci` | não | orquestrador (`wait-ci` fica para F5) |
+| `workstream approve --message <id>` | não | executado pelo `/batch` no contexto do orquestrador com o sim explícito do operador capturado (hook ou `say`); a skill operadora nunca roda e `approve` não é token de `{{ARG_VAR}}` |
+| `workstream batch open/usage/close` | não | `/batch` no contexto do orquestrador; a skill operadora só exibe prontidão e cita a linha fixa quando o runner imprime |
+| `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, `wait-ci`, merge | não | orquestrador (`wait-ci` fica para F5) |
+| `workstream init`, `card`, `hook` | não | setup/registro; `init` grava o vínculo fixo fora do fluxo da skill operadora |
 | editar eventos, `STATUS.md`, cartões | nunca | só o runner |
 
 ## Riscos e mitigação
 
 | Risco | Mitigação |
 |---|---|
-| Agente operador auto-aprova ou forja consentimento | `approve`/`decide` continuam amarrados a `--message <id>` + sha256; `say` grava o texto localmente e é auditável; HARD-GATE explícito; teste garante que `decide`/`approve` não aceitam frase solta; nunca adicionar `--answer-text` direto em `approve`/`decide` |
-| Divergência hook vs sem hook | `capture_message` compartilhado; mesmo formato de `inbox.jsonl`; testes dos dois caminhos |
-| Privacidade do texto do operador em repo público | `inbox` é local; `store_messages` default `false`; `list`/`inbox` não gravam eventos; teste asserta evento sem texto por default |
-| Skill vira segundo orquestrador / incha | matriz de verbos + HARD-GATE + corpo curto; um teste de contrato; comandos reais ficam no CLI |
-| Concorrência entre sessões operador e orquestrador | lock do workstream já existente; append da inbox com `flock`; `batch`/`close` já decidem sob lock; teste de duas capturas seguidas/paralelas |
+| Agente operador auto-aprova ou forja consentimento | `decide`/`approve` single-use por `triaged_ids(events)` e presos a `--message <id>` + sha256; `say` grava `source: "cli"` e o hook `source: "hook"`; id já consumido/triado recusado exit 2 sem escrita; HARD-GATE explícito; teste garante reuso recusado, formatos reais de evento e nenhum `--answer-text` direto em `approve`/`decide`; documentado que o CLI não prova criptograficamente autoria humana de `say --text` — garantia procedural |
+| Ponto central vira segundo orquestrador ou inicia leva sozinho | skill única `/atomic-skills:workstream` nunca roda `approve`, `batch`, `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, `wait-ci`, merge nem `bind`; start só por pedido explícito com handoff para `/batch`; contrato T-005 asserta HARD-GATE e literais de comando permitidos; nada em background |
+| Divergência hook vs sem hook | `capture_message` e o formatador da linha compartilhados em `ws_inbox.py`; mesma forma de mensagem (mudando `source`), testes de paridade e dos dois caminhos |
+| Privacidade do texto do operador em repo público | texto de **mensagem** é local em `inbox.jsonl`; `store_messages` default `false` (eventos só ids + `message_sha256`/`message: {id, sha256}`); `list`/`inbox` não gravam eventos; teste asserta texto ausente por default e presente só com `true`. Texto de **item** `add inbox --text` é commitado em `item_created` e devolvido por `status --json`, mas não impresso em `status`/`next` texto nem em hook; D7 documenta a diferença |
+| Vínculo mutável/troca acidental de workstream ou colisão de worktree/branch | `init` grava `home` + `branch` e recusa duplicados/HEAD destacado; resolução somente leitura por worktree/branch/`--workstream`; vários abertos permitidos; `list` mostra `branch` e `bound`; sem binding mutável na skill/resolução |
+| Concorrência entre sessões operador e orquestrador | lock do workstream já existente; append da inbox com `flock`; `batch`/`close` já decidem sob lock; teste de duas capturas seguidas/paralelas (`verified_by: ws_store.py:152-185,228-245`; `ws_hooks.py:141-147`; `ws_batch_cli.py:154-172`; `ws_cli.py:382-408`) |
+| Novo pedido bloqueia a leva atual sem querer | `add --next` cria item sem batch id, fora de `members`, em `outside`, não bloqueia `batch close`; próximo leva adota via `--item`/estado vivo; skill operadora usa `--next` por padrão com leva aberta e avisa |
 | Bloqueio por host sem hooks | P4: `say` é o caminho de primeira classe; hooks só otimizam |
 | Regressão de instalação/catálogo/docs | gates `validate-skills`, `check-docs`, `install-uninstall-roundtrip`, `skill-byte-budget` na F3 |
-| `next` mostrar fila do operador errada por escopo de leva | teste de integração cobre `next --json` com leva aberta e fechada (itens `outside` incluídos) |
+| Estouro do teto de linhas de `ws_cli.py` | handlers de `list`/`inbox`/`say` vão para `ws_cli_read.py`; `bash scripts/qa.sh fast` nos Exit gates F1/F2 e na Leva 1 (`verified_by: qa/ceilings.tsv:5`; `ws_cli.py` 691 linhas) |
+| `next` mostrar fila do operador errada por escopo de leva | teste de integração cobre leva aberta (escopo + `outside`), leva fechada (sem `outside`, `batch.open === false`) e adoção do item `--next` na próxima leva |
 
-Base verificada dos riscos: `decide`/`approve` amarrados a `--message` + sha256 (`verified_by: ws_cli.py:287-351`; `ws_approval.py:59-61`); `capture_message` sob `flock` (`verified_by: ws_hooks.py:130-148`); lock do workstream (`verified_by: ws_store.py:152-185`); `batch`/`close` decidem sob lock (`verified_by: ws_cli.py:382-408`; `ws_store.py:152-185,187-225`); escopo da leva em `next` (`verified_by: ws_next.py:339-357`).
+Base verificada dos riscos: `decide`/`approve` ligados a `--message` + sha256 e eventos atuais (`verified_by: ws_cli.py:287-351`; `ws_approval.py:59-61`); `triaged_ids`/`untriaged_messages` (`verified_by: ws_state.py:38-46,394-398`); `capture_message` sob `flock` (`verified_by: ws_hooks.py:130-148`); lock do workstream (`verified_by: ws_store.py:152-185`); `batch`/`close` decidem sob lock (`verified_by: ws_cli.py:382-408`; `ws_store.py:152-185,187-225`); escopo da leva em `next` (`verified_by: ws_next.py:339-357`); `_gh_list` engole falha (`verified_by: ws_pr.py:72-92`).
 
-## Decisões aprovadas (2026-12-24)
+## Decisões consolidadas (2026-12-24)
 
-| # | Decisão | Resposta aprovada |
-|---|---|---|
-| D1 | Nome da skill | `workstream` (`/atomic-skills:workstream`) |
-| D2 | Sessão separada ou mesma sessão | Sessão própria do operador como padrão; mesma sessão permitida quando o usuário invocar a skill (o HARD-GATE continua obrigatório) |
-| D3 | Campo `source` na mensagem | Adicionar `source: "hook" \| "cli"`; ausente = registro antigo/hook |
-| D4 | Quem fecha leva | Só o orquestrador via `/atomic-skills:batch`; skill do operador mostra prontidão e linha fixa |
-| D5 | Edição de `policy`/itens no MVP | Adiar para F5 |
-| D6 | `list` chama `gh`? | Não: só fatos locais + cache de PR; `status`/`next` mantêm `gh` |
-| D7 | `inbox` mostra texto completo? | Sim, só em stdout local/`--json`; `status`/`next` seguem com ids/contagens; `store_messages` default `false` |
+> Estado do plano: `revised — aguardando re-aprovação explícita do operador`. As respostas abaixo consolidam a revisão; nenhuma leva pode ser implementada até a re-aprovação explícita do plano e da Leva 1.
+
+| # | Decisão | Resposta consolidada | Estado |
+|---|---|---|---|
+| D1 | Nome da skill | `workstream` (`/atomic-skills:workstream`) | aprovada |
+| D2 | Sessão separada ou mesma sessão | Ponto central é `/atomic-skills:workstream`; o operador pode rodar `/atomic-skills:batch` na mesma conversa (handoff explícito após “iniciar próxima leva”) ou numa sessão orquestradora separada; `/batch` roda no contexto do orquestrador | revisada — aguardando re-aprovação |
+| D3 | Campo `source` na mensagem | Adicionar `source: "hook" \| "cli"`; ausente = mensagem legada válida/não triada | aprovada |
+| D4 | Quem fecha leva | Só `/atomic-skills:batch` no contexto do orquestrador fecha a leva (`batch open/usage/close` e registro de `approve --message <id>` com o sim capturado); a skill operadora só mostra prontidão (`can_close`, motivos, `state_file`, `spent`/budget) e cita a linha fixa somente quando o runner a imprime (`batch close`/hook `Stop`) | aprovada com esclarecimento |
+| D5 | Edição de `policy`/itens no MVP | Adiar para F5 | aprovada |
+| D6 | `list` chama `gh`? | Não: `list`/`inbox` só fatos locais + cache de PR; `status`/`next` mantêm `gh` | aprovada |
+| D7 | `inbox` mostra texto completo? | Esclarecida: texto de **mensagem** em `inbox.jsonl` é local e só aparece em stdout local/`--json` de `workstream inbox`; com `store_messages: false` não entra em eventos (`decided` tem `message` id + `message_sha256` no topo; `approved` tem `message: {id, sha256}` aninhado). `add inbox --text` cria **item** do workstream cujo `text` é commitado em `item_created` e devolvido por `status --json`, mas o output texto de `status`/`next` e o contexto de hook não imprimem o `text` do item; `store_messages` default `false` | aprovada com esclarecimento |
+
+## Correções aplicadas (revisão adversarial 2026-12-24)
+
+| ID | Resolução no plano revisado |
+|---|---|
+| C01 | Ponto central `/atomic-skills:workstream` (§ Ponto central/§ Regras, P5, D2/D4, F3/T-001 fluxo `start`, matriz, Aceite final); handoff explícito para `/batch`; nunca automático/background; status `revised` com Leva 1 bloqueada |
+| C02 | P3 reescrita (orquestrador só registra a rota aprovada com id capturado); `approve` removido da skill operadora e da matriz; F3/T-003 atualiza a linha de `skills/core/batch.md:37` para `/batch` registrar `approve --message <id>` |
+| C03 | § Vínculo fixo; F1/T-001 grava/recusa `home`+`branch`, resolve somente leitura, move helpers para `ws_session.py` e atualiza import lazy de `ws_limits.py`; F1/T-002 `list` com `branch` e `bound` por worktree/branch; skill sem `bind`/escolha por binding |
+| C04 | § Novos pedidos com leva aberta; F2/T-003 `add --next`; F3 fluxo `add` (default `--next` com leva aberta, entrada na leva atual só explícita com aviso, hook-captured fica na leva atual); matriz; F4/T-001 testa `outside` e adoção na próxima leva |
+| C05 | P2 e riscos honestos (CLI não prova autoria humana de `say --text`); `source` hook/cli; F2/T-004 `decide`/`approve` single-use por `triaged_ids`; F2/T-005 testes de reuso e formatos; teste approve-replaces usa mensagem nova |
+| C06 | D7, F1/T-003, F2/T-005 e riscos separam texto de mensagem (local; eventos só id/hash por default) de texto de item `inbox` (commitado em `item_created`, devolvido por `status --json`, nunca em `status`/`next` texto nem hook) |
+| C07 | F3/T-002 `version_added: 2.10.0` após `package.json:3` `2.9.0` (release `95e716ef`; `CHANGELOG.md:10`) |
+| C08 | `status`/`next` não expõem linha fixa; só `batch close` e hook `Stop` (`verified_by: ws_batch_cli.py:154-172`; `ws_batch_hook.py:84-95`); F3 fluxo `start`/`close`, painel e §§ corrigidos |
+| C09 | F4/T-001 cobre leva aberta, leva fechada (sem `outside`, `batch.open false`), itens `outside` e adoção na próxima leva; linha de risco alinhada à tarefa |
+| C10 | F2/T-005 e F4/T-001 adicionam testes de reuso (`decide`/`approve`), `say` sem evento/commit/árvore suja, `source` hook/cli, legado sem `source`, paridade de forma hook × sem hook |
+| C11 | F1/T-004 usa stub temporário que registra invocações e sai non-zero; asserta log vazio e exit 0; evidência de que binário ausente seria vazio (`verified_by: ws_pr.py:72-92`) |
+| C12 | `bash scripts/qa.sh fast` adicionado aos Exit gates F1/F2 e à Leva 1; handlers em `ws_cli_read.py` (F1/T-005) com `ws_cli.py` 691/800 linhas |
+| C13 | F3/T-001 define contrato de `{{ARG_VAR}}` (`status`, `decide`, `triage`, `add`, `start`, `close`; ausente = painel+fila; `start` = handoff; `approve` não aceito; desconhecido = ajuda+pergunta); F3/T-002 `argument_hint`; T-005 testa |
+| C14 | F3/T-001 frase de verbos proibidos lista os verbos exigidos; F3/T-005 asserta `## Iron Law` exato, texto do HARD-GATE, lista de proibidos e literais `delegate.py` permitidos, sem checagem de ausência ambígua |
+| C15 | F2/T-001 coloca `capture_message`, `untriaged_line` e o formatador completo da linha em `ws_inbox.py`, usados por `prompt_output`/`say` |
+| C16 | Estado atual, F3/T-001 painel e F4/T-001: `operator` de topo sem `actor`; `action` pode ter `actor: "operator"` (`approve_route`); `parallel` só `actor: "agent"`; `outside` é informação |
+| C17 | Status `revised — aguardando re-aprovação explícita`, Leva 1 bloqueada; removida a seção contraditória de pendência; decisões consolidadas com D2 revisada e F0/T-001/Exit gate pendentes de re-aprovação |
+| C18 | F2/T-004 e T-005 fixam o formato real: `decide` topo `message` + `message_sha256`; `approve` aninhado `message: {id, sha256}` (sem `message_sha256` no topo) |
+| C19 | Contratos fixados: helpers em `ws_inbox.py`/`ws_session.py` atualizando import lazy de `ws_limits.py` sem re-export; `list.batch` exatamente `{id, open, can_close}` de `batch_value(..., refresh=False)`; `inbox --json` omite `source` ausente; uma linha escapa CR/LF como `\n`; módulo nomeado `ws_cli_read.py` |
+| C20 | Escopo separa instalação/registro de hooks (inalterada, fora do MVP) da captura interna (`source: "hook"` e `ws_inbox.py` podem mudar na F2) |
+| C21 | F5 sem `histórico list --all`; `workstream list` da F1 já lista abertos e fechados |
 
 ## Estado de preparação (2026-12-24)
 
-- Branch `feat/workstream-operator-control` criada de `origin/main` (`95e716ef`, release 2.9.0), com este plano, o review e a memória da próxima sessão.
-- **Próxima sessão:** **repensar o plano** (§ Revisão pendente) com o operador e re-aprovar o desenho antes de executar F0/T-002, F0/T-003 ou qualquer leva (F1+F2). **Não implementar nada antes da revisão.**
-- Sem código de produto alterado ainda; F1–F5 intactas.
+- Base do plano revisado: branch `feat/workstream-operator-control` em `98083f66`; worktree de revisão `wso-plan-fix`; release atual `package.json:3` `2.9.0` (`CHANGELOG.md:10`; release `95e716ef`).
+- Revisão adversarial registrada em `.atomic-skills/reviews/2026-12-24-1515-workstream-operator-control-adversarial.md` (C01–C21); este plano é a revisão que resolve todos os itens.
+- **Status:** `revised — aguardando re-aprovação explícita do operador`; **Leva 1 bloqueada** até o operador re-aprovar explicitamente o plano revisado. Nenhum código de produto, skill, catálogo, teste ou docs foi alterado ainda.
+- Próximo passo, somente após a re-aprovação explícita: executar F0/T-002, F0/T-003 e então Leva 1 (F1 + F2).
 
 ## Gates de verificação
 
@@ -249,12 +337,12 @@ bash scripts/qa.sh fast
 
 Gates verificados em `package.json:22-36` e `scripts/qa.sh:1-80` (`verified_by: package.json:22-36; scripts/qa.sh:1-80`).
 
-Aceite final: teste de integração do laço operador sem hook verde; `workstream list`, `inbox` e `say` documentados na tabela de `delegate.md`; `/atomic-skills:workstream` presente no catálogo, README gerado e `docs/skills/workstream.md`; fluxo de leva inalterado (`batch` testes verdes).
+Aceite final: teste de integração do laço operador ↔ orquestrador sem hook verde, cobrindo leva aberta (`outside`), leva fechada, aprovação registrada pelo `/batch` com id do sim capturado, reuso recusado e item `--next` adotado na próxima leva; `workstream list`, `inbox`, `say`, `add --next` e vínculo fixo documentados na tabela de `delegate.md`; `skills/core/workstream.md` (`/atomic-skills:workstream`) presente no catálogo, README gerado e `docs/skills/workstream.md`; `/batch` é o único que abre/fecha leva e registra `workstream approve --message <id>`, enquanto a skill operadora só mostra prontidão e cita a linha fixa quando o runner a imprime; `bash scripts/qa.sh fast` verde.
 
 ## Ordem de execução (levas sugeridas)
 
-1. **Leva 1 (F1 + F2):** leitura + captura (`list`, `inbox`, `say`, `capture_message` compartilhado, testes, docs da tabela do delegate). Gate: `npm run test:delegate` + `npm test` (igual ao Exit gate da F2; os docs gerados a partir do catálogo ficam para a Leva 2).
-2. **Leva 2 (F3 + F4):** skill, catálogo, ponteiros, docs gerados, testes de contrato/integração, changelog e dogfood. Gate: `npm test` + `validate-skills` + `check-docs` + `scripts/qa.sh fast`.
+1. **Leva 1 (F1 + F2) — bloqueada até re-aprovação explícita do operador:** vínculo fixo + leitura (`list`, `inbox`), captura (`say`, `ws_inbox.py`, `ws_session.py`, `ws_cli_read.py`), `add --next`, `decide`/`approve` single-use, testes e docs da tabela do delegate. Gate: `npm run test:delegate` + `npm test` + `bash scripts/qa.sh fast` (os docs gerados a partir do catálogo ficam para a Leva 2).
+2. **Leva 2 (F3 + F4):** skill, catálogo, ponteiros (`delegate.md` + `batch.md:37`), docs gerados, testes de contrato/integração (incluindo leva aberta/fechada/`outside`/adoção), changelog e dogfood. Gate: `npm test` + `validate-skills` + `check-docs` + `bash scripts/qa.sh fast`.
 3. **F5** só se/quando o operador pedir; cada item vira cartão próprio.
 
 ## Reviews
