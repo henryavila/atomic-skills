@@ -1,6 +1,6 @@
 # Plan: Workstream operator control via AI agent
 
-**Status:** approved — D1–D7 fechadas pelo operador em 2026-12-24; pronto para a Leva 1 (F1+F2)
+**Status:** needs-revision — correções de 2026-12-24 registradas; repensar o desenho na próxima sessão antes de implementar
 **Created:** 2026-12-18
 **Design basis:** `docs/design/delegate-workstream.md` (`verified_by: docs/design/delegate-workstream.md:1-209`)
 **Code base:** `skills/shared/delegate-assets/delegate_lib/ws_*.py`, `skills/core/batch.md`, `skills/core/delegate.md` (`verified_by: ls skills/shared/delegate-assets/delegate_lib/ws_*.py skills/core/batch.md skills/core/delegate.md`)
@@ -72,7 +72,19 @@ agente orquestrador  (/atomic-skills:batch + /atomic-skills:delegate)
 
 Ambos os agentes podem estar ligados ao mesmo workstream (bindings por sessão já existem, `verified_by: ws_hooks.py:55-81`); o store com lock já é o protocolo entre eles (`verified_by: ws_store.py:152-185`). Itens `inbox` adicionados pelo operador entram na fila de triagem do orquestrador (`verified_by: ws_cli.py:140-160`; `ws_next.py:42-60`).
 
+## Revisão pendente (correções de 2026-12-24)
+
+O desenho de interação precisa ser repensado na próxima sessão antes de qualquer implementação. A **Leva 1 está bloqueada** até o plano revisado ser re-aprovado. Restrições confirmadas pelo operador:
+
+1. **Ponto central de interação, não automação.** O operador inicia/continua a leva por uma ação explícita dele num ponto central (ex.: “iniciar próxima leva”); nada roda em background, acorda sessão ou abre leva sozinho. O start continua passando pela tabela e pelo sim explícito do `/atomic-skills:batch`.
+2. **Vários workstreams ativos no repositório.** É normal e permitido haver mais de um workstream aberto/ativo ao mesmo tempo; nunca limitar a um por repositório.
+3. **Vínculo fixo por worktree/branch.** Cada workstream é vinculado ao seu worktree/branch uma vez e esse vínculo não muda (cada um tem um trabalho diferente). Não existe ponteiro de “workstream ativo” mutável nem troca/atualização de vínculo ao selecionar. Para outro workstream, outro worktree/branch/sessão.
+4. **Novos pedidos viram itens do workstream.** Novos recursos/demandas entram como itens no workstream; o orquestrador os transforma em cartões. A regra de destino quando uma leva já está aberta (leva atual × próxima leva/backlog) fica em aberto para a revisão.
+5. **Fronteira operator skill × `/batch` a revisar.** D4 (quem fecha leva), D2 (sessão separada × mesma sessão), o fluxo de `start` no ponto central e o texto de F1/F3 que hoje fala em `bound` por sessão/env precisam ser revistos à luz dessas restrições.
+
 ## Fases
+
+> **Revisão pendente:** as fases F0–F5 abaixo foram escritas antes das correções de 2026-12-24 e não devem ser implementadas até a revisão do plano.
 
 ### F0 — Contrato e decisões
 
@@ -80,7 +92,7 @@ Ambos os agentes podem estar ligados ao mesmo workstream (bindings por sessão j
 
 #### Tasks
 
-- **T-001 — Fechar D1–D7** (§ Decisões aprovadas). **Concluída em 2026-12-24:** o operador aprovou as sete recomendações.
+- **T-001 — Fechar D1–D7** (§ Decisões aprovadas). **Histórico:** o operador aprovou as recomendações em 2026-12-24; o desenho de interação (D2/D4 e fluxo do ponto central) voltou à revisão na mesma data (ver § Revisão pendente).
 - **T-002 — Documentar o papel do agente operador** em `docs/design/delegate-workstream.md` (seção curta) ou em `docs/design/delegate-workstream-operator.md`: matriz de verbos, HARD-GATEs, contrato `--message`, privacidade (`store_messages` default `false`), fronteira com `/batch`. Registrar também que o design doc é histórico onde diverge do código (`check`, `--allow-public`, `item_changed`; `verified_by: docs/design/delegate-workstream.md:46-48,68,147`; `ws_items.py:15-51`; `ws_cli.py:106-112`; `grep -n 'item_changed' ws_*.py` → 0).
 - **T-003 — Quebrar em cartões de delegate** por bloco de fase (F1+F2; F3+F4) e confirmar rota/leva com o dono, conforme `AGENTS.md`.
 
@@ -222,7 +234,7 @@ Base verificada dos riscos: `decide`/`approve` amarrados a `--message` + sha256 
 ## Estado de preparação (2026-12-24)
 
 - Branch `feat/workstream-operator-control` criada de `origin/main` (`95e716ef`, release 2.9.0), com este plano, o review e a memória da próxima sessão.
-- **Próxima sessão:** executar F0/T-002 e F0/T-003, mostrar a tabela da Leva 1 (F1+F2) e aguardar o sim do operador; depois implementar por cartões de `atomic-skills:delegate`.
+- **Próxima sessão:** **repensar o plano** (§ Revisão pendente) com o operador e re-aprovar o desenho antes de executar F0/T-002, F0/T-003 ou qualquer leva (F1+F2). **Não implementar nada antes da revisão.**
 - Sem código de produto alterado ainda; F1–F5 intactas.
 
 ## Gates de verificação
@@ -247,7 +259,7 @@ Aceite final: teste de integração do laço operador sem hook verde; `workstrea
 
 ## Reviews
 
-- ground-truth: complete-with-findings | mode=ground-truth | fp=55c487282547 | premises=38 | impacts=9 @ uncommitted (2026-12-24T16:49:21Z)
+- ground-truth: complete-with-findings | mode=ground-truth | fp=e499ab6e5506 | premises=38 | impacts=9 @ uncommitted (2026-12-24T17:34:35Z)
 
 ## Ground-truth review
 
@@ -255,7 +267,7 @@ Aceite final: teste de integração do laço operador sem hook verde; `workstrea
 **Codebase class:** populated
 **Scanned:** `skills/shared/delegate-assets/delegate_lib/ws_*.py` (17), `skills/core/{batch,delegate}.md`, `meta/catalog.yaml`, `scripts/{qa.sh,lib/validate-skills-core.js,generate-skill-docs.js}`, `src/{render.js,providers/skills-file-set.js,runtime-layers/workstream-hooks.js,global-instructions/{en,pt}.md}`, `tests/{delegate-runner-workstream-*,delegate-runner-python39,compatibility,skill-script-resolution,skill-byte-budget,install-uninstall-roundtrip,render,runtime-closure}.test.js`, `docs/design/delegate-workstream.md`, `qa/{ceilings,stacks}.tsv` → 40 files
 **Commit:** uncommitted
-**At:** 2026-12-24T16:49:21Z
+**At:** 2026-12-24T17:34:35Z
 
 ### A — Plan premises vs code
 
