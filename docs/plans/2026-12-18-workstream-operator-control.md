@@ -1,8 +1,8 @@
 # Plan: Workstream operator control via AI agent
 
-**Status:** revised — aguardando re-aprovação explícita do operador; Leva 1 bloqueada até lá
+**Status:** approved — aprovado explicitamente pelo operador em 2026-12-24; iniciar por F0/T-002 e T-003; Leva 1 só após cartões/rota aprovados pelo operador
 **Created:** 2026-12-18
-**Revised:** 2026-12-24 (revisão adversarial C01–C21 resolvida; ver § Correções aplicadas)
+**Revised:** 2026-12-24 (revisão adversarial C01–C21 resolvida; ver § Correções aplicadas); **Approved:** 2026-12-24 (re-aprovação explícita do operador)
 **Design basis:** `docs/design/delegate-workstream.md` (`verified_by: docs/design/delegate-workstream.md:1-209`)
 **Code base:** `skills/shared/delegate-assets/delegate_lib/ws_*.py`, `skills/core/batch.md`, `skills/core/delegate.md` (`verified_by: ls skills/shared/delegate-assets/delegate_lib/ws_*.py skills/core/batch.md skills/core/delegate.md`)
 **Implementação:** por cartões de `atomic-skills:delegate` (uma leva por bloco de fases), com gate no host e revisão cross-family. Este documento é só o plano.
@@ -114,7 +114,7 @@ Os dois agentes podem estar ligados ao mesmo workstream, na mesma conversa ou em
 
 ## Fases
 
-> **Bloqueio:** o plano está `revised — aguardando re-aprovação explícita do operador`. Nenhuma fase, tarefa ou leva pode ser implementada antes da re-aprovação explícita do operador; a Leva 1 permanece bloqueada até lá.
+> **Aprovação:** plano revisado re-aprovado explicitamente pelo operador em 2026-12-24. A execução começa por F0/T-002 (documentar o papel do agente operador) e F0/T-003 (cartões/rota da Leva 1 para aprovação do operador); a Leva 1 só inicia após a tabela de cartões/rota ser aprovada pelo operador, conforme `AGENTS.md` e `atomic-skills:delegate`.
 
 ### F0 — Contrato e decisões
 
@@ -122,11 +122,11 @@ Os dois agentes podem estar ligados ao mesmo workstream, na mesma conversa ou em
 
 #### Tasks
 
-- **T-001 — Consolidar D1–D7** (§ Decisões consolidadas). **Histórico:** o operador aprovou as recomendações iniciais em 2026-12-24; a revisão adversarial reabriu o desenho de interação e consolidou D2/D4/D7 neste plano revisado, que aguarda re-aprovação explícita do operador antes de qualquer código.
+- **T-001 — Consolidar D1–D7** (§ Decisões consolidadas). **Histórico:** o operador aprovou as recomendações iniciais em 2026-12-24; a revisão adversarial reabriu o desenho de interação e consolidou D2/D4/D7 neste plano revisado, re-aprovado explicitamente pelo operador em 2026-12-24.
 - **T-002 — Documentar o papel do agente operador** em `docs/design/delegate-workstream.md` (seção curta) ou em `docs/design/delegate-workstream-operator.md`: matriz de verbos, HARD-GATEs, contrato `--message` single-use, privacidade (mensagens × itens, `store_messages` default `false`), vínculo fixo, fronteira com `/batch` e handoff de start. Registrar também que o design doc é histórico onde diverge do código (`check`, `--allow-public`, `item_changed`; `verified_by: docs/design/delegate-workstream.md:46-48,68,147`; `ws_items.py:15-51`; `ws_cli.py:106-112`; `grep -n 'item_changed' ws_*.py` → 0).
-- **T-003 — Quebrar em cartões de delegate** por bloco de fase (F1+F2; F3+F4) e confirmar rota/leva com o dono, conforme `AGENTS.md`, somente depois da re-aprovação explícita do plano.
+- **T-003 — Quebrar em cartões de delegate** por bloco de fase (F1+F2; F3+F4) e confirmar rota/leva com o dono, conforme `AGENTS.md`, após a aprovação do plano (2026-12-24).
 
-**Exit gate:** D1–D7 consolidadas no plano; matriz e HARD-GATEs escritos; re-aprovação explícita do operador registrada (pendente); nenhum código de produto alterado.
+**Exit gate:** D1–D7 consolidadas no plano; matriz e HARD-GATEs escritos; re-aprovação explícita do operador registrada em 2026-12-24; nenhum código de produto alterado.
 
 ### F1 — Vínculo fixo e superfície de leitura (`list` + `inbox`)
 
@@ -287,23 +287,23 @@ Base verificada dos riscos: `decide`/`approve` ligados a `--message` + sha256 e 
 
 ## Decisões consolidadas (2026-12-24)
 
-> Estado do plano: `revised — aguardando re-aprovação explícita do operador`. As respostas abaixo consolidam a revisão; nenhuma leva pode ser implementada até a re-aprovação explícita do plano e da Leva 1.
+> Estado do plano: **aprovado explicitamente pelo operador em 2026-12-24**. As respostas abaixo consolidam a revisão; a execução começa por F0/T-002 e F0/T-003 e a Leva 1 só inicia após a tabela de cartões/rota ser aprovada pelo operador.
 
 | # | Decisão | Resposta consolidada | Estado |
 |---|---|---|---|
 | D1 | Nome da skill | `workstream` (`/atomic-skills:workstream`) | aprovada |
-| D2 | Sessão separada ou mesma sessão | Ponto central é `/atomic-skills:workstream`; o operador pode rodar `/atomic-skills:batch` na mesma conversa (handoff explícito após “iniciar próxima leva”) ou numa sessão orquestradora separada; `/batch` roda no contexto do orquestrador | revisada — aguardando re-aprovação |
+| D2 | Sessão separada ou mesma sessão | Ponto central é `/atomic-skills:workstream`; o operador pode rodar `/atomic-skills:batch` na mesma conversa (handoff explícito após “iniciar próxima leva”) ou numa sessão orquestradora separada; `/batch` roda no contexto do orquestrador | aprovada |
 | D3 | Campo `source` na mensagem | Adicionar `source: "hook" \| "cli"`; ausente = mensagem legada válida/não triada | aprovada |
-| D4 | Quem fecha leva | Só `/atomic-skills:batch` no contexto do orquestrador fecha a leva (`batch open/usage/close` e registro de `approve --message <id>` com o sim capturado); a skill operadora só mostra prontidão (`can_close`, motivos, `state_file`, `spent`/budget) e cita a linha fixa somente quando o runner a imprime (`batch close`/hook `Stop`) | aprovada com esclarecimento |
+| D4 | Quem fecha leva | Só `/atomic-skills:batch` no contexto do orquestrador fecha a leva (`batch open/usage/close` e registro de `approve --message <id>` com o sim capturado); a skill operadora só mostra prontidão (`can_close`, motivos, `state_file`, `spent`/budget) e cita a linha fixa somente quando o runner a imprime (`batch close`/hook `Stop`) | aprovada |
 | D5 | Edição de `policy`/itens no MVP | Adiar para F5 | aprovada |
 | D6 | `list` chama `gh`? | Não: `list`/`inbox` só fatos locais + cache de PR; `status`/`next` mantêm `gh` | aprovada |
-| D7 | `inbox` mostra texto completo? | Esclarecida: texto de **mensagem** em `inbox.jsonl` é local e só aparece em stdout local/`--json` de `workstream inbox`; com `store_messages: false` não entra em eventos (`decided` tem `message` id + `message_sha256` no topo; `approved` tem `message: {id, sha256}` aninhado). `add inbox --text` cria **item** do workstream cujo `text` é commitado em `item_created` e devolvido por `status --json`, mas o output texto de `status`/`next` e o contexto de hook não imprimem o `text` do item; `store_messages` default `false` | aprovada com esclarecimento |
+| D7 | `inbox` mostra texto completo? | Esclarecida: texto de **mensagem** em `inbox.jsonl` é local e só aparece em stdout local/`--json` de `workstream inbox`; com `store_messages: false` não entra em eventos (`decided` tem `message` id + `message_sha256` no topo; `approved` tem `message: {id, sha256}` aninhado). `add inbox --text` cria **item** do workstream cujo `text` é commitado em `item_created` e devolvido por `status --json`, mas o output texto de `status`/`next` e o contexto de hook não imprimem o `text` do item; `store_messages` default `false` | aprovada |
 
 ## Correções aplicadas (revisão adversarial 2026-12-24)
 
 | ID | Resolução no plano revisado |
 |---|---|
-| C01 | Ponto central `/atomic-skills:workstream` (§ Ponto central/§ Regras, P5, D2/D4, F3/T-001 fluxo `start`, matriz, Aceite final); handoff explícito para `/batch`; nunca automático/background; status `revised` com Leva 1 bloqueada |
+| C01 | Ponto central `/atomic-skills:workstream` (§ Ponto central/§ Regras, P5, D2/D4, F3/T-001 fluxo `start`, matriz, Aceite final); handoff explícito para `/batch`; nunca automático/background; status aprovado em 2026-12-24 (Leva 1 após cartões/rota) |
 | C02 | P3 reescrita (orquestrador só registra a rota aprovada com id capturado); `approve` removido da skill operadora e da matriz; F3/T-003 atualiza a linha de `skills/core/batch.md:37` para `/batch` registrar `approve --message <id>` |
 | C03 | § Vínculo fixo; F1/T-001 grava/recusa `home`+`branch`, resolve somente leitura, move helpers para `ws_session.py` e atualiza import lazy de `ws_limits.py`; F1/T-002 `list` com `branch` e `bound` por worktree/branch; skill sem `bind`/escolha por binding |
 | C04 | § Novos pedidos com leva aberta; F2/T-003 `add --next`; F3 fluxo `add` (default `--next` com leva aberta, entrada na leva atual só explícita com aviso, hook-captured fica na leva atual); matriz; F4/T-001 testa `outside` e adoção na próxima leva |
@@ -319,7 +319,7 @@ Base verificada dos riscos: `decide`/`approve` ligados a `--message` + sha256 e 
 | C14 | F3/T-001 frase de verbos proibidos lista os verbos exigidos; F3/T-005 asserta `## Iron Law` exato, texto do HARD-GATE, lista de proibidos e literais `delegate.py` permitidos, sem checagem de ausência ambígua |
 | C15 | F2/T-001 coloca `capture_message`, `untriaged_line` e o formatador completo da linha em `ws_inbox.py`, usados por `prompt_output`/`say` |
 | C16 | Estado atual, F3/T-001 painel e F4/T-001: `operator` de topo sem `actor`; `action` pode ter `actor: "operator"` (`approve_route`); `parallel` só `actor: "agent"`; `outside` é informação |
-| C17 | Status `revised — aguardando re-aprovação explícita`, Leva 1 bloqueada; removida a seção contraditória de pendência; decisões consolidadas com D2 revisada e F0/T-001/Exit gate pendentes de re-aprovação |
+| C17 | Status revisado e depois aprovado explicitamente em 2026-12-24; removida a seção contraditória de pendência; decisões consolidadas com D2 revisada e F0/T-001/Exit gate com re-aprovação registrada |
 | C18 | F2/T-004 e T-005 fixam o formato real: `decide` topo `message` + `message_sha256`; `approve` aninhado `message: {id, sha256}` (sem `message_sha256` no topo) |
 | C19 | Contratos fixados: helpers em `ws_inbox.py`/`ws_session.py` atualizando import lazy de `ws_limits.py` sem re-export; `list.batch` exatamente `{id, open, can_close}` de `batch_value(..., refresh=False)`; `inbox --json` omite `source` ausente; uma linha escapa CR/LF como `\n`; módulo nomeado `ws_cli_read.py` |
 | C20 | Escopo separa instalação/registro de hooks (inalterada, fora do MVP) da captura interna (`source: "hook"` e `ws_inbox.py` podem mudar na F2) |
@@ -327,10 +327,10 @@ Base verificada dos riscos: `decide`/`approve` ligados a `--message` + sha256 e 
 
 ## Estado de preparação (2026-12-24)
 
-- Base do plano revisado: branch `feat/workstream-operator-control` em `98083f66`; worktree de revisão `wso-plan-fix`; release atual `package.json:3` `2.9.0` (`CHANGELOG.md:10`; release `95e716ef`).
-- Revisão adversarial registrada em `.atomic-skills/reviews/2026-12-24-1515-workstream-operator-control-adversarial.md` (C01–C21); este plano é a revisão que resolve todos os itens.
-- **Status:** `revised — aguardando re-aprovação explícita do operador`; **Leva 1 bloqueada** até o operador re-aprovar explicitamente o plano revisado. Nenhum código de produto, skill, catálogo, teste ou docs foi alterado ainda.
-- Próximo passo, somente após a re-aprovação explícita: executar F0/T-002, F0/T-003 e então Leva 1 (F1 + F2).
+- Base do plano revisado: branch `feat/workstream-operator-control` (base `98083f66`; revisão `e8d904f1`, `88c650f6`, `52032f5c`, `80e44705`, `851b60e8`); release atual `package.json:3` `2.9.0` (`CHANGELOG.md:10`; release `95e716ef`).
+- Revisão adversarial registrada em `.atomic-skills/reviews/2026-12-24-1515-workstream-operator-control-adversarial.md` (C01–C21); este plano é a revisão que resolve todos os itens e foi re-aprovado pelo operador.
+- **Status:** `approved — aprovado explicitamente pelo operador em 2026-12-24`; execução começa por F0/T-002 e F0/T-003; a **Leva 1 inicia após a tabela de cartões/rota ser aprovada pelo operador via delegate**. Nenhum código de produto, skill, catálogo, teste ou docs foi alterado ainda.
+- Próximo passo: executar F0/T-002 (documentar o papel do agente operador) e F0/T-003 (cartões da Leva 1 + tabela de rota/revisão para o sim do operador) e então a Leva 1 (F1 + F2).
 
 ## Gates de verificação
 
@@ -348,13 +348,13 @@ Aceite final: teste de integração do laço operador ↔ orquestrador sem hook 
 
 ## Ordem de execução (levas sugeridas)
 
-1. **Leva 1 (F1 + F2) — bloqueada até re-aprovação explícita do operador:** vínculo fixo + leitura (`list`, `inbox`), captura (`say`, `ws_inbox.py`, `ws_session.py`, `ws_cli_read.py`), `add --next`, `decide`/`approve` single-use, testes e docs da tabela do delegate. Gate: `npm run test:delegate` + `npm test` + `bash scripts/qa.sh fast` (os docs gerados a partir do catálogo ficam para a Leva 2).
+1. **Leva 1 (F1 + F2) — após F0/T-002, F0/T-003 e aprovação da tabela de cartões/rota pelo operador:** vínculo fixo + leitura (`list`, `inbox`), captura (`say`, `ws_inbox.py`, `ws_session.py`, `ws_cli_read.py`), `add --next`, `decide`/`approve` single-use, testes e docs da tabela do delegate. Gate: `npm run test:delegate` + `npm test` + `bash scripts/qa.sh fast` (os docs gerados a partir do catálogo ficam para a Leva 2).
 2. **Leva 2 (F3 + F4):** skill, catálogo, ponteiros (`delegate.md` + `batch.md:37`), docs gerados, testes de contrato/integração (incluindo leva aberta/fechada/`outside`/adoção), changelog e dogfood. Gate: `npm test` + `validate-skills` + `check-docs` + `bash scripts/qa.sh fast`.
 3. **F5** só se/quando o operador pedir; cada item vira cartão próprio.
 
 ## Reviews
 
-- ground-truth: complete-with-findings | mode=ground-truth | fp=c52cee13c6ac | premises=48 | impacts=12 @ uncommitted (2026-12-24T19:18:38Z)
+- ground-truth: complete-with-findings | mode=ground-truth | fp=6b3c929dbd23 | premises=48 | impacts=12 @ uncommitted (2026-12-24T20:09:02Z)
 
 ## Ground-truth review
 
@@ -362,7 +362,7 @@ Aceite final: teste de integração do laço operador ↔ orquestrador sem hook 
 **Codebase class:** populated
 **Scanned:** `skills/shared/delegate-assets/delegate_lib/ws_*.py` (17), `skills/core/{batch,delegate}.md`, `meta/catalog.yaml`, `scripts/{qa.sh,lib/validate-skills-core.js,generate-skill-docs.js}`, `src/{render.js,providers/skills-file-set.js,runtime-layers/workstream-hooks.js,global-instructions/{en,pt}.md}`, `tests/{delegate-runner-workstream-*,delegate-runner-python39,compatibility,skill-script-resolution,skill-byte-budget,install-uninstall-roundtrip,render,runtime-closure}.test.js`, `docs/design/delegate-workstream.md`, `qa/{ceilings,stacks}.tsv` → 40 files
 **Commit:** uncommitted
-**At:** 2026-12-24T19:18:38Z
+**At:** 2026-12-24T20:09:02Z
 
 ### A — Plan premises vs code
 

@@ -151,7 +151,13 @@ each cluster (orchestrator triage status is shown in the Validation column).
   validate-skills`/`check-docs` were not altered by this docs change.
 - Ground-truth receipt refreshed in the plan: `fp=c52cee13c6ac`, premises=48 (missing=0,
   false=0), impacts=12 (direct=6, indirect=6); detector `find-plans-missing-ground-truth.js`
-  exit 0. Plan status remains `revised — aguardando re-aprovação explícita do operador`;
-  Leva 1 remains blocked; the operator has not yet re-approved.
+  exit 0. At the time of that fix pass the plan status was `revised — aguardando re-aprovação
+  explícita do operador` and Leva 1 remained blocked; the operator re-approved it in the next
+  bullet.
+- Operator re-approved the revised plan explicitly on 2026-12-24; plan status is now `approved`
+  (execution starts with F0/T-002 and F0/T-003; Leva 1 starts after the operator approves its
+  card/route table). Ground-truth receipt refreshed again for the approval edit:
+  `fp=6b3c929dbd23`, premises=48 (missing=0, false=0), impacts=12 (direct=6, indirect=6),
+  detector exit 0. No product code implemented yet.
 - Raw fix/review outputs: `~/.atomic-skills/delegate/out/wso-plan-fix/` (`WSO-PLAN-FIX-REV2`,
   `WSO-PLAN-FIX-FIX`, `WSO-PLAN-FIX-FIX-REV`).
