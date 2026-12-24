@@ -1,5 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -16,7 +17,10 @@ import { tmpdir } from 'node:os';
 import {
   git,
   initGitRepo,
+  makeFakeBin,
+  readLogRecords,
   runDelegate,
+  runDelegateAsync,
 } from './helpers/delegate-runner-kit.js';
 
 describe('delegate.py workstream fixed binding, list and inbox', () => {
@@ -445,5 +449,326 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
     assert.equal(eventCount(wt1, 'WS1'), eventsBefore);
     assert.equal(git(wt1, 'rev-parse', 'HEAD'), headBefore);
     assert.equal(git(wt1, 'status', '--porcelain'), '');
+  });
+
+  describe('say, add --next, and single-use consent', () => {
+    const CAPTURED_RE = /captured as (m-[0-9a-f]{8})/;
+    const REVIEWED = 'Reviewed; no findings.\nTOTAL major=0 medium=0 minor=0\n';
+
+    function readEvents(home, id) {
+      const dir = join(home, '.atomic-skills', 'workstreams', id, 'events');
+      if (!existsSync(dir)) return [];
+      return readdirSync(dir).sort().map((name) => ({
+        name,
+        event: JSON.parse(readFileSync(join(dir, name), 'utf8')),
+      }));
+    }
+
+    function readInbox(id) {
+      const path = join(localDir(id), 'inbox.jsonl');
+      if (!existsSync(path)) return [];
+      return readFileSync(path, 'utf8').trim().split('\n')
+        .filter(Boolean).map((line) => JSON.parse(line));
+    }
+
+    function sayCapture(text, extra = [], env = {}, cwd = repoDir) {
+      const res = ok(['say', '--text', text, ...extra], env, cwd);
+      const match = res.stdout.match(CAPTURED_RE);
+      assert.ok(match, res.stdout);
+      return { id: match[1], res };
+    }
+
+    function hookCapture(prompt, session = 's1', cwd = repoDir) {
+      const payload = JSON.stringify({
+        hook_event_name: 'UserPromptSubmit', session_id: session, cwd, prompt,
+      });
+      const res = runDelegate(['workstream', 'hook'], baseEnv, cwd, payload);
+      assert.equal(res.status, 0, res.stderr);
+      const match = res.stdout.match(CAPTURED_RE);
+      assert.ok(match, res.stdout);
+      return { id: match[1], res };
+    }
+
+    function writeRawEvent(home, id, name, payload) {
+      const dir = join(home, '.atomic-skills', 'workstreams', id, 'events');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, name), JSON.stringify(payload));
+    }
+
+    it('say feeds decide and approve end-to-end without hooks', () => {
+      initWs('WS', repoDir);
+      const cardPath = join(root, 'card.md');
+      const reviewCardPath = join(root, 'review.md');
+      writeFileSync(cardPath, '# C1\nDo work.\n');
+      writeFileSync(reviewCardPath,
+        '# Review\n`git diff {{DIFF_RANGE}}`\nTOTAL major=0 medium=0 minor=0\n');
+      const fakes = makeFakeBin(root, ['codex', 'agy', 'opencode', 'claude']);
+      const seqDir = join(root, 'seq');
+      mkdirSync(seqDir, { recursive: true });
+      writeFileSync(join(seqDir, 'step_0.json'), JSON.stringify({ FAKE_COMMIT_FILE: 'f.txt' }));
+      writeFileSync(join(seqDir, 'step_1.json'), JSON.stringify({}));
+      const pipeEnv = {
+        ...baseEnv,
+        PATH: `${fakes.binDir}:${process.env.PATH || '/usr/bin:/bin'}`,
+        DELEGATE_PEAK_WINDOWS: '',
+        FAKE_SEQ_DIR: seqDir,
+        FAKE_STDOUT: REVIEWED,
+        FAKE_LAST_MESSAGE: REVIEWED,
+      };
+
+      ok(['add', 'decision', '--id', 'D1', '--title', 'ship?', '--option', 'yes',
+        '--option', 'no', '--recommendation', 'yes']);
+      ok(['add', 'card', '--id', 'C1', '--title', 'c1', '--role', 'implement',
+        '--route', 'flash', '--review-route', 'codex-review', '--gate', 'true',
+        '--branch', 'feat/c1', '--worktree', join(root, 'wt-c1'),
+        '--card', cardPath, '--review-card', reviewCardPath]);
+
+      const dMsg = sayCapture('yes, ship it', ['--session', 'op-1']);
+      ok(['decide', 'D1', '--answer', 'yes', '--message', dMsg.id]);
+      const dStatus = JSON.parse(ok(['status', '--json']).stdout);
+      assert.equal(dStatus.items.find((item) => item.id === 'D1').state, 'answered');
+
+      // Test fixture step (orchestrator /batch records approve, never operator skill).
+      const aMsg = sayCapture('approved for c1', ['--session', 'op-1']);
+      ok(['approve', '--message', aMsg.id, '--route', 'flash',
+        '--review-route', 'codex-review']);
+      const next = JSON.parse(ok(['next', '--json']).stdout);
+      assert.equal(next.action.kind, 'pipeline');
+      assert.equal(next.action.item, 'C1');
+
+      const pipe = runDelegate(['pipeline', '--workstream', 'WS', '--item', 'C1'], pipeEnv, repoDir);
+      assert.equal(pipe.status, 0, pipe.stderr);
+      const rec = readLogRecords(atomicHome)
+        .filter((entry) => entry.kind === 'pipeline' && entry.id === 'C1').at(-1);
+      assert.equal(rec.outcome, 'reviewed');
+    });
+
+    it('refuses reuse of a message id across decide, approve, and triage, and refuses nonexistent ids', () => {
+      initWs('WS', repoDir);
+      ok(['add', 'decision', '--id', 'D1', '--title', 'q1', '--option', 'a',
+        '--option', 'b', '--recommendation', 'a']);
+      ok(['add', 'decision', '--id', 'D2', '--title', 'q2', '--option', 'a',
+        '--option', 'b', '--recommendation', 'a']);
+      ok(['add', 'decision', '--id', 'D3', '--title', 'q3', '--option', 'a',
+        '--option', 'b', '--recommendation', 'a']);
+
+      const mDecide = sayCapture('pick a');
+      ok(['decide', 'D1', '--answer', 'a', '--message', mDecide.id]);
+      const mApprove = sayCapture('ok route');
+      ok(['approve', '--message', mApprove.id, '--route', 'flash',
+        '--review-route', 'codex-review']);
+      const mTriaged = sayCapture('noise');
+      ok(['triage', mTriaged.id, '--no-demand']);
+
+      const headBefore = git(repoDir, 'rev-parse', 'HEAD');
+      const eventsBefore = eventCount(repoDir, 'WS');
+      const refusals = [
+        ['decide', 'D2', '--answer', 'b', '--message', mDecide.id],
+        ['approve', '--message', mDecide.id, '--route', 'flash', '--review-route', 'codex-review'],
+        ['approve', '--message', mApprove.id, '--route', 'codex', '--review-route', 'codex-review'],
+        ['decide', 'D2', '--answer', 'b', '--message', mApprove.id],
+        ['decide', 'D2', '--answer', 'b', '--message', mTriaged.id],
+        ['approve', '--message', mTriaged.id, '--route', 'flash', '--review-route', 'codex-review'],
+        ['decide', 'D2', '--answer', 'b', '--message', 'm-does-not-exist'],
+        ['approve', '--message', 'm-does-not-exist', '--route', 'flash',
+          '--review-route', 'codex-review'],
+      ];
+      for (const args of refusals) {
+        const res = ws(args);
+        assert.equal(res.status, 2, `${args.join(' ')}\n${res.stderr}`);
+        assert.equal(git(repoDir, 'rev-parse', 'HEAD'), headBefore, args.join(' '));
+        assert.equal(eventCount(repoDir, 'WS'), eventsBefore, args.join(' '));
+      }
+
+      const fresh = sayCapture('fresh answer');
+      ok(['decide', 'D2', '--answer', 'b', '--message', fresh.id]);
+      const freshApprove = sayCapture('fresh approval');
+      ok(['approve', '--message', freshApprove.id, '--route', 'codex',
+        '--review-route', 'codex-review']);
+      assert.equal(eventCount(repoDir, 'WS'), eventsBefore + 4);
+    });
+
+    it('say writes only outside-repo local inbox.jsonl with source cli and shares hook parity', () => {
+      initWs('WS', repoDir);
+      const headBefore = git(repoDir, 'rev-parse', 'HEAD');
+      const eventsBefore = eventCount(repoDir, 'WS');
+
+      const cliOut = sayCapture('cli text', [], { ATOMIC_SKILLS_SESSION: 'env-sess' });
+      assert.equal(existsSync(join(repoDir, '.atomic-skills', 'workstreams', 'WS', 'inbox.jsonl')),
+        false);
+      assert.ok(existsSync(join(localDir('WS'), 'inbox.jsonl')));
+      assert.equal(eventCount(repoDir, 'WS'), eventsBefore);
+      assert.equal(git(repoDir, 'rev-parse', 'HEAD'), headBefore);
+      assert.equal(git(repoDir, 'status', '--porcelain'), '');
+
+      const hookOut = hookCapture('hook text', 'hook-sess');
+      assert.equal(cliOut.res.stdout.trim(),
+        `workstream WS: captured as ${cliOut.id}; untriaged: ${cliOut.id}`);
+      assert.equal(hookOut.res.stdout.trim(),
+        `workstream WS: captured as ${hookOut.id}; untriaged: ${cliOut.id}, ${hookOut.id}`);
+
+      const jsonRes = ok(['say', '--text', 'json msg', '--json'], {}, repoDir);
+      const jsonObj = JSON.parse(jsonRes.stdout);
+      assert.deepEqual(Object.keys(jsonObj).sort(), ['at', 'id', 'session', 'source', 'text']);
+      assert.equal(jsonObj.session, null);
+      assert.equal(jsonObj.source, 'cli');
+      assert.equal(jsonObj.text, 'json msg');
+
+      const rows = readInbox('WS');
+      assert.equal(rows.length, 3);
+      assert.deepEqual(Object.keys(rows[0]).sort(), ['at', 'id', 'session', 'source', 'text']);
+      assert.deepEqual(Object.keys(rows[1]).sort(), ['at', 'id', 'session', 'source', 'text']);
+      assert.equal(rows[0].source, 'cli');
+      assert.equal(rows[0].session, 'env-sess');
+      assert.equal(rows[1].source, 'hook');
+      assert.equal(rows[1].session, 'hook-sess');
+
+      // Ten-id truncation + "+N" works identically via say.
+      for (let i = 0; i < 8; i += 1) sayCapture(`extra ${i}`);
+      const eleventh = sayCapture('eleventh');
+      assert.ok(eleventh.res.stdout.trim().endsWith(', +1'), eleventh.res.stdout);
+    });
+
+    it('say keeps legacy untriaged messages valid and refuses invalid text or unresolved workstreams', () => {
+      const wt1 = makeWorktree('wt1', 'feat/one');
+      const wt2 = makeWorktree('wt2', 'feat/two');
+      initWs('WS1', wt1);
+      writeInbox('WS1', [
+        { id: 'm-legacy', at: '2026-01-01T00:00:00+00:00', session: 's0', text: 'old msg' },
+      ]);
+      const nextMsg = sayCapture('after legacy', [], {}, wt1);
+      assert.equal(nextMsg.res.stdout.trim(),
+        `workstream WS1: captured as ${nextMsg.id}; untriaged: m-legacy, ${nextMsg.id}`);
+      const inbox = JSON.parse(ok(['inbox', '--json'], {}, wt1).stdout);
+      assert.equal(Object.hasOwn(inbox.messages[0], 'source'), false);
+      assert.equal(inbox.messages[1].source, 'cli');
+
+      for (const bad of [
+        ['say'],
+        ['say', '--text', ''],
+        ['say', '--text', '   \t\n '],
+        ['say', '--text', 'hi', '--workstream', 'NOPE'],
+      ]) {
+        assert.equal(ws(bad, {}, wt1).status, 2, bad.join(' '));
+      }
+      assert.equal(ws(['say', '--text', 'outside'], {}, emptyHome).status, 2);
+
+      initWs('WS2', wt2);
+      assert.equal(ws(['say', '--text', 'ambiguous'], {}, repoDir).status, 2);
+      assert.equal(readInbox('WS1').length, 2);
+    });
+
+    it('stores message text in decided/approved events only when store_messages is true', () => {
+      const wt1 = makeWorktree('wt1', 'feat/one');
+      const wt2 = makeWorktree('wt2', 'feat/two');
+      initWs('WS1', wt1);
+      ok(['add', 'decision', '--id', 'D1', '--title', 'q', '--option', 'y',
+        '--option', 'n', '--recommendation', 'y'], {}, wt1);
+      const m1 = sayCapture('secret decision', [], {}, wt1);
+      const m2 = sayCapture('secret approval', [], {}, wt1);
+      ok(['decide', 'D1', '--answer', 'y', '--message', m1.id], {}, wt1);
+      ok(['approve', '--message', m2.id, '--route', 'flash',
+        '--review-route', 'codex-review'], {}, wt1);
+
+      const evs1 = readEvents(wt1, 'WS1').map((entry) => entry.event);
+      const decided1 = evs1.find((event) => event.type === 'decided').data;
+      assert.equal(decided1.message, m1.id);
+      assert.equal(decided1.message_sha256,
+        createHash('sha256').update('secret decision').digest('hex'));
+      assert.equal('text' in decided1, false);
+      const approved1 = evs1.find((event) => event.type === 'approved').data;
+      assert.deepEqual(approved1.message, {
+        id: m2.id, sha256: createHash('sha256').update('secret approval').digest('hex'),
+      });
+      assert.equal('text' in approved1, false);
+      assert.equal('message_sha256' in approved1, false);
+
+      // store_messages: true fixture (raw workstream_created event, as in existing tests).
+      initWs('WS2', wt2);
+      writeRawEvent(wt2, 'WS2', '20990101T000000000001Z-00000001.json', {
+        id: '00000001', at: '2099-01-01T00:00:00+00:00', machine: 'm', session: null,
+        type: 'workstream_created',
+        data: { goal: 'g', done_when: 'd', integration_ref: 'main',
+          policy: { max_parallel: 2, push: 'manual', store_messages: true } },
+      });
+      ok(['add', 'decision', '--id', 'D2', '--title', 'q2', '--option', 'y',
+        '--option', 'n', '--recommendation', 'y', '--workstream', 'WS2'], {}, wt2);
+      const m3 = sayCapture('stored decision', [], {}, wt2);
+      const m4 = sayCapture('stored approval', [], {}, wt2);
+      ok(['decide', 'D2', '--answer', 'y', '--message', m3.id, '--workstream', 'WS2'], {}, wt2);
+      ok(['approve', '--message', m4.id, '--route', 'flash',
+        '--review-route', 'codex-review', '--workstream', 'WS2'], {}, wt2);
+
+      const evs2 = readEvents(wt2, 'WS2').map((entry) => entry.event);
+      assert.equal(evs2.find((event) => event.type === 'decided').data.text, 'stored decision');
+      assert.equal(evs2.find((event) => event.type === 'approved').data.text, 'stored approval');
+    });
+
+    it('add --next keeps items outside the open leva without blocking batch close and adopts them later', () => {
+      initWs('WS', repoDir);
+      ok(['add', 'operator_task', '--id', 'PRE', '--title', 'pre', '--next']);
+      const preItem = readEvents(repoDir, 'WS')
+        .find((entry) => entry.event.type === 'item_created').event.data.item;
+      assert.equal('batch' in preItem, false);
+
+      ok(['batch', 'open', '1', '--state', '/tmp/s.md', '--weekly-pct', '10']);
+      ok(['add', 'operator_task', '--id', 'IN-LEVA', '--title', 'inside']);
+      ok(['add', 'decision', '--id', 'NEXT-DEC', '--title', 'later?',
+        '--option', 'a', '--option', 'b', '--recommendation', 'a', '--next']);
+      ok(['add', 'inbox', '--id', 'NEXT-IN', '--title', 'later tip', '--text', 'tip', '--next']);
+
+      const created = Object.fromEntries(readEvents(repoDir, 'WS')
+        .filter((entry) => entry.event.type === 'item_created')
+        .map((entry) => [entry.event.data.item.id, entry.event.data.item]));
+      assert.equal(created['IN-LEVA'].batch, '1');
+      assert.equal('batch' in created['NEXT-DEC'], false);
+      assert.equal('batch' in created['NEXT-IN'], false);
+
+      const nextOpen = JSON.parse(ok(['next', '--json']).stdout);
+      assert.deepEqual(nextOpen.operator, []);
+      assert.ok(nextOpen.outside.some((entry) => entry.item === 'NEXT-DEC'));
+      assert.ok(nextOpen.outside.some((entry) => entry.item === 'NEXT-IN'));
+
+      ok(['done', 'IN-LEVA', '--note', 'done']);
+      const closed = ok(['batch', 'close', '--weekly-pct', '15']);
+      assert.match(closed.stdout, /LEVA 1 FECHADA/);
+      const closeEv = readEvents(repoDir, 'WS')
+        .find((entry) => entry.event.type === 'batch_closed').event.data;
+      assert.ok(closeEv.carried.includes('NEXT-DEC'));
+
+      const opened2 = ok(['batch', 'open', '2', '--state', '/tmp/s.md', '--weekly-pct', '15',
+        '--item', 'NEXT-IN']);
+      assert.match(opened2.stdout, /NEXT-DEC/);
+      assert.match(opened2.stdout, /NEXT-IN/);
+      const next2 = JSON.parse(ok(['next', '--json']).stdout);
+      assert.equal(next2.action.item, 'NEXT-IN');
+      assert.ok(next2.operator.some((entry) => entry.item === 'NEXT-DEC'));
+    });
+
+    it('keeps inbox.jsonl valid JSONL across sequential and concurrent captures', async () => {
+      initWs('WS', repoDir);
+      const seq1 = sayCapture('seq 1');
+      const seq2 = hookCapture('seq hook', 's-hook');
+      const [c1, c2] = await Promise.all([
+        runDelegateAsync(['workstream', 'say', '--text', 'conc 1', '--json'], baseEnv, repoDir).done,
+        runDelegateAsync(['workstream', 'say', '--text', 'conc 2', '--json'], baseEnv, repoDir).done,
+      ]);
+      assert.equal(c1.status, 0, c1.stderr);
+      assert.equal(c2.status, 0, c2.stderr);
+      const obj1 = JSON.parse(c1.stdout);
+      const obj2 = JSON.parse(c2.stdout);
+      const rows = readInbox('WS');
+      assert.equal(rows.length, 4);
+      assert.deepEqual(new Set(rows.map((row) => row.id)),
+        new Set([seq1.id, seq2.id, obj1.id, obj2.id]));
+      for (const row of rows) {
+        assert.deepEqual(Object.keys(row).sort(), ['at', 'id', 'session', 'source', 'text']);
+      }
+      const sourcesById = Object.fromEntries(rows.map((row) => [row.id, row.source]));
+      assert.equal(sourcesById[seq1.id], 'cli');
+      assert.equal(sourcesById[seq2.id], 'hook');
+      assert.equal(sourcesById[obj1.id], 'cli');
+      assert.equal(sourcesById[obj2.id], 'cli');
+    });
   });
 });
