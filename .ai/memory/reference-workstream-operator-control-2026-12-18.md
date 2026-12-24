@@ -1,6 +1,6 @@
 ---
 name: reference-workstream-operator-control-2026-12-18
-description: Plano de controle do workstream pelo operador via agente de IA (skill workstream + list/inbox/say) revisado e com D1–D7 aprovadas em 24/12/2026; branch feat/workstream-operator-control pronta para a Leva 1 (F1+F2)
+description: Plano de controle do workstream pelo operador via agente de IA (skill workstream + list/inbox/say) revisado e com D1–D7 aprovadas, mas com o desenho de interação em revisão (correções de 24/12/2026); repensar antes de implementar
 type: reference
 ---
 
@@ -8,10 +8,10 @@ type: reference
 
 ## Onde está
 
-- Plano: `docs/plans/2026-12-18-workstream-operator-control.md` (PT-BR com comandos/identificadores em inglês). **Aprovado em 2026-12-24**: D1–D7 fechadas pelo operador.
-- **Branch pronta:** `feat/workstream-operator-control`, criada de `origin/main` (`95e716ef`, release 2.9.0), com plano + review + memória. Próxima sessão começa nessa branch.
+- Plano: `docs/plans/2026-12-18-workstream-operator-control.md` (PT-BR com comandos/identificadores em inglês). **Status: needs-revision** — D1–D7 aprovadas em 2026-12-24, mas correções desta sessão pedem repensar o desenho de interação antes de implementar (ver § Correções abaixo).
+- **Branch preparada (não implementar ainda):** `feat/workstream-operator-control`, criada de `origin/main` (`95e716ef`, release 2.9.0), com plano + review + memória.
 - Review local (`review-plan --mode=both`, perna externa codex abortada): `.atomic-skills/reviews/2026-12-18-2020-workstream-operator-control.md`; `INDEX.md` atualizado. Veredito `approve_with_caveats`: 1 crítico + 8 significativos + 8 menores aplicados inline; 62 `verified_by:` + 1 `unverified:`; 0 bare.
-- Ground-truth no corpo do plano: `## Ground-truth review` + `## Reviews` (`- ground-truth: complete-with-findings | mode=ground-truth | fp=55c487282547 | premises=38 | impacts=9 @ uncommitted`). Detector `find-plans-missing-ground-truth.js` exit 0; re-rodar se o plano mudar (fp stale).
+- Ground-truth no corpo do plano: `## Ground-truth review` + `## Reviews` (`- ground-truth: complete-with-findings | mode=ground-truth | fp=e499ab6e5506 | premises=38 | impacts=9 @ uncommitted`). Detector `find-plans-missing-ground-truth.js` exit 0; re-rodar se o plano mudar (fp stale).
 - Codex externo: CLI usou o modelo configurado `gpt-6-astra` e abortou com "model is not supported when using Codex with a ChatGPT account"; o catálogo sugeria `gpt-6.2-sol`. Rodar leg externo só se o operador pedir (`--mode=codex --model gpt-6.2-sol`).
 
 ## O que o plano propõe
@@ -36,11 +36,18 @@ type: reference
 - D6 `list` não chama `gh`.
 - D7 `inbox` mostra texto completo só local/`--json`; `status`/`next` seguem ids/contagens; `store_messages` default `false`.
 
+## Correções de 24/12 (revisar antes de qualquer implementação)
+
+1. **Ponto central de interação, não automação.** O operador inicia/continua a leva por ação explícita num ponto central (ex.: “iniciar próxima leva”); nada roda em background, acorda sessão nem abre leva sozinho. O start continua passando pela tabela e pelo sim do `/atomic-skills:batch`.
+2. **Vários workstreams ativos no repositório.** É normal haver mais de um workstream aberto/ativo ao mesmo tempo; **nunca limitar a um por repositório**.
+3. **Vínculo fixo por worktree/branch.** Cada workstream é vinculado ao seu worktree/branch uma vez e esse vínculo **não muda** (cada um tem um trabalho diferente). Não existe ponteiro mutável de “workstream ativo” nem troca/atualização de vínculo ao selecionar. Para outro workstream, outro worktree/branch/sessão.
+4. **Novos pedidos viram itens do workstream.** Novos recursos/demandas entram como itens; o orquestrador transforma em cartões. Regra quando a leva já está aberta (leva atual × próxima/backlog) em aberto.
+5. **Fronteira operator skill × `/batch` a revisar.** D2 (sessão separada × mesma sessão), D4 (quem fecha leva), fluxo de `start` no ponto central e texto de F1/F3 (`bound` por sessão/env) precisam ser revistos à luz dessas restrições.
+
 ## Próximo passo (próxima sessão)
 
 1. Confirmar branch atual `feat/workstream-operator-control` (base `origin/main` 2.9.0).
-2. F0 restante: T-002 (documentar papel do agente operador no design/operator doc) e T-003 (cartões da Leva 1, tabela tarefa→papel→modelo→executor→revisor e o sim do operador).
-3. Implementar a **Leva 1 (F1+F2)**: `workstream list [--json]`, `workstream inbox [--json] [--all]`, `workstream say --text`, helpers compartilhados (`capture_message`, bindings de sessão, formatador de linha), testes em `tests/delegate-runner-workstream-operator.test.js` e docs da tabela em `delegate.md`.
-4. Depois Leva 2 (F3+F4): skill `workstream`, catálogo/docs, testes de contrato/integração, changelog e dogfood.
-5. Risco residual registrado: `ws_cli.py` está em 691 linhas contra teto de 800 em `qa/ceilings.tsv`; `scripts/qa.sh fast` precisa ficar verde após os três comandos novos.
-6. Gates: `npm run test:delegate`, `npm test`, `npm run validate-skills`, `npm run check-docs`, `bash scripts/qa.sh fast`.
+2. **Prioridade zero: repensar o plano com o operador** usando as correções acima; re-aprovar o desenho antes de qualquer código.
+3. Revisar D2/D4, o fluxo do ponto central (`start`/continuar leva) e F1/F3; só depois retomar F0 (T-002/T-003) e as levas F1+F2 e F3+F4.
+4. Risco residual registrado: `ws_cli.py` está em 691 linhas contra teto de 800 em `qa/ceilings.tsv`; `scripts/qa.sh fast` precisa ficar verde após os três comandos novos.
+5. Gates: `npm run test:delegate`, `npm test`, `npm run validate-skills`, `npm run check-docs`, `bash scripts/qa.sh fast`.
