@@ -178,7 +178,7 @@ def _add_item(a, home, ws_id):
     _copy_cards(home, ws_id, a)
     item = build_item(a, a.item_type)
     batch = open_batch(events)
-    if batch:
+    if batch and not a.next:
         item["batch"] = batch["id"]
     writes = [("item_created", {"item": item})]
     if item.get("origin"):
@@ -311,6 +311,17 @@ def _message_by_id(inbox, message_id):
     return None
 
 
+def _consume_message(slug, ws_id, events, message_id):
+    """Look up `message_id` in the inbox and refuse reuse after any triage/decide/approve."""
+    message = _message_by_id(read_inbox(slug, ws_id), message_id)
+    if message is None:
+        usage_error('message "%s" is not in the inbox' % message_id)
+    if message_id in triaged_ids(events):
+        # Executor choice: single-use refusal wording when message id was already triaged.
+        usage_error('message "%s" was already used' % message_id)
+    return message
+
+
 def cmd_decide(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
@@ -324,9 +335,7 @@ def cmd_decide(a):
         usage_error('decision "%s" is already answered' % a.decision)
     if state in CLOSED_STATES:
         usage_error('decision "%s" is already closed' % a.decision)
-    message = _message_by_id(read_inbox(slug, ws_id), a.message)
-    if message is None:
-        usage_error('message "%s" is not in the inbox' % a.message)
+    message = _consume_message(slug, ws_id, events, a.message)
     data = {
         "item": a.decision,
         "answer": a.answer,
@@ -348,9 +357,7 @@ def cmd_approve(a):
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
     events, _, definition, _, _ = load_workstream(slug, home, ws_id)
-    message = _message_by_id(read_inbox(slug, ws_id), a.message)
-    if message is None:
-        usage_error('message "%s" is not in the inbox' % a.message)
+    message = _consume_message(slug, ws_id, events, a.message)
     route = approval_profiles(a.route)
     review_route = approval_profiles(a.review_route, review=True)
     check_one_cheap_reviewer(review_route)
@@ -603,6 +610,7 @@ def _add_definition_parsers(commands):
     add.add_argument("--until-item")
     add.add_argument("--condition")
     add.add_argument("--text")
+    add.add_argument("--next", action="store_true")
     add.set_defaults(f=cmd_add)
 
 
@@ -666,7 +674,7 @@ def add_workstream_parser(sub):
 
 
 def add_read_parsers(commands):
-    """Register `list` and `inbox`; imported here to keep ws_cli.py under its line ceiling."""
+    """Register `list`, `inbox` and `say`; imported here to keep ws_cli.py under its line ceiling."""
     from delegate_lib.ws_cli_read import add_read_parsers as _register
 
     _register(commands)

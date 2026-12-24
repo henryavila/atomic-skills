@@ -1,10 +1,13 @@
-"""Read-only workstream commands: `workstream list` and `workstream inbox`."""
+"""Workstream read and operator speech-capture commands: `list`, `inbox`, `say`."""
 import json
+import os
 from pathlib import Path
 from typing import Any, Dict
 
+from delegate_lib.core import usage_error
 from delegate_lib.ws_batch import batch_value
 from delegate_lib.ws_cli import load_workstream, require_slug, resolve_workstream
+from delegate_lib.ws_inbox import capture_line, capture_message
 from delegate_lib.ws_items import fold_events
 from delegate_lib.ws_state import triaged_ids
 from delegate_lib.ws_store import (
@@ -147,6 +150,20 @@ def cmd_inbox(a):
     _print_inbox_text(messages, inbox_items)
 
 
+def cmd_say(a):
+    if not isinstance(a.text, str) or not a.text.strip():
+        # Executor choice: refuse empty or whitespace-only --text with exit 2.
+        usage_error("--text must not be empty")
+    slug = require_slug()
+    ws_id, home = resolve_workstream(slug, a.workstream)
+    session = a.session or os.environ.get("ATOMIC_SKILLS_SESSION") or None
+    message = capture_message(slug, ws_id, session, a.text, "cli")
+    if a.json:
+        print(json.dumps(message, ensure_ascii=False))
+        return
+    print(capture_line(slug, ws_id, Path(home), message["id"]))
+
+
 def add_read_parsers(commands):
     listed = commands.add_parser("list")
     listed.add_argument("--json", action="store_true")
@@ -157,3 +174,10 @@ def add_read_parsers(commands):
     inbox.add_argument("--json", action="store_true")
     inbox.add_argument("--all", action="store_true")
     inbox.set_defaults(f=cmd_inbox)
+
+    say = commands.add_parser("say")
+    say.add_argument("--text", required=True)
+    say.add_argument("--session")
+    say.add_argument("--workstream")
+    say.add_argument("--json", action="store_true")
+    say.set_defaults(f=cmd_say)
