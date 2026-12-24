@@ -354,7 +354,7 @@ Aceite final: teste de integração do laço operador ↔ orquestrador sem hook 
 
 ## Reviews
 
-- ground-truth: complete-with-findings | mode=ground-truth | fp=e499ab6e5506 | premises=38 | impacts=9 @ uncommitted (2026-12-24T17:34:35Z)
+- ground-truth: complete-with-findings | mode=ground-truth | fp=c52cee13c6ac | premises=48 | impacts=12 @ uncommitted (2026-12-24T19:18:38Z)
 
 ## Ground-truth review
 
@@ -362,63 +362,76 @@ Aceite final: teste de integração do laço operador ↔ orquestrador sem hook 
 **Codebase class:** populated
 **Scanned:** `skills/shared/delegate-assets/delegate_lib/ws_*.py` (17), `skills/core/{batch,delegate}.md`, `meta/catalog.yaml`, `scripts/{qa.sh,lib/validate-skills-core.js,generate-skill-docs.js}`, `src/{render.js,providers/skills-file-set.js,runtime-layers/workstream-hooks.js,global-instructions/{en,pt}.md}`, `tests/{delegate-runner-workstream-*,delegate-runner-python39,compatibility,skill-script-resolution,skill-byte-budget,install-uninstall-roundtrip,render,runtime-closure}.test.js`, `docs/design/delegate-workstream.md`, `qa/{ceilings,stacks}.tsv` → 40 files
 **Commit:** uncommitted
-**At:** 2026-12-24T17:34:35Z
+**At:** 2026-12-24T19:18:38Z
 
 ### A — Plan premises vs code
 
-| # | Premisse | Result | Evidence |
+| # | Premise | Result | Evidence |
 |---|---------|--------|----------|
-| 1 | L5: `docs/design/delegate-workstream.md` existe como design basis (1-209) | ok | `docs/design/delegate-workstream.md:1-209` (209 linhas) |
-| 2 | L6: base `ws_*.py`, `skills/core/batch.md` e `skills/core/delegate.md` existem | ok | `ls skills/shared/delegate-assets/delegate_lib/ws_*.py skills/core/batch.md skills/core/delegate.md` (17 `ws_*.py`) |
-| 3 | L13/L22/L208: store de eventos, commit só da pasta do workstream, lock, estados derivados | ok | `skills/shared/delegate-assets/delegate_lib/ws_store.py:1-7,140-149,152-185,187-225`; `ws_state.py:238-263,340-370` |
-| 4 | L22/L109: fatos de PR via `gh`, `DELEGATE_GH`, `read_pr_facts` | ok | `skills/shared/delegate-assets/delegate_lib/ws_pr.py:21-23,94-107` |
-| 5 | L13/L23/L144: ordem fixa do `next`, `action`/`parallel` com `actor`, entradas `operator` de decisão/`operator_task` sem `actor`, `approve_route`, `--json` | ok | `skills/shared/delegate-assets/delegate_lib/ws_next.py:192-194,237-250,291-304,339-357`; `ws_cli.py:496-510` |
-| 6 | L13/L24/L42/L199/L208: `decide`/`approve` exigem `--message` da inbox, sha256, `covers()`, `store_messages` | ok | `skills/shared/delegate-assets/delegate_lib/ws_cli.py:287-351`; `ws_approval.py:41-61` |
-| 7 | L13/L32/L45: `batch.md`/`delegate.md` trazem ritual da leva, tabela de comandos, linha fixa e `STATUS.md` | ok | `skills/core/batch.md:1-9`; `skills/core/delegate.md:303-357` |
-| 8 | L21/L34: parsers `init/add/card/triage/decide/approve/done/drop/status/next/advance/wait-ci/bind/hook/close/batch`; sem `list`/`inbox`/`say` | ok | `skills/shared/delegate-assets/delegate_lib/ws_cli.py:540-691`; `ws_batch_cli.py:186-212`; `grep -n 'add_parser("(list|inbox|say)"' ws_*.py` → 0 |
-| 9 | L25: `pipeline --workstream WS --item ID` preenche/recusa e checa `covers` | ok | `skills/shared/delegate-assets/delegate_lib/ws_pipeline.py:51-87,181-183` |
-| 10 | L26/L33/L49: hooks `SessionStart`/`UserPromptSubmit`/`Stop`, opt-in só Claude Code, prompt em `inbox.jsonl` sob `flock`, linha de captura | ok | `skills/shared/delegate-assets/delegate_lib/ws_hooks.py:39-41,130-148,228-248`; `bin/cli.js:39,49`; `src/runtime-layers/workstream-hooks.js:1-16`; `skills/core/delegate.md:343` |
-| 11 | L27: `ws_batch`/`ws_batch_cli` checam veredito, processos, PR do pacote, eventos ilegíveis e budget | ok | `skills/shared/delegate-assets/delegate_lib/ws_batch.py:68-75,122-126,139-174,274-289`; `ws_batch_cli.py:186-212` |
-| 12 | L28/L32: `skills/core/` tem `delegate.md` e `batch.md`; não existe `workstream.md` | ok | `ls skills/core/` |
-| 13 | L35/L106: `status --json` só expõe ids sem triagem; texto fica no `inbox.jsonl` local | ok | `skills/shared/delegate-assets/delegate_lib/ws_cli.py:475-482`; `ws_state.py:394-398`; `ws_store.py:86-87` |
-| 14 | L36: `policy` só no `init` (`store_messages` fixo `false`); sem `policy set` nem `item_changed` | ok | `skills/shared/delegate-assets/delegate_lib/ws_cli.py:110-111,542-553`; `grep -n 'item_changed' ws_*.py` → 0 |
-| 15 | L37: `init` exige worktree casa existente e do mesmo repo (`_resolve_home`) | ok | `skills/shared/delegate-assets/delegate_lib/ws_cli.py:77-93` (89-90) |
-| 16 | L41/L49 (P1): só o runner escreve eventos | ok | `skills/shared/delegate-assets/delegate_lib/ws_store.py:1-7` |
-| 17 | L44/L49 (P4): hooks são opt-in documentados em `delegate.md:343` | ok | `skills/core/delegate.md:343`; `bin/cli.js:39,49` |
-| 18 | L46/L49 (P6): recusas saem com exit 2 (`usage_error`); `close` decide sob lock; `--force` só em `batch close` | ok | `skills/shared/delegate-assets/delegate_lib/core.py:253-255`; `ws_cli.py:59-74,382-408`; `ws_batch_cli.py:134-172,206-209` |
-| 19 | L47/L49 (P7): memória do repo exige skill bodies EN-only | ok | `.ai/memory/decisao-skills-en-only.md:8-9` |
-| 20 | L47: `CLAUDE.md` documenta `{{BASH_TOOL}}`, `{{ASSETS_PATH}}` e `{{ARG_VAR}}` | false | `CLAUDE.md:15-17` lista ferramentas e `{{ARG_VAR}}`, sem `{{ASSETS_PATH}}`; `{{ASSETS_PATH}}` vem de `src/render.js:30-52` — corrigido no plano (L47) |
-| 21 | L49: `AGENTS.md:11-19` cobre as variáveis de template de P7 incluindo `{{ARG_VAR}}` | false | `AGENTS.md:15-17` (ferramentas), `AGENTS.md:19-20` (Argument Handling, `{{ARG_VAR}}` na L20) — faixa corrigida para `AGENTS.md:11-20` (L49) |
-| 22 | L73: bindings de sessão, lock entre sessões, item `inbox` na fila de triagem | ok | `skills/shared/delegate-assets/delegate_lib/ws_hooks.py:55-81`; `ws_store.py:152-185`; `ws_cli.py:140-160`; `ws_next.py:42-60` |
-| 23 | L96: `registry_root`/`home.json`/`read_binding`/`ATOMIC_SKILLS_*`, `batch_value(..., refresh=False)`, `workstream_closed` | ok | `skills/shared/delegate-assets/delegate_lib/ws_store.py:30-59`; `ws_hooks.py:55-81`; `ws_batch.py:274-289`; `ws_cli.py:39-41` |
-| 24 | L99: helpers `sessions_dir`, `session_file`, `read_binding`, `write_binding` existem em `ws_hooks.py:55-81` | ok | `skills/shared/delegate-assets/delegate_lib/ws_hooks.py:55-81` |
-| 25 | L103: `untriaged_messages` e `_inbox_state` com `triaged`/`untriaged` | ok | `skills/shared/delegate-assets/delegate_lib/ws_state.py:290-291,394-398` |
-| 26 | L119: `capture_message` existe em `ws_hooks.py:130-148` com append sob `flock` | ok | `skills/shared/delegate-assets/delegate_lib/ws_hooks.py:130-148` |
-| 27 | L121-123: `resolve_workstream` em `decide`/`approve`, formato da linha do hook, `store_messages` default `false`, texto só com `true` | ok | `skills/shared/delegate-assets/delegate_lib/ws_cli.py:59-74,287-326,309-311,344-346`; `ws_hooks.py:162-167` |
-| 28 | L128: testes existentes usam fixture `workstream_created` com `store_messages: true`; `init` fixa `false`; inbox em `$ATOMIC_SKILLS_HOME/delegate/workstreams/...` | ok | `tests/delegate-runner-workstream-approve.test.js:203-220`; `tests/delegate-runner-workstream-next.test.js:687-702`; `skills/shared/delegate-assets/delegate_lib/ws_cli.py:110-111`; `config.py:6`; `ws_store.py:30-35,62-64` |
-| 29 | L141: `validate-skills` cruza `iron_law` do catálogo com a linha sob `## Iron Law` do corpo | ok | `scripts/lib/validate-skills-core.js:453-468` |
-| 30 | L143: `bind` exige sessão e workstream aberto; `--workstream` não depende de binding | ok | `skills/shared/delegate-assets/delegate_lib/ws_hooks.py:297-309`; `ws_cli.py:59-74` |
-| 31 | L144: `status`/`next` expõem `state_file`, `can_close`, `reasons`, `spent`/budget da leva | ok | `skills/shared/delegate-assets/delegate_lib/ws_batch.py:200-215,225-238`; `ws_cli.py:483-485,502-504` |
-| 32 | L153: schema do catálogo aceita os campos listados; `one_liner`/`emoji`/`version_added` obrigatórios v0.2, formato X.Y.Z, IDEs/related conhecidos; `package.json` 2.8.2; `status`/`next` leem `gh`; teste de render cobre as quatro IDEs | ok | `scripts/lib/validate-skills-core.js:39,92-108,197-227`; `meta/catalog.yaml:56-71`; `package.json:3`; `skills/shared/delegate-assets/delegate_lib/ws_cli.py:453-510`; `tests/render.test.js:109-127` |
-| 33 | L154: `src/global-instructions/en.md:6` e `pt.md:6` já citam `workstream approve` e a recusa do runner | ok | `src/global-instructions/en.md:6`; `src/global-instructions/pt.md:6` |
-| 34 | L155: `npm run generate-docs`/`check-docs` existem; `install-uninstall-roundtrip` e `skill-byte-budget` existem; BUDGETS tem lista explícita (47-60) | ok | `package.json:33-34`; `scripts/generate-skill-docs.js:1-9`; `tests/skill-byte-budget.test.js:47-60`; `tests/install-uninstall-roundtrip.test.js:161-184` |
-| 35 | L166: eventos/commits só na pasta do workstream | ok | `skills/shared/delegate-assets/delegate_lib/ws_store.py:140-149,187-225` |
-| 36 | L168: `CHANGELOG.md` tem `## [Unreleased]` na L8 e existe `.ai/memory/` | ok | `CHANGELOG.md:8`; `ls .ai/memory/` |
-| 37 | L232: gates listados em `package.json:22-36` e `scripts/qa.sh:1-80` | ok | `package.json:22-36`; `scripts/qa.sh:1-80` |
-| 38 | L203/L208: `batch`/`close` decidem sob lock e o append da inbox usa `flock` | ok | `skills/shared/delegate-assets/delegate_lib/ws_batch_cli.py:107,161`; `ws_hooks.py:141-147`; `ws_store.py:152-185`; `ws_cli.py:382-408` |
+| 1 | L5: `docs/design/delegate-workstream.md` exists as design basis (209 lines) | ok | `docs/design/delegate-workstream.md:1-209` |
+| 2 | L6: `ws_*.py` (17), `skills/core/batch.md` and `skills/core/delegate.md` exist | ok | `ls skills/shared/delegate-assets/delegate_lib/ws_*.py skills/core/batch.md skills/core/delegate.md` |
+| 3 | L14/L24: event store, commit only workstream folder, lock, derived states | ok | `ws_store.py:1-7,140-149,152-185,187-225`; `ws_state.py:238-263,340-370` |
+| 4 | L14/L25: `next` operator entries have no `actor`; `action` can be `actor: "operator"`; `parallel` is agent-only; `outside` exists | ok | `ws_next.py:192-194,205-250,291-330,339-357`; `ws_cli.py:496-510` |
+| 5 | L14/L26: `decide`/`approve` need inbox message + sha256; `covers()`; event shapes; `triaged_ids` exists and reuse is not refused today | ok | `ws_cli.py:287-351`; `ws_approval.py:41-61`; `ws_state.py:38-46` |
+| 6 | L14/L30: `skills/core` has `batch.md` and `delegate.md`, no operator `workstream.md` | ok | `ls skills/core/` |
+| 7 | L22/L35: CLI parsers cover init/add/card/triage/decide/approve/done/drop/status/next/advance/wait-ci/bind/hook/close/batch; no `list`/`inbox`/`say`/`add --next` | ok | `ws_cli.py:59-74,131-161,540-691`; `ws_batch_cli.py:186-212`; `grep -n 'add_parser("(list|inbox|say)"' ws_*.py` → 0 |
+| 8 | L23: registry `home.json` stores only `home` and `created`; no branch; duplicate home/branch allowed | ok | `ws_store.py:30-59`; `ws_cli.py:96-114` |
+| 9 | L24/L28: PR facts via `gh`/`DELEGATE_GH`; inbox local at `$ATOMIC_SKILLS_HOME/delegate/workstreams/...` | ok | `ws_pr.py:21-23,72-92,94-107`; `ws_store.py:30-35,62-64,86-87`; `config.py:6` |
+| 10 | L26: `approve` nests `message: {id, sha256}`; `decide` has top-level `message` + `message_sha256`; `store_messages` default false | ok | `ws_cli.py:303-311,337-346,110-111`; `tests/delegate-runner-workstream-approve.test.js:181-220` |
+| 11 | L27: `pipeline --workstream WS --item ID` fills/refuses and checks `covers` | ok | `ws_pipeline.py:51-87,181-183` |
+| 12 | L28/L35: hooks `SessionStart`/`UserPromptSubmit`/`Stop`, opt-in Claude Code, inbox under `flock`, capture line | ok | `ws_hooks.py:39-41,55-81,130-167,228-248`; `bin/cli.js:39,49`; `skills/core/delegate.md:343` |
+| 13 | L29: `batch open/usage/close` check verdict/process/PR/unreadable/budget; `batch.md:37` says orchestrator runs `workstream approve`; `CLOSE_MESSAGE` only in `batch close` and `Stop` hook | ok | `ws_batch.py:68-75,139-174,274-289`; `ws_batch_cli.py:53-64,102-114,154-172`; `ws_batch_hook.py:84-95`; `skills/core/batch.md:1-9,37` |
+| 14 | L31/L236: `package.json:3` is `2.9.0` (release `95e716ef`); next minor `2.10.0`; `CHANGELOG.md:10` records 2.9.0 | ok | `package.json:3`; `CHANGELOG.md:10`; `git show --stat 95e716ef` |
+| 15 | L36: decision/approve use hook capture; no `say`; no reuse refusal | ok | `ws_cli.py:287-351`; `ws_hooks.py:241-245`; `skills/core/delegate.md:343` |
+| 16 | L37: no `list`; registry lacks branch; session/env binding mutable | ok | `ws_cli.py:59-74`; `ws_store.py:54-59`; `ws_hooks.py:55-81` |
+| 17 | L38: message text stays in local `inbox.jsonl`; `status --json` items include item `text`; status/next text omit item `text` | ok | `ws_cli.py:464-478`; `ws_store.py:86-87`; `ws_items.py:46-50,221-236`; `ws_render.py:70-83,101-133` |
+| 18 | L39: `policy` only at `init` (`store_messages` fixed false); no `policy set`; no `item_changed` | ok | `ws_cli.py:110-111,542-553`; `grep -n 'item_changed' ws_*.py` → 0 |
+| 19 | L40: `init` requires existing home worktree in this repo; registry stores only home/created | ok | `ws_cli.py:77-93`; `ws_store.py:54-59` |
+| 20 | L53 (P2): `decide`/`approve` message binding and event hashing; honest CLI limitation is a design statement (no source claim beyond current code) | ok | `ws_cli.py:287-351`; `ws_state.py:38-46` |
+| 21 | L53 (P7): repo memory requires EN-only skill bodies; `CLAUDE.md` lists tool variables and `{{ARG_VAR}}`; `{{ASSETS_PATH}}` comes from renderer | ok | `.ai/memory/decisao-skills-en-only.md:8-9`; `AGENTS.md:11-20`; `CLAUDE.md:15-17`; `src/render.js:30-52` |
+| 22 | L59: hook installation/registration lives in `src/runtime-layers/workstream-hooks.js` and installer (out of MVP) | ok | `src/runtime-layers/workstream-hooks.js:1-16`; `bin/cli.js:39,49` |
+| 23 | L90: `status`/`next` expose `state_file`, `can_close`, `reasons`, `spent`/budget | ok | `ws_batch.py:200-215,225-238`; `ws_cli.py:483-485,502-504` |
+| 24 | L111: decide/approve message privacy shapes; `store_messages:false` default; `inbox` prints message text local only | ok | `ws_cli.py:303-311,337-346`; `ws_cli.py:110-111`; `ws_store.py:86-87` |
+| 25 | L112: `add inbox --text` commits item text in `item_created`; `status --json` returns it; text output/hook does not print it | ok | `ws_items.py:46-50,221-236`; `ws_cli.py:153-156,464-478`; `ws_render.py:70-83,101-133` |
+| 26 | L126: design doc is older than code and cites `item_changed`, `--allow-public`, type `check`, absent now | ok | `docs/design/delegate-workstream.md:46-48,68,147`; `ws_items.py:15-51`; `ws_cli.py:106-112` |
+| 27 | L138: `write_registry`/`read_registry` currently store home/created; init reads home and writes registry | ok | `ws_store.py:42-59`; `ws_cli.py:96-114` |
+| 28 | L140: `resolve_workstream` currently resolves explicit/env or single open; ignores session binding | ok | `ws_cli.py:44-74` |
+| 29 | L141: binding helpers `sessions_dir`/`session_file`/`read_binding`/`write_binding` live in `ws_hooks.py`; `ws_limits.py` imports `read_binding` lazily | ok | `ws_hooks.py:55-81`; `ws_limits.py:132-143` |
+| 30 | L144: `registry_root`, `read_registry`, `read_events` support local reading; missing registry/dir behavior | ok | `ws_store.py:30-59,140-149` |
+| 31 | L145: `_is_closed` uses `workstream_closed`; `batch_value(..., refresh=False)` gives local/cache PR facts; list can derive `open`/`can_close` | ok | `ws_cli.py:39-41`; `ws_batch.py:200-215,274-289` |
+| 32 | L150: `untriaged_messages`/`_inbox_state` define untriaged/triaged | ok | `ws_state.py:290-291,394-398` |
+| 33 | L158: `_gh_list` catches `OSError`/non-zero exit and returns `None`, so missing/failing `DELEGATE_GH` is not proof of no call | ok | `ws_pr.py:72-92` |
+| 34 | L159: `ws_cli.py` has 691 lines; `qa/ceilings.tsv:5` sets file-lines 800; lazy parser import pattern exists in `ws_cli.py:640-645` | ok | `wc -l skills/shared/delegate-assets/delegate_lib/ws_cli.py` → 691; `qa/ceilings.tsv:5`; `ws_cli.py:640-645` |
+| 35 | L169: `ws_hooks.py` owns `capture_message`/`untriaged_line`/`prompt_output` capture line under `flock`; `ws_hooks.py` imports `ws_cli` at top | ok | `ws_hooks.py:31,130-167` |
+| 36 | L173: say/inbox local folder is outside repo; init fixes `store_messages:false`; inbox path under registry; no repo write for say (output file local) | ok | `ws_store.py:30-35,62-64,86-87`; `ws_cli.py:110-111` |
+| 37 | L176: `add` parser exists at `ws_cli.py:555-579`; `_add_item` stamps open batch at lines 153-156 | ok | `ws_cli.py:555-579,153-156` |
+| 38 | L177: `members` excludes outside items; `carried_items` carries outside open items; `_adopted`/`batch open` adopts carried + `--item`; `next` scope has outside | ok | `ws_batch.py:78-80,139-174,177-197`; `ws_batch_cli.py:67-77,102-114`; `ws_next.py:339-357` |
+| 39 | L179: `cmd_decide`/`cmd_approve` accept any existing inbox message; `triaged_ids(events)` available for single-use check | ok | `ws_cli.py:287-351`; `ws_state.py:38-46` |
+| 40 | L180: current event shapes `decided` top-level message/message_sha256 vs `approved` nested `message: {id, sha256}` | ok | `ws_cli.py:303-311,337-346`; `tests/delegate-runner-workstream-approve.test.js:181-220` |
+| 41 | L187: tests use `store_messages:true` fixtures for `true` cases; `init` fixes false | ok | `tests/delegate-runner-workstream-approve.test.js:203-220`; `tests/delegate-runner-workstream-next.test.js:686-702`; `ws_cli.py:110-111` |
+| 42 | L201: `validate-skills` matches catalog `iron_law` to body under `## Iron Law` | ok | `scripts/lib/validate-skills-core.js:453-468` |
+| 43 | L213: catalog schema v0.2 requires one_liner/emoji/version_added, X.Y.Z, known IDEs/related; version 2.9.0 in package.json; status/next read `gh`; render test covers four IDEs | ok | `scripts/lib/validate-skills-core.js:39,92-108,197-227`; `meta/catalog.yaml:56-71`; `package.json:3`; `ws_cli.py:453-510`; `tests/render.test.js:109-127` |
+| 44 | L214: global instructions already mention `workstream approve` and runner refusal | ok | `src/global-instructions/en.md:6`; `src/global-instructions/pt.md:6` |
+| 45 | L215: generate-docs/check-docs/test commands and roundtrip/byte-budget tests exist; BUDGETS explicit list | ok | `package.json:33-34`; `scripts/generate-skill-docs.js:1-9`; `tests/skill-byte-budget.test.js:47-60`; `tests/install-uninstall-roundtrip.test.js:161-184` |
+| 46 | L228-L235: `batch` refuses closed workstream; `workstream close` refuses while any item open and checks untriaged/loose ends; batch close prints fixed line; next after closed batch has no `outside` | ok | `ws_batch_cli.py:53-64,102-114,154-172`; `ws_cli.py:382-408,390-406`; `ws_next.py:348-356` |
+| 47 | L239: events/commits touch only workstream folder; tests can isolate `ATOMIC_SKILLS_HOME` | ok | `ws_store.py:140-149,187-225,30-35,62-64` |
+| 48 | L279/L345: workstream lock/flock exist; gates listed in `package.json:22-36` and `scripts/qa.sh:1-80` | ok | `ws_store.py:152-185,228-245`; `ws_hooks.py:141-147`; `ws_batch_cli.py:107,161`; `package.json:22-36`; `scripts/qa.sh:1-80` |
 
 ### B — Code present, plan silent (impact candidates)
 
 | # | Finding | Location | Impact | Disposition |
 |---|---------|----------|--------|-------------|
-| 1 | `ws_limits.py` importa `read_binding` de `ws_hooks` de forma lazy dentro de `session_workstream`, chamado por `refuse_outside_workstream` (`pipeline`/`run` explícitos); mover os helpers de binding quebra esse import se ele não for atualizado ou reexportado | `skills/shared/delegate-assets/delegate_lib/ws_limits.py:132-143` (`local_run.py:43,386`; `ws_pipeline.py:19,208`) | direct | task — dobrado em F1/T-001 |
-| 2 | `untriaged_line`/`prompt_output` formatam a linha de captura e `ws_hooks.py` importa `ws_cli` no topo; `say` precisa da mesma linha sem ciclo de import | `skills/shared/delegate-assets/delegate_lib/ws_hooks.py:31,151-167` | direct | task — dobrado em F2/T-001 |
-| 3 | Teto Python de `qa/ceilings.tsv` sobre `skills/shared` (`file-lines` 800 com `ws_cli.py` já em 691 linhas, `complexity` 15, `function-lines` 80, `params` 5, `duplication` 0, `uncovered-pct` 20); adicionar três subcomandos em `ws_cli.py` pode estourar o teto, e `qa.sh fast` roda em "Gates de verificação" e na Leva 2, não nos Exit gates de F1/F2 | `qa/ceilings.tsv:3-10`; `qa/stacks.tsv:3`; `skills/shared/delegate-assets/delegate_lib/ws_cli.py` (691 linhas); `scripts/qa.sh:326-333,573-578` | direct | gate — `scripts/qa.sh fast` em L229/L239 e F4 |
-| 4 | Guarda de Python 3.9 varre todos os `.py` de `skills/shared/delegate-assets` e recusa anotação `X \| Y` em tempo de execução; módulos novos e edições precisam passar | `tests/delegate-runner-python39.test.js:9-66`; `package.json:24` | indirect | gate — `npm run test:delegate` nos Exit gates F1/F2 |
-| 5 | Lints varrem todos os `skills/**/*.md`: nomes literais de ferramenta (`Bash`, `Read tool`, ...), `node scripts/`/`npm run validate-skills` sem prefixo e referências `{{ASSETS_PATH}}` não resolvidas por IDE/escopo | `tests/compatibility.test.js:12-100`; `tests/skill-script-resolution.test.js:30-37,84-98`; `tests/runtime-closure.test.js:270-290` | indirect | gate — P7 e `npm test`/Exit gate F3 |
-| 6 | O instalador enumera skills pelo catálogo e copia `skills/shared` recursivamente; `workstream.md` e módulo novo em `delegate_lib` entram sem editar lista do instalador, cobertos por closure/roundtrip | `src/providers/skills-file-set.js:78-98,100-125`; `tests/runtime-closure.test.js:270-290`; `tests/install-uninstall-roundtrip.test.js:161-184` | indirect | accepted — nenhuma mudança de instalador; `npm test` cobre |
-| 7 | O design basis é mais antigo que o código e cita `item_changed`, `--allow-public` e tipo `check`, ausentes no código atual; F0/T-002 edita esse doc | `docs/design/delegate-workstream.md:46-48,68,147`; `skills/shared/delegate-assets/delegate_lib/ws_items.py:15-51`; `ws_cli.py:106-112` | indirect | alignment note — dobrado em F0/T-002 |
-| 8 | Testes/fixtures de hook fixam a linha `captured as`/ids e o caminho de binding em `delegate/workstreams/sessions`; `ws_batch_hook.py` hardcoda o mesmo diretório para `notices.json`; `source: "hook"` é aditivo e fixtures sem `source` seguem válidas | `tests/delegate-runner-workstream-hooks.test.js:118-120,135-142`; `skills/shared/delegate-assets/delegate_lib/ws_batch_hook.py:32-34`; `tests/delegate-runner-workstream-approve.test.js:211-213`; `tests/delegate-runner-workstream-next.test.js:694-696` | indirect | gate — suítes hook/approve/next no Exit gate F2 |
-| 9 | `untriaged_messages`/`triaged_ids` e o estado `_inbox_state` são consumidos por `status`, `close`, `Stop` hook e `batch close`; `inbox --all` precisa ler sem alterar essa semântica | `skills/shared/delegate-assets/delegate_lib/ws_state.py:290-291,394-417`; `ws_cli.py:397,441,480`; `ws_hooks.py:165,216`; `ws_batch_cli.py:148-149` | indirect | gate — testes de leitura pura em F1/T-003 e `npm test` |
+| 1 | `ws_limits.py` imports `read_binding` lazily from `ws_hooks` in `session_workstream` (`refuse_outside_workstream` for explicit pipeline/run); moving session helpers breaks it unless updated | `ws_limits.py:132-143` (`local_run.py:43,386`; `ws_pipeline.py:19,208`) | direct | task — F1/T-001 updates lazy import to `ws_session.py` |
+| 2 | `untriaged_line`/`prompt_output` format the capture line and `ws_hooks.py` imports `ws_cli` at top; `say` needs the same line without a cycle | `ws_hooks.py:31,130-167` | direct | task — F2/T-001 moves shared helpers to `ws_inbox.py` |
+| 3 | Python file-lines ceiling 800 with `ws_cli.py` at 691; adding list/inbox/say there risks the ceiling and `qa.sh fast` was only in general/Leva 2 gates | `qa/ceilings.tsv:3-10`; `qa/stacks.tsv:3`; `ws_cli.py` (691 lines); `scripts/qa.sh:326-333,573-578` | direct | task/gate — F1/T-005 moves handlers to `ws_cli_read.py`; `qa.sh fast` in F1/F2/Leva 1 |
+| 4 | `ws_batch.py` membership/carrying (`_add_item` stamps open batch; `carried_items` carries outside items) interacts with `--next` backlog behavior | `ws_batch.py:78-82,139-197`; `ws_cli.py:153-156` | direct | task — F2/T-003 adds `--next`; F4/T-001 tests outside/adoption |
+| 5 | `_refuse_closed` blocks batch commands on a closed workstream; `cmd_close` requires all items closed/untriaged/loose ends resolved — plan's test order must obey this | `ws_batch_cli.py:53-64,102-114`; `ws_cli.py:382-408` | direct | task — F4/T-001 reordered (Leva 1 close → Leva 2 open/adopt → Leva 2 close → workstream close) |
+| 6 | Python 3.9 guard scans all `.py` under `skills/shared/delegate-assets` and rejects runtime `X \| Y` annotations; new modules/edits must pass | `tests/delegate-runner-python39.test.js:9-66`; `package.json:24` | indirect | gate — `npm run test:delegate` in F1/F2 exit gates |
+| 7 | Lints scan all `skills/**/*.md` for literal tool names, bare `node scripts/`/`npm run validate-skills`, unresolved `{{ASSETS_PATH}}` references | `tests/compatibility.test.js:12-100`; `tests/skill-script-resolution.test.js:30-37,84-98`; `tests/runtime-closure.test.js:270-290` | indirect | gate — P7 and `npm test`/F3 exit gate |
+| 8 | Installer enumerates skills from catalog and copies `skills/shared` recursively; `workstream.md` and new `delegate_lib` modules enter without installer list edits, covered by closure/roundtrip | `src/providers/skills-file-set.js:78-98,100-125`; `tests/runtime-closure.test.js:270-290`; `tests/install-uninstall-roundtrip.test.js:161-184` | indirect | accepted — no installer change; `npm test` covers |
+| 9 | Design basis is older than code and cites `item_changed`, `--allow-public`, type `check`, absent now; F0/T-002 edits it | `docs/design/delegate-workstream.md:46-48,68,147`; `ws_items.py:15-51`; `ws_cli.py:106-112` | indirect | alignment note — F0/T-002 |
+| 10 | Hook tests/fixtures pin the capture line/ids and session path; `ws_batch_hook.py` hardcodes notices path; `source: "hook"` is additive and legacy fixtures without source stay valid | `tests/delegate-runner-workstream-hooks.test.js:118-120,135-142`; `ws_batch_hook.py:32-34`; `tests/delegate-runner-workstream-approve.test.js:211-213`; `tests/delegate-runner-workstream-next.test.js:694-696` | indirect | gate — hook/approve/next suites in F2 exit gate |
+| 11 | `untriaged_messages`/`triaged_ids`/`_inbox_state` are consumed by `status`, `close`, `Stop` hook and `batch close`; single-use refusal and `inbox --all` must not alter that semantics | `ws_state.py:38-46,290-291,394-417`; `ws_cli.py:397,441,480`; `ws_hooks.py:165,216`; `ws_batch_cli.py:148-149` | indirect | gate — F1/T-003/F2/T-004 tests and `npm test` |
+| 12 | Hooks/session binding currently auto-bind a single open workstream (`resolve_target`/`write_binding`) and `ws_session.py` move touches `ws_hooks.py`/`ws_batch_hook.py`; fixed resolver must not rely on mutable session binding | `ws_hooks.py:55-110,297-309`; `ws_batch_hook.py:32-34` | direct | task — F1/T-001 read-only fixed resolution; session helpers kept only for legacy hooks/pipeline; tests cover |
 
-**Counts:** premises=38 (missing=0, false=2); impacts=9 (direct=3, indirect=6)
+**Counts:** premises=48 (missing=0, false=0); impacts=12 (direct=6, indirect=6)
