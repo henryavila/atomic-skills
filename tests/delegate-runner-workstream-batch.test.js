@@ -161,9 +161,9 @@ describe('delegate.py workstream batch (leva)', () => {
     return run.done;
   }
 
-  function init(id) {
+  function init(id, home = repoDir) {
     return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass',
-      '--home', repoDir, '--integration-ref', 'main']);
+      '--home', home, '--integration-ref', 'main']);
   }
 
   function addCard(id) {
@@ -428,8 +428,12 @@ describe('delegate.py workstream batch (leva)', () => {
   });
 
   it('SessionStart of an unbound session with several workstreams still names each batch', () => {
-    init('WS1');
-    init('WS2');
+    const wt1 = join(root, 'wt1');
+    const wt2 = join(root, 'wt2');
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/ws1', wt1);
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/ws2', wt2);
+    init('WS1', wt1);
+    init('WS2', wt2);
     ok(['batch', 'open', '7', '--state', '/state/WS1.md', '--weekly-pct', '1',
       '--workstream', 'WS1']);
     const out = sessionStart('fresh-after-clear', 'clear');

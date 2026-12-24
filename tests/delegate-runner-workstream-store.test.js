@@ -83,8 +83,8 @@ describe('delegate.py workstream store', () => {
     };
   }
 
-  function writeRawEvent(id, name, payload) {
-    writeFileSync(join(eventsDir(id), name),
+  function writeRawEvent(id, name, payload, home = repoDir) {
+    writeFileSync(join(eventsDir(id, home), name),
       typeof payload === 'string' ? payload : JSON.stringify(payload));
   }
 
@@ -165,7 +165,10 @@ describe('delegate.py workstream store', () => {
     assert.equal(badParallel.status, 2);
     assert.equal(badParallel.stderr.trim().split('\n').length, 1);
 
-    const relative = ws(['init', 'WSR', '--goal', 'g', '--done-when', 'd', '--home', '.']);
+    const wtRel = join(root, 'wt-rel');
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/rel', wtRel);
+    const relative = ws(['init', 'WSR', '--goal', 'g', '--done-when', 'd', '--home', '.'],
+      {}, wtRel);
     assert.equal(relative.status, 0, relative.stderr);
 
     const otherRepo = join(root, 'other-repo');
@@ -400,9 +403,14 @@ describe('delegate.py workstream store', () => {
   });
 
   it('add picks the workstream from the flag, the environment, or the only open one', () => {
-    assert.equal(ws(initArgs()).status, 0);
+    const wt1 = join(root, 'wt1');
+    const wt2 = join(root, 'wt2');
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/ws1', wt1);
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/ws2', wt2);
+    assert.equal(ws(['init', 'WS1', '--goal', 'ship it', '--done-when', 'tests pass',
+      '--home', wt1]).status, 0);
     assert.equal(ws(['init', 'WS2', '--goal', 'g2', '--done-when', 'd2',
-      '--home', repoDir]).status, 0);
+      '--home', wt2]).status, 0);
 
     const ambiguous = ws(['add', 'inbox', '--id', 'A1', '--title', 't', '--text', 'x']);
     assert.equal(ambiguous.status, 2);
@@ -427,11 +435,11 @@ describe('delegate.py workstream store', () => {
     writeRawEvent('WS1', '20990101T000000000003Z-00000003.json', {
       id: '00000003', at: '2026-01-01T00:00:00+00:00', machine: 'm', session: null,
       type: 'workstream_closed', data: {},
-    });
+    }, wt1);
     writeRawEvent('WS2', '20990101T000000000004Z-00000004.json', {
       id: '00000004', at: '2026-01-01T00:00:00+00:00', machine: 'm', session: null,
       type: 'workstream_closed', data: {},
-    });
+    }, wt2);
     const closed = ws(['add', 'inbox', '--id', 'A5', '--title', 't', '--text', 'x']);
     assert.equal(closed.status, 2);
     assert.match(closed.stderr, /no open workstream/);

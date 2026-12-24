@@ -81,6 +81,7 @@ describe('delegate.py workstream pull request facts, next and advance', () => {
   let atomicHome;
   let emptyHome;
   let repoDir;
+  let homes;
   let ghPath;
   let ghLog;
   let baseEnv;
@@ -90,6 +91,7 @@ describe('delegate.py workstream pull request facts, next and advance', () => {
     atomicHome = join(root, 'atomic-home');
     emptyHome = join(root, 'empty-home');
     repoDir = join(root, 'repo');
+    homes = new Map();
     mkdirSync(atomicHome, { recursive: true });
     mkdirSync(emptyHome, { recursive: true });
     mkdirSync(repoDir, { recursive: true });
@@ -134,7 +136,7 @@ describe('delegate.py workstream pull request facts, next and advance', () => {
   }
 
   function wsFolder(id) {
-    return join(repoDir, '.atomic-skills', 'workstreams', id);
+    return join(homes.get(id) || repoDir, '.atomic-skills', 'workstreams', id);
   }
 
   function eventsDir(id) {
@@ -165,8 +167,14 @@ describe('delegate.py workstream pull request facts, next and advance', () => {
   }
 
   function init(id, extra = []) {
+    let home = repoDir;
+    if (id !== 'WS') {
+      home = join(root, `ws-home-${id}`);
+      git(repoDir, 'worktree', 'add', '-q', '-b', `ws-branch/${id}`, home);
+    }
+    homes.set(id, home);
     return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass',
-      '--home', repoDir, '--integration-ref', 'main', ...extra]);
+      '--home', home, '--integration-ref', 'main', ...extra]);
   }
 
   function addCard(wsId, id) {
