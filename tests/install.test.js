@@ -90,7 +90,7 @@ describe('installSkills', () => {
     assert.ok(content.startsWith('---\n'));
     assert.ok(content.includes("description: '"));
     assert.ok(!content.includes('name: fix')); // commands don't have name field
-    assert.strictEqual(result.files.length, 157); // single IDE: core + shared assets + auto-update
+    assert.strictEqual(result.files.length, 140); // single IDE: core + shared assets + auto-update
   });
 
   it('creates markdown files for antigravity skills under .agent/skills', () => {
@@ -211,7 +211,7 @@ describe('installSkills', () => {
 
     assert.ok(existsSync(join(tempDir, '.claude/commands/atomic-skills/init-memory.md')));
     assert.ok(existsSync(join(tempDir, '.claude/atomic-skills/_assets/connect.md')));
-    assert.strictEqual(result.files.length, 157); // core + shared assets + auto-update hook
+    assert.strictEqual(result.files.length, 140); // core + shared assets + auto-update hook
     assert.ok(result.files.some((f) => f.source === 'core/init-memory'));
     assert.ok(result.files.some((f) => f.source === '_assets/memory-assets/connect.md'));
   });
@@ -278,7 +278,7 @@ describe('installSkills', () => {
 
     assert.ok(existsSync(join(tempDir, '.claude/commands/atomic-skills/fix.md')));
     assert.ok(existsSync(join(tempDir, '.agent/skills/atomic-skills-fix/SKILL.md')));
-    assert.strictEqual(result.files.length, 313); // 2 IDEs + shared assets; antigravity has no namespace-root SKILL.md
+    assert.strictEqual(result.files.length, 279); // 2 IDEs + shared assets; antigravity has no namespace-root SKILL.md
   });
 
   it('injects PT communication directive when language=pt; skill body remains EN', () => {
@@ -354,7 +354,7 @@ describe('installSkills', () => {
       scope: 'user',
     });
 
-    assert.strictEqual(result.files.length, 157);
+    assert.strictEqual(result.files.length, 140);
     assert.ok(existsSync(join(tempDir, '.claude/commands/atomic-skills/init-memory.md')));
   });
 
@@ -377,9 +377,9 @@ describe('installSkills', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'install-assets-'));
     const skillsDir = join(tmp, 'skills');
     const metaDir = join(tmp, 'meta');
-    mkdirSync(join(skillsDir, 'shared', 'codex-bridge-assets'), { recursive: true });
+    mkdirSync(join(skillsDir, 'shared', 'sample-assets'), { recursive: true });
     mkdirSync(metaDir, { recursive: true });
-    writeFileSync(join(skillsDir, 'shared', 'codex-bridge-assets', 'sample.md'),
+    writeFileSync(join(skillsDir, 'shared', 'sample-assets', 'sample.md'),
       'asset content path={{ASSETS_PATH}}');
     writeFileSync(join(metaDir, 'catalog.yaml'), 'core: {}\n');
 
@@ -476,32 +476,20 @@ describe('installSkills', () => {
       assert.equal(files.includes(gone), false, `${gone} must not be installed`);
     }
     assert.equal(existsSync(pjoin(assetsDir, 'hooks')), false, 'project hooks must not be installed');
-    // F2: nested provider leaves must install (recursive walk, not one-level only)
-    assert.ok(files.includes('providers'), 'must include providers/ dir for cross-model leaves');
+    // Nested asset dirs must install (recursive walk, not one-level only).
+    assert.ok(files.includes('delegate_lib'), 'must include the delegate_lib/ dir');
     assert.ok(
-      existsSync(pjoin(assetsDir, 'providers', 'codex', 'invocation-canonical.txt')),
-      'providers/codex/invocation-canonical.txt must be installed',
+      existsSync(pjoin(assetsDir, 'delegate_lib', 'review_walk.py')),
+      'delegate_lib/review_walk.py must be installed',
     );
-    assert.ok(
-      existsSync(pjoin(assetsDir, 'providers', 'codex', 'preflight-checks.txt')),
-      'providers/codex/preflight-checks.txt must be installed',
-    );
-    assert.ok(
-      existsSync(pjoin(assetsDir, 'providers', 'grok', 'invocation-canonical.txt')),
-      'providers/grok/invocation-canonical.txt must be installed',
-    );
-    assert.ok(
-      existsSync(pjoin(assetsDir, 'providers', 'claude', 'invocation-canonical.txt')),
-      'providers/claude/invocation-canonical.txt must be installed',
-    );
-    assert.ok(
-      existsSync(pjoin(assetsDir, 'providers', 'claude', 'preflight-checks.txt')),
-      'providers/claude/preflight-checks.txt must be installed',
-    );
-    // Spot-check one from each origin
-    assert.ok(files.includes('preflight-checks.txt'), 'must include codex-bridge asset');
-    assert.ok(files.includes('host-default-external.md'), 'must include host-default-external matrix asset');
-    assert.ok(files.includes('review-mode-ux.md'), 'must include review-mode-ux shared picker asset');
+    // review-code and review-plan reach their reviewers through the delegate.
+    for (const card of ['review-code-card.md', 'review-plan-card.md', 'anti-framing-directive.txt']) {
+      assert.ok(files.includes(card), `must include review asset ${card}`);
+    }
+    for (const gone of ['providers', 'envelope-orchestration.md', 'review-mode-ux.md',
+      'host-default-external.md', 'invocation-canonical.txt', 'preflight-checks.txt']) {
+      assert.equal(files.includes(gone), false, `${gone} (removed review envelope) must not be installed`);
+    }
     for (const helper of [
       'worktree-isolation.md',
       'debug-techniques.md',

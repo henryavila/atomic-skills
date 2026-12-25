@@ -561,8 +561,7 @@ def build_argv(request):
              model_with_variant(model, role), card],
             executor)
     if executor == "claude":
-        # The shape proven for external reviews in
-        # skills/shared/codex-bridge-assets/providers/claude/invocation-canonical.txt:
+        # The shape proven for headless Claude reviews:
         # claude --help: "-p, --print Print response and exit"; "--safe-mode
         #   Start with all customizations (CLAUDE.md, skills, installed plugins,
         #   hooks, MCP servers, ...) disabled"; "--no-session-persistence";

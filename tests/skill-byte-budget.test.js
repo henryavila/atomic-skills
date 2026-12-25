@@ -51,7 +51,7 @@ const BUDGETS = [
   // dispatch surface, not movable prose.
   ['core/review-code.md', 21000, 'F3/T3.1 (raised 20000→21000 2026-07-16: multi-provider review modes + host-default)'],
   // Raised 2026-07-17: external model selection flags + Step 0.model pointer
-  // (discover/recommend/pick lives in review-mode-ux.md lazy asset).
+  // (2026-12-25: the review envelope moved to delegate.py review; ceilings unchanged).
   ['core/review-plan.md', 31000, 'F3/T3.2 (raised 24000→25000 2026-07-16 multi-provider; 25000→25500 2026-07-17 model flags; 25500→25600 2026-07-21 claude third provider; 25600→31000 2026-07-29: ground-truth mode + multi-provider resident surface)'],
   ['core/hunt.md', 14000, 'F3/T3.3'],
   ['core/debate.md', 15000, 'F3/T3.4'],
