@@ -108,7 +108,7 @@ Add an operator-level demand (`inbox`, `decision`, `operator_task`, or `wait`); 
    ```
    (Include required type options such as `--text`, `--option`/`--recommendation`, or `--until-date`/`--until-item`/`--condition`, and `--origin <msg-id>` when converting a captured message.)
 3. Omit `--next` to enter the currently open leva **only** when the operator explicitly asks to place the item in the current leva, after warning them that adding it to the current leva blocks `batch close` until resolved.
-4. Note that hook-captured `inbox` messages remain in the current leva and must be triaged before `batch close`.
+4. Hook-captured messages (`inbox.jsonl`) while a leva is open are not tied to the `--next` backlog option: they stay untriaged in the local inbox, may trigger a once-per-chain `Stop` hook block until triaged, and—if still untriaged when the leva closes—are carried forward as `carried_messages` (requiring triage before `workstream close`, so triage them promptly).
 
 ### `start`
 
@@ -135,7 +135,7 @@ Only when the operator explicitly asks to start or continue the next leva:
 
 ## Privacy and Audit Trail
 
-- **Messages** captured by hook (`source: "hook"`) or `workstream say` (`source: "cli"`) live only in local `inbox.jsonl` outside the repository (`$ATOMIC_SKILLS_HOME/delegate/workstreams/<slug>/<id>/inbox.jsonl`) and appear only in local `workstream inbox` (`--json`/text) and `workstream say --json`.
-- `policy.store_messages` defaults to `false`: `decide` and `approve` events commit only the message id and SHA-256 hash (`message` + `message_sha256` on `decided`, nested `message: {id, sha256}` on `approved`), without message text.
+- **Messages** captured by hook (`source: "hook"`) or `workstream say` (`source: "cli"`) keep their text only in local `inbox.jsonl` outside the repository (`$ATOMIC_SKILLS_HOME/delegate/workstreams/<slug>/<id>/inbox.jsonl`); locally, message text is printed only by `workstream inbox` (text/`--json`), `workstream say --json` (the captured message object), and the `Stop` hook block reason (truncated to 80 characters), while `status` and `next` show only untriaged message ids and counts.
+- `policy.store_messages` defaults to `false`: `decide` and `approve` events commit only the message id and SHA-256 hash (`message` + `message_sha256` on `decided`, nested `message: {id, sha256}` on `approved`) and omit `text` unless `policy.store_messages` is `true` (when `true`, `text` is stored on the event).
 - **`inbox` items** created with `workstream add inbox --text` commit their `text` in `item_created` and expose it in `status --json` and `inbox --json`, while `status`/`next` plain text and hooks omit item `text`.
 - `workstream say` combined with single-use `--message`, recorded `source`/session/timestamp, and the `<HARD-GATE>` above provides a procedural consent audit trail (the CLI cannot cryptographically prove a human typed `--text`).

@@ -63,10 +63,12 @@ describe('operator skill /atomic-skills:workstream contract', () => {
   it('enforces the HARD-GATE prohibited-verbs list and no-session-binding rule', () => {
     const { body } = loadInputs();
     const hardGate = extractHardGate(body);
+    const prohibitedBullet = /^- Never run [^\n]+$/m.exec(hardGate);
+    assert.ok(prohibitedBullet, '<HARD-GATE> must include the prohibited-verbs bullet');
     for (const token of PROHIBITED_LITERALS) {
       assert.ok(
-        hardGate.includes(token),
-        `<HARD-GATE> must literally list prohibited token "${token}"`,
+        prohibitedBullet[0].includes(`\`${token}\``),
+        `<HARD-GATE> prohibited-verbs list must literally include backticked token "\`${token}\`"`,
       );
     }
     assert.match(
@@ -112,7 +114,14 @@ describe('operator skill /atomic-skills:workstream contract', () => {
     for (const flow of EXPECTED_FLOWS) {
       assert.match(body, new RegExp(`^### \`${flow}\``, 'm'), `missing flow section for "${flow}"`);
     }
-    assert.match(body, /`status` \(or absent `\{\{ARG_VAR\}\}`\)/);
+    assert.match(
+      body,
+      /^- `status` \(or absent `\{\{ARG_VAR\}\}`\) — show the panel and operator queue only; start nothing\.$/m,
+    );
+    assert.match(
+      body,
+      /^### `status` \(or absent `\{\{ARG_VAR\}\}`\)\r?\n\r?\nRun the panel reads above and display the panel plus the operator queue\. Do not modify state or start a leva\.$/m,
+    );
     assert.match(body, /`start` — .*hand off explicitly to `\/atomic-skills:batch`/);
     assert.match(
       body,
