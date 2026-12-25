@@ -5,58 +5,42 @@ to produce the captured material the downstream phases consume, then return to
 the skill's Step 0. The diff shape algorithm below is authoritative — do not
 paraphrase or shortcut it.
 
-**Outputs (consumed by Step 0, the Local review agent, and the Codex sub-flow):**
+**Outputs (consumed by Step 0, the Local review agent, and the Delegated review):**
 - `CAPTURED_DIFF` — the byte-identical diff materialized ONCE; both reviewers consume it (never re-run `git diff`).
 - `CAPTURED_FILES` — the modified-file list.
 - `SCOPE` — set when {{ARG_VAR}} was a scope keyword (`wip` | `branch` | `all`) or empty.
 - `{{GIT_REF}}` — the neutral label for the briefing placeholder.
+- `DIFF_RANGE` — the committed range of `CAPTURED_DIFF`, or empty for working-tree changes.
 - `DESTRUCTIVE` — the deterministic destructive-diff signal that Step 0's warning reads.
 
 ## Argument & diff capture contract
 
-Parse {{ARG_VAR}} BEFORE any prompt or diff command. First run
-`parseModelArgs({{ARG_VAR}})` (or the CLI `--resolve` path) so that
-`--model <id>`, `--model=<id>`, `--model-codex` / `--model-grok` (eq or
-space form), `model:<id>`, and `--ask-model` are **consumed with their
-values** and never leak into `git_ref`. Then split
-`remainingTokens` into `git_ref` + optional flags. Tokens starting with
-`--` are flags:
+Parse {{ARG_VAR}} BEFORE any prompt or diff command. Split it into
+`git_ref` + optional flags. Tokens starting with `--` are flags; the value of a
+space-form flag (`--reviewers 2`, `--review-route <profiles>`) is consumed with
+it and never becomes `git_ref`:
 
 | Flag | Effect |
 |---|---|
-| `--mode=local` | Skip Step 0 mode picker; force local sealed envelope. |
-| `--mode=codex` | Skip Step 0 mode picker; force Codex envelope (cross-model only when host ≠ codex). |
-| `--mode=grok` | Skip Step 0 mode picker; force Grok envelope (cross-model only when host ≠ grok). |
-| `--mode=claude` | Skip Step 0 mode picker; force Claude envelope (cross-model only when host ≠ claude). |
-| `--mode=both-claude` | Local then Claude external (when host ≠ claude). |
-| `--mode=both` | Skip Step 0 mode picker; force local → host external default. |
-| `--mode=both-codex` | Skip Step 0 mode picker; force local → Codex. |
-| `--mode=both-grok` | Skip Step 0 mode picker; force local → Grok. |
-| `--mode=external-both` | Skip Step 0 mode picker; force family-different external providers only (no local leg). |
-| `--accept-same-family-as-local` | Non-interactive: same-family external remaps to sealed `local` (`provider: local`, `sameFamilyRemap: true`; never counts as CROSS-MODEL REVIEW). Env: `ATOMIC_SKILLS_ACCEPT_SAME_FAMILY_AS_LOCAL=1`. |
-| `--model=<id>` | Force external reviewer model; skip model picker. Also `--model <id>`, `model:<id>`, or `cli-default`. See review-mode-ux.md Step 0.model. |
-| `--model-codex=<id>` / `--model-grok=<id>` | Per-provider model override (external-both legs). |
-| `--ask-model` | Prefer catalog **recommended** model (interactive picker highlights it; non-interactive binds it). |
+| `--mode=local` | Skip Step 0 mode picker; local clean-context agent only. |
+| `--mode=delegate` | Skip Step 0 mode picker; delegated review only (`delegate.py review`). |
+| `--mode=both` | Skip Step 0 mode picker; local, then delegated review. |
+| `--reviewers=N` | Delegated review by N reviewers of different families (default 1). |
+| `--review-route=<profiles>` | Delegated review with this review route instead of the configured one. |
 | `--allow-dirty` | Include working-tree changes in the captured diff; suppress the dirty-tree abort. |
 | `--max-iterations=N` | Max verification-loop iterations (default 3). Convergence rule (plateau detection) may stop earlier. |
 
-`git_ref` = `positionalFromRemaining(remainingTokens)` (all non-`--*` tokens
-after model flags were stripped — including the value of space-form
-`--model <id>`, which must **not** remain as a positional). `git_ref` may be a
-git ref, a scope keyword (`wip` | `branch` | `all`), or empty — keyword and
-empty forms are handled by **Scope resolution** below, never by guessing a ref.
-Helper: `parseModelArgs` / `positionalFromRemaining` in
-`src/resolve-review-model.js`.
+`git_ref` is every remaining non-flag token. It may be a git ref, a scope
+keyword (`wip` | `branch` | `all`), or empty — keyword and empty forms are
+handled by **Scope resolution** below, never by guessing a ref.
 
 **Non-interactive abort.** Without a TTY, every interactive prompt in
 this skill is unavailable — do NOT invoke {{ASK_USER_QUESTION_TOOL}} in
 background. Abort instead when, non-interactively:
 - no explicit `--mode=` flag: "review-code invoked without TTY and
-  without `--mode=`; pass `--mode=local|codex|grok|both|both-codex|both-grok|external-both` explicitly."
+  without `--mode=`; pass `--mode=local|delegate|both` explicitly."
 - `git_ref` is empty: "review-code invoked without TTY and without a
   ref/scope; pass a git ref or `wip`|`branch`|`all` explicitly."
-- same-family external without `--accept-same-family-as-local`: HARD ABORT
-  per `review-mode-ux.md` (do not silently remap).
 
 ### Scope resolution (run before ref validation)
 
@@ -130,9 +114,7 @@ For the briefing placeholder `{{GIT_REF}}`, use a neutral label:
 4. **Dirty-tree policy** (applies to all modes; scope-aware):
    - {{BASH_TOOL}}: `git status --porcelain`. Tree clean: proceed.
    - `SCOPE ∈ {wip, all}`: the working tree IS the review subject — do
-     NOT abort. Treat `--allow-dirty` as implicitly set for preflight
-     check #3. In codex mode, warn once: "reviewing uncommitted work;
-     prefer `--mode=local` for WIP, or commit first for a codex pass."
+     NOT abort. Treat `--allow-dirty` as implicitly set.
    - Committed-only subject (`branch`, explicit ref/range) + dirty tree:
      - With `--allow-dirty`: warning + include working-tree changes in `CAPTURED_DIFF`.
      - Interactive: use {{ASK_USER_QUESTION_TOOL}} — "Working tree has
@@ -140,11 +122,9 @@ For the briefing placeholder `{{GIT_REF}}`, use a neutral label:
        reads worktree files, so `file:line` citations may not match the
        diff." Options: `Review ref only` / `Include working-tree changes`
        / `Abort`.
-     - Non-interactive without `--allow-dirty`: abort with the same
-       message as `{{ASSETS_PATH}}/preflight-checks.txt` check #3
-       ("Codex bug #8404 can cause hallucinated findings when reviewing
-       against a dirty tree. Either commit/stash changes, or re-invoke
-       with `--allow-dirty`.").
+     - Non-interactive without `--allow-dirty`: abort with "Reviewers read
+       worktree files, so a dirty tree makes `file:line` citations miss the
+       diff. Either commit/stash changes, or re-invoke with `--allow-dirty`."
 
 5. **Pick the right diff command per shape** (`git diff <ref>` is NOT uniform):
    - **SINGLE COMMIT:** `git show --format= --patch <git_ref>` (equivalent: `git diff <git_ref>^!`) — patch of THAT commit alone.
@@ -158,9 +138,13 @@ For the briefing placeholder `{{GIT_REF}}`, use a neutral label:
 6. **Materialize `CAPTURED_DIFF` ONCE.** Run the shape-specific command
    from step 5 (or the scope-table command when `SCOPE` is set) and store
    the output as `CAPTURED_DIFF`. Both phases
-   (local agent briefing + codex briefing) MUST consume `CAPTURED_DIFF`, never
+   (local agent briefing + delegated review) MUST consume `CAPTURED_DIFF`, never
    re-execute `git diff`. This guarantees both reviewers see byte-identical
-   material.
+   material. Also set `DIFF_RANGE`, the committed range `CAPTURED_DIFF` is:
+   `<git_ref>^..<git_ref>` for a single commit, `<merge-base>..<git_ref>` for a
+   branch, `<git_ref>` for a range. Leave `DIFF_RANGE` empty when `CAPTURED_DIFF`
+   holds working-tree changes (`wip`, `all`, or a dirty tree included): the
+   delegated review then reads `CAPTURED_DIFF` from a file.
 
 7. {{BASH_TOOL}}: `git diff --name-only` using the same shape-specific
    (or scope) command → list of modified files (`CAPTURED_FILES`); for
@@ -169,8 +153,7 @@ For the briefing placeholder `{{GIT_REF}}`, use a neutral label:
 
 8. {{BASH_TOOL}}: pipe `CAPTURED_DIFF` to `wc -c`. If > 50000 bytes: use
    {{ASK_USER_QUESTION_TOOL}} to ask **"Diff is N bytes (large). Continue
-   review or abort?"** with options `Continue` / `Abort`. In codex mode,
-   this also previews the cost (~ $1-2 per 50KB).
+   review or abort?"** with options `Continue` / `Abort`.
 
 ## Destructive-diff signal (compute before Step 0)
 

@@ -12,6 +12,8 @@ Os handoffs e notas abaixo que falam de automate, project flow ou dashboard são
 
 ## Arquivos de memória
 
+- [decisao-review-via-delegate-2026-12-25.md](decisao-review-via-delegate-2026-12-25.md) — **Vigente.** review-code e review-plan delegam revisores por `delegate.py review` (laço central `review_walk.py`); envelope cross-model próprio removido; sem Grok
+
 - [handoff-delegate-orquestracao-2026-11-18.md](handoff-delegate-orquestracao-2026-11-18.md) — **Entrada atual.** Delegate consolidado em `main` (PR #54) e instalado nos seis agentes em 18/11/2026; regras de modelo, armadilhas e o que falta (T2)
 
 - [handoff-real-automate-2026-10-05.md](handoff-real-automate-2026-10-05.md) — Arquivo. O ciclo automate/implement foi abandonado em 2026-11-12. Não retomar.
@@ -22,7 +24,7 @@ Os handoffs e notas abaixo que falam de automate, project flow ou dashboard são
 
 - [reference-project-flow.md](reference-project-flow.md) — Project Flow substitui process-map (descarte completo, 2026-08-12). Dentes = implement entry HARD em **qualquer plano** + comando `project flow`. HTML gerado = `flow/flow.html` (nunca `map.html`); L2 = 3 diagramas SVG (não lista/card); show sempre via `serve-flow.js --up` (HTTP, nunca `file://`; recusa `map.html`). Q8-A: `ratifiedGraphSha`. Entrada `docs/design/project-flow/HANDOFF.md`. Incidente 2026-08-28: vista lista ainda era o mapa — engine SVG ligada + serve durável no Windows.
 
-- [reference-cross-model-review-host-picker.md](reference-cross-model-review-host-picker.md) — Picker host-aware (Grok→codex+claude, não Grok+Codex fixo); Claude session limit exit 0 + `classify-provider-limit` (sem retry).
+- [reference-cross-model-review-host-picker.md](reference-cross-model-review-host-picker.md) — **Histórico (removido em 25/12/2026, ver decisao-review-via-delegate).** Picker host-aware (Grok→codex+claude, não Grok+Codex fixo); Claude session limit exit 0 + `classify-provider-limit` (sem retry).
 
 - [reference-automate-writer-runtime.md](reference-automate-writer-runtime.md) — Plan `automate-writer-runtime`: skill recipe (#1) + Layer 3 runner (A) + plan-tree product fence (B). Not Layer 4.
 
@@ -38,7 +40,7 @@ Os handoffs e notas abaixo que falam de automate, project flow ou dashboard são
 - [feedback-framing-llm-judge.md](feedback-framing-llm-judge.md) — LLM-as-judge: cortar intent narrativo e memória curada do briefing (envenena em -93pp). Só fatos verificáveis.
 - [kb-skills-reference.md](kb-skills-reference.md) — Ponteiro para Knowledge Base de técnicas em `docs/kb/`
 - [feedback-versioning.md](feedback-versioning.md) — Não inflar versão autonomamente; usuário prefere minor (1.x.y) mesmo para mudanças de schema
-- [reference-codex-macos-timeout.md](reference-codex-macos-timeout.md) — Canonical Codex invocation usa `timeout` (GNU); no macOS, usar `perl -e 'alarm N; exec @ARGV'` como wrapper
+- [reference-codex-macos-timeout.md](reference-codex-macos-timeout.md) — Histórico (envelope removido em 25/12/2026). Canonical Codex invocation usa `timeout` (GNU); no macOS, usar `perl -e 'alarm N; exec @ARGV'` como wrapper
 - [reference-git-worktree-external-volume-remount.md](reference-git-worktree-external-volume-remount.md) — Linked worktree em volume externo macOS pode guardar `gitdir` absoluto com prefixo antigo quando o disco remonta como `/Volumes/External 1`; reparar os dois ponteiros locais antes de Git ops.
 - [reference-skill-bash-shell-portability.md](reference-skill-bash-shell-portability.md) — Bash embutido em skill roda em zsh+nullglob (shell-snapshot do Claude Code): `ls <glob>` dá falso positivo silencioso; usar `find … -print -quit`. Testar com `zsh -c 'setopt nullglob; …'`.
 - [decisao-skills-en-only.md](decisao-skills-en-only.md) — Skill bodies são EN-only; PT é diretiva injetada em runtime pelo renderer. Nunca criar `skills/pt/`.
@@ -56,5 +58,4 @@ Os handoffs e notas abaixo que falam de automate, project flow ou dashboard são
 - [reference-ground-truth-review-gate.md](reference-ground-truth-review-gate.md) — Plan↔code ground-truth (A phantoms + B silent code) mandatory before implement; receipt `## Ground-truth review` + `- ground-truth:`; detector `find-plans-missing-ground-truth.js`; empty-repo still `complete-empty-repo`.
 - [reference-implement-foreign-plan.md](reference-implement-foreign-plan.md) — `implement path/to/plan.md`: entry AskUserQuestion Promote vs Foreign; sidecar `*.implement.yaml`; FINALIZE/ARCHIVE; no late promote. Helpers `implement-target-kind`, `foreign-work-order`, `foreign-plan-parse`.
 - [reference-audit-delivery-hardening.md](reference-audit-delivery-hardening.md) — Skill `audit-delivery` + hard-gate `deliveryAuditGate` on every phase-done (schema, lifecycle, validate-state GATE-R4, assert authenticity); EN SSOT; plan-end intentVsDelivered ≠ phase gate. Review dogfood: land gate in all five surfaces same PR.
-- Headless `agy` em review-plan/review-code: o leaf compartilhado `skills/shared/codex-bridge-assets/providers/agy/` (`invocation-canonical.txt` e o probe `-p` de `preflight-checks.txt`) exige `--dangerously-skip-permissions`. Sem a flag o CLI pede permissão e o envelope trava. Não copiar o DO-NOT do leaf Claude.
 - [reference-delegate-runner-state-2026-11-20.md](reference-delegate-runner-state-2026-11-20.md) — Skill delegate e remote-runner em 20/11: executor remoto, limite por inatividade com checkpoint e retomada, bateria dividida, armadilhas (index.lock, sinal antes do try, link node_modules) e o que falta (login no Ultron, versão nova)

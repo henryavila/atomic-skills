@@ -406,6 +406,10 @@ python3 {{ASSETS_PATH}}/delegate.py peak     # peak | off-peak
 
 Never edit or delete past lines. A correction is a new `verdict` line for the same id; the report uses the last one. When the user asks to audit or improve this skill, start from `report`, then read the rows behind any number that looks wrong.
 
+## Review for review-code and review-plan
+
+`atomic-skills:review-code` and `atomic-skills:review-plan` reach their reviewers through `python3 {{ASSETS_PATH}}/delegate.py review --kind code|plan --id <ID> --cwd <repo> --author-family <family> (--diff-range <base>...<head> | --artifact <file>) [--reviewers N] [--review-route <profiles>] --confirmed`. It walks the review route with the same loop as a pipeline review: a reviewer of the author family is never launched, a cooling or not-offered one is skipped, a provider limit moves to the next one, and a reviewer that changes the tree ends the review. `--kind code` takes a range, or the captured diff of uncommitted work as `--artifact`; `--kind plan` takes the plan as `--artifact` (at least 10 lines), which is how Antigravity and Claude reviewers get it without a diff. `--reviewers N` asks for N reviewers of different families (default 1); their answers are merged into one file, a repeated `file:line` once. The cards are `review-code-card.md` and `review-plan-card.md` beside the runner. `--show-route` prints the reviewers that would run and the ones left out, and launches nothing: show it to the user and pass `--confirmed` only after their yes. The command prints one JSON object (`outcome` `reviewed`, `review_pending`, `no_reviewer` or `empty_diff`; `review_file`; `counts`) and appends it to the log as `kind: review`; exit 0 only for `reviewed`.
+
 ## What this skill does not do
 
 - No plan, no phases, no state machine, no dashboard: a card, a run, a gate, a review, at most one fix round, a record.

@@ -329,9 +329,12 @@ def _prepare_prompt(task_id, role, options, identity):
     """Compose the card prompt, attach the checks section and the review rubric
     (or the resume note), and check its size."""
     cwd = str(Path(options.cwd).resolve())
+    # An executor that cannot read the work itself needs it in the prompt: the
+    # diff of a code review, or the attached artifact of a plan review.
     if (role == "review" and EXECUTOR_FLAGS.get(identity.executor, {}).get("requires_review_diff")
-            and not options.diff_range):
-        usage_error(f"{identity.executor} review requires --diff-range; the runner attaches the exact diff")
+            and not options.diff_range and not options.attachments):
+        usage_error(f"{identity.executor} review requires --diff-range or --attach; "
+                    "the runner puts the exact material in the prompt")
     method = review_method(identity.family, role, options.review_method)
     card_content, input_sizes, input_failure = compose_prompt(
         options.card, options.attachments, DiffInput(options.diff_range, options.diff_exclude), cwd,
