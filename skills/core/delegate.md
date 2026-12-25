@@ -308,6 +308,7 @@ A workstream holds a body of work with several demands and branches, where you m
 The rule of use: at the start of a turn, and after every action, run
 `python3 {{ASSETS_PATH}}/delegate.py workstream next` and do what it prints.
 Register every new demand with `workstream add` instead of keeping it in mind, and never end a turn with `inbox` items untriaged.
+For the operator's side (status panel, operator queue, decisions, triage, adding demands, closing, and explicit handoff to `/atomic-skills:batch`), use `/atomic-skills:workstream` as the operator's interaction surface.
 
 `--workstream <id>` names the workstream for `add`, `card`, `triage`, `decide`, `approve`, `done`, `drop`, `status`, `next`, `advance`, `wait-ci`, `close`, `inbox`, `say` and `batch open|usage|close`; `list` takes only `[--json]`; `init` and `bind` take `<id>` as an argument, and `hook` takes none. Resolution is read-only (never writes the registry or session binding) in this order: `--workstream <id>`, `ATOMIC_SKILLS_WORKSTREAM`, current git worktree top-level matching a registered `home`, current branch matching a registered `branch`, or the single open workstream when nothing above matches; an unregistered id, no open workstream, or several open with no match exits 2.
 
