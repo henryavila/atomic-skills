@@ -771,5 +771,207 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
       assert.equal(sourcesById[obj1.id], 'cli');
       assert.equal(sourcesById[obj2.id], 'cli');
     });
+
+    function assertRefusedWithoutMutation(id, args) {
+      const eventsBefore = eventCount(repoDir, id);
+      const headBefore = git(repoDir, 'rev-parse', 'HEAD');
+      const res = ws(args);
+      assert.equal(res.status, 2, `${args.join(' ')}\n${res.stderr}`);
+      assert.equal(eventCount(repoDir, id), eventsBefore, args.join(' '));
+      assert.equal(git(repoDir, 'rev-parse', 'HEAD'), headBefore, args.join(' '));
+    }
+
+    function assertNextShape(nextObj) {
+      for (const entry of nextObj.operator) {
+        assert.equal(Object.hasOwn(entry, 'actor'), false, `unexpected actor on ${entry.item}`);
+      }
+      for (const entry of nextObj.parallel) {
+        assert.equal(entry.actor, 'agent', `expected agent actor on ${entry.item}`);
+      }
+    }
+
+    function assertOnlyWorkstreamCommits(baseHead, id) {
+      const prefix = `.atomic-skills/workstreams/${id}/`;
+      const commits = git(repoDir, 'rev-list', `${baseHead}..HEAD`).split('\n').filter(Boolean);
+      assert.ok(commits.length > 0, 'expected workstream commits');
+      for (const hash of commits) {
+        const files = git(repoDir, 'show', '--name-only', '--format=', hash).split('\n').filter(Boolean);
+        assert.ok(files.length > 0, `empty commit ${hash}`);
+        for (const file of files) {
+          assert.ok(file.startsWith(prefix), `commit ${hash} touched outside ${prefix}: ${file}`);
+        }
+      }
+    }
+
+    function setupLeva1Workstream(stateFile) {
+      const cardPath = join(root, 'c1.md');
+      const reviewCardPath = join(root, 'c1-review.md');
+      writeFileSync(stateFile, '# Living State\n');
+      writeFileSync(cardPath, '# C1\nImplement feature.\n');
+      writeFileSync(reviewCardPath, '# Review\nTOTAL major=0 medium=0 minor=0\n');
+      initWs('WS', repoDir);
+      ok(['add', 'decision', '--id', 'D1', '--title', 'ship?', '--option', 'yes',
+        '--option', 'no', '--recommendation', 'yes']);
+      ok(['add', 'operator_task', '--id', 'O1', '--title', 'verify release notes']);
+      ok(['add', 'card', '--id', 'C1', '--title', 'implement c1', '--role', 'implement',
+        '--route', 'flash', '--review-route', 'codex-review', '--gate', 'true',
+        '--branch', 'feat/c1', '--worktree', join(root, 'wt-c1'),
+        '--card', cardPath, '--review-card', reviewCardPath]);
+      ok(['add', 'card', '--id', 'C2', '--title', 'draft c2', '--role', 'implement',
+        '--route', 'flash', '--review-route', 'codex-review', '--gate', 'true',
+        '--branch', 'feat/c2', '--worktree', join(root, 'wt-c2')]);
+      ok(['add', 'inbox', '--id', 'IN1', '--title', 'operator note',
+        '--text', 'secret inbox item text']);
+      ok(['add', 'decision', '--id', 'OUT-DEC', '--title', 'outside decision?',
+        '--option', 'yes', '--option', 'no', '--recommendation', 'yes']);
+      const m0 = sayCapture('secret inbox message text', ['--session', 'op-pre']);
+      ok(['batch', 'open', '1', '--state', stateFile, '--weekly-pct', '10',
+        '--item', 'D1', '--item', 'O1', '--item', 'C1', '--item', 'C2', '--item', 'IN1']);
+      return m0;
+    }
+
+    function verifyInitialReadsAndPrivacy(m0) {
+      const listJson = JSON.parse(ok(['list', '--json']).stdout);
+      assert.deepEqual(listJson.workstreams.map((w) => [w.id, w.open, w.bound, w.batch]), [
+        ['WS', true, true, { id: '1', open: true, can_close: false }],
+      ]);
+      const inboxJson = JSON.parse(ok(['inbox', '--json']).stdout);
+      assert.equal(inboxJson.messages[0].id, m0.id);
+      assert.equal(inboxJson.messages[0].text, 'secret inbox message text');
+      assert.equal(inboxJson.items[0].id, 'IN1');
+      assert.equal(inboxJson.items[0].text, 'secret inbox item text');
+      assert.equal(existsSync(ghLog), false, 'list and inbox must not call gh');
+
+      const statusJson = JSON.parse(ok(['status', '--json']).stdout);
+      assert.equal(statusJson.items.find((i) => i.id === 'IN1').text, 'secret inbox item text');
+      assert.equal(JSON.stringify(statusJson).includes('secret inbox message text'), false);
+
+      const hookCtx = runDelegate(['workstream', 'hook'], baseEnv, repoDir, JSON.stringify({
+        hook_event_name: 'SessionStart', session_id: 'obs-sess', cwd: repoDir,
+      }));
+      assert.equal(hookCtx.status, 0, hookCtx.stderr);
+      for (const textOut of [ok(['status']).stdout, ok(['next']).stdout, hookCtx.stdout]) {
+        assert.equal(textOut.includes('secret inbox item text'), false);
+        assert.equal(textOut.includes('secret inbox message text'), false);
+        assert.equal(textOut.includes('LEVA 1 FECHADA'), false);
+      }
+    }
+
+    it('proves the hook-free operator <-> orchestrator loop across leva open, close refusal, approval, batch close, leva 2 adoption, and workstream close', () => {
+      const baseHead = git(repoDir, 'rev-parse', 'HEAD');
+      const stateFile = join(root, 'ESTADO.md');
+      const m0 = setupLeva1Workstream(stateFile);
+      verifyInitialReadsAndPrivacy(m0);
+
+      // Step 1: operator say + decide, triage, add --next, and explicit current-leva add.
+      const mDec = sayCapture('yes, choose yes', ['--session', 'op-1']);
+      ok(['decide', 'D1', '--answer', 'yes', '--message', mDec.id]);
+      assertRefusedWithoutMutation('WS', ['decide', 'OUT-DEC', '--answer', 'yes', '--message', mDec.id]);
+      assertRefusedWithoutMutation('WS', [
+        'approve', '--message', mDec.id, '--route', 'flash', '--review-route', 'codex-review',
+      ]);
+
+      ok(['triage', m0.id, 'IN1', '--no-demand']);
+      assertRefusedWithoutMutation('WS', ['decide', 'OUT-DEC', '--answer', 'yes', '--message', m0.id]);
+      assertRefusedWithoutMutation('WS', [
+        'approve', '--message', m0.id, '--route', 'flash', '--review-route', 'codex-review',
+      ]);
+
+      const nextMid = JSON.parse(ok(['next', '--json']).stdout);
+      assertNextShape(nextMid);
+      assert.equal(nextMid.action.actor, 'operator');
+      assert.equal(nextMid.action.kind, 'approve_route');
+      assert.deepEqual(nextMid.operator.map((e) => e.item), ['O1']);
+      assert.ok(nextMid.parallel.some((e) => e.item === 'C2' && e.actor === 'agent'));
+      assert.ok(nextMid.outside.some((e) => e.item === 'OUT-DEC'));
+
+      ok(['add', 'operator_task', '--id', 'NEXT-OP', '--title', 'next leva task', '--next']);
+      ok(['add', 'operator_task', '--id', 'CURR-OP', '--title', 'urgent leva 1 task']);
+      const nextWithAdds = JSON.parse(ok(['next', '--json']).stdout);
+      assertNextShape(nextWithAdds);
+      assert.deepEqual(nextWithAdds.operator.map((e) => e.item), ['O1', 'CURR-OP']);
+      assert.ok(nextWithAdds.outside.some((e) => e.item === 'NEXT-OP'));
+      assert.ok(nextWithAdds.outside.some((e) => e.item === 'OUT-DEC'));
+      assert.equal(ws(['batch', 'close', '--weekly-pct', '12']).status, 1);
+
+      // Step 2: workstream close refuses with current-leva item open and writes no event.
+      const eventsBeforeCloseRefusal = eventCount(repoDir, 'WS');
+      const closeRefusal = ws(['close']);
+      assert.equal(closeRefusal.status, 1);
+      assert.match(closeRefusal.stdout, /^open items:.*\bCURR-OP\b/m);
+      assert.equal(eventCount(repoDir, 'WS'), eventsBeforeCloseRefusal);
+
+      // Step 3: resolve current-leva operator items; --next stays outside Leva 1.
+      ok(['done', 'CURR-OP', '--note', 'done in leva 1']);
+      ok(['done', 'O1', '--note', 'done in leva 1']);
+      const nextQueueEmpty = JSON.parse(ok(['next', '--json']).stdout);
+      assert.deepEqual(nextQueueEmpty.operator, []);
+      assert.ok(nextQueueEmpty.outside.some((e) => e.item === 'NEXT-OP'));
+
+      // Step 4: orchestrator fixture captures yes via say and records approve --message <id>.
+      const mApprove = sayCapture('yes, approve flash and codex-review', ['--session', 'orch-1']);
+      ok(['approve', '--message', mApprove.id, '--route', 'flash', '--review-route', 'codex-review']);
+      assertRefusedWithoutMutation('WS', [
+        'approve', '--message', mApprove.id, '--route', 'codex', '--review-route', 'codex-review',
+      ]);
+      assertRefusedWithoutMutation('WS', [
+        'decide', 'OUT-DEC', '--answer', 'yes', '--message', mApprove.id,
+      ]);
+
+      const statusApproved = JSON.parse(ok(['status', '--json']).stdout);
+      assert.deepEqual(statusApproved.approval.route, ['flash']);
+      assert.deepEqual(statusApproved.untriaged_messages, []);
+      const nextApproved = JSON.parse(ok(['next', '--json']).stdout);
+      assertNextShape(nextApproved);
+      assert.equal(nextApproved.action.kind, 'pipeline');
+      assert.equal(nextApproved.action.item, 'C1');
+
+      // Executor choice: resolve Leva 1 cards via allowed `drop` so no pipeline/advance runs.
+      ok(['drop', 'C1', '--reason', 'closed without pipeline in operator loop test']);
+      ok(['drop', 'C2', '--reason', 'closed without pipeline in operator loop test']);
+
+      // Step 5: close Leva 1; --next stays outside members, carried includes it, fixed line prints.
+      const batchClose1 = ok(['batch', 'close', '--weekly-pct', '15']);
+      assert.match(batchClose1.stdout, /^LEVA 1 FECHADA\. Agora: \/clear$/m);
+      const evsAfter1 = readEvents(repoDir, 'WS').map((entry) => entry.event);
+      const closeEv1 = evsAfter1.find((e) => e.type === 'batch_closed' && e.data.batch === '1').data;
+      assert.deepEqual(closeEv1.carried, ['OUT-DEC', 'NEXT-OP']);
+      for (const ev of evsAfter1.filter((e) => e.type === 'decided' || e.type === 'approved')) {
+        assert.equal('text' in ev.data, false, 'store_messages=false must omit text');
+      }
+
+      const nextBetween = JSON.parse(ok(['next', '--json']).stdout);
+      assert.equal(Object.hasOwn(nextBetween, 'outside'), false);
+      const statusBetween = JSON.parse(ok(['status', '--json']).stdout);
+      assert.equal(statusBetween.batch.open, false);
+      assert.equal(ok(['status']).stdout.includes('LEVA 1 FECHADA'), false);
+      assert.equal(ok(['next']).stdout.includes('LEVA 1 FECHADA'), false);
+
+      // Step 6: open Leva 2 while workstream is open, adopting carried/--next into Leva 2 scope.
+      const batchOpen2 = ok(['batch', 'open', '2', '--state', stateFile, '--weekly-pct', '15']);
+      assert.match(batchOpen2.stdout, /adopted: OUT-DEC, NEXT-OP/);
+      const nextLeva2 = JSON.parse(ok(['next', '--json']).stdout);
+      assertNextShape(nextLeva2);
+      assert.deepEqual(nextLeva2.operator.map((e) => e.item), ['OUT-DEC', 'NEXT-OP']);
+      assert.deepEqual(nextLeva2.outside, []);
+
+      // Step 7: resolve Leva 2 items, close Leva 2, then close the workstream.
+      const mOutDec = sayCapture('yes, decide out-dec', ['--session', 'op-2']);
+      ok(['decide', 'OUT-DEC', '--answer', 'yes', '--message', mOutDec.id]);
+      ok(['done', 'NEXT-OP', '--note', 'done in leva 2']);
+      const batchClose2 = ok(['batch', 'close', '--weekly-pct', '20']);
+      assert.match(batchClose2.stdout, /^LEVA 2 FECHADA\. Agora: \/clear$/m);
+
+      const wsClosed = ok(['close']);
+      assert.match(wsClosed.stdout, /workstream WS closed/);
+      const finalEvents = readEvents(repoDir, 'WS').map((entry) => entry.event);
+      assert.ok(finalEvents.some((e) => e.type === 'workstream_closed'));
+      assertOnlyWorkstreamCommits(baseHead, 'WS');
+      assert.equal(git(repoDir, 'status', '--porcelain'), '');
+      assert.equal(existsSync(ghLog), false);
+      const runKinds = readLogRecords(atomicHome).map((rec) => rec.kind);
+      assert.equal(runKinds.includes('pipeline'), false);
+      assert.equal(runKinds.includes('run'), false);
+    });
   });
 });
