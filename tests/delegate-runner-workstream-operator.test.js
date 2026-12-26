@@ -844,6 +844,20 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
 
       const statusJson = JSON.parse(ok(['status', '--json']).stdout);
       assert.equal(statusJson.items.find((i) => i.id === 'IN1').text, 'secret inbox item text');
+      for (const item of statusJson.items) {
+        assert.equal(Object.hasOwn(item, 'state'), true, `missing state on ${item.id}`);
+      }
+      assert.deepEqual(
+        Object.fromEntries(statusJson.items.map((i) => [i.id, i.state])),
+        {
+          D1: 'open',
+          O1: 'open',
+          C1: 'written',
+          C2: 'draft',
+          IN1: 'untriaged',
+          'OUT-DEC': 'open',
+        },
+      );
       assert.equal(JSON.stringify(statusJson).includes('secret inbox message text'), false);
 
       const hookCtx = runDelegate(['workstream', 'hook'], baseEnv, repoDir, JSON.stringify({
@@ -921,6 +935,22 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
       const statusApproved = JSON.parse(ok(['status', '--json']).stdout);
       assert.deepEqual(statusApproved.approval.route, ['flash']);
       assert.deepEqual(statusApproved.untriaged_messages, []);
+      for (const item of statusApproved.items) {
+        assert.equal(Object.hasOwn(item, 'state'), true, `missing state on ${item.id}`);
+      }
+      assert.deepEqual(
+        Object.fromEntries(statusApproved.items.map((i) => [i.id, i.state])),
+        {
+          D1: 'answered',
+          O1: 'closed',
+          C1: 'written',
+          C2: 'draft',
+          IN1: 'triaged',
+          'OUT-DEC': 'open',
+          'NEXT-OP': 'open',
+          'CURR-OP': 'closed',
+        },
+      );
       const nextApproved = JSON.parse(ok(['next', '--json']).stdout);
       assertNextShape(nextApproved);
       assert.equal(nextApproved.action.kind, 'pipeline');
