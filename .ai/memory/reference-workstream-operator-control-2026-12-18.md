@@ -1,7 +1,22 @@
 ---
 name: reference-workstream-operator-control-2026-12-18
-description: Plano de controle do workstream pelo operador (skill workstream + list/inbox/say/add --next + vínculo fixo + single-use) REVISADO e APROVADO em 24/12/2026; próxima sessão começa por F0/T-002 e T-003 (cartões/rota da Leva 1) e depois Leva 1 (F1+F2)
+description: Plano de controle do workstream pelo operador ENTREGUE em 26/12/2026 (F0–F4 na branch feat/workstream-operator-control, 23 commits à frente de origin): skill /atomic-skills:workstream, list/inbox/say/add --next, vínculo fixo, single-use, docs gerados e teste de integração; dogfood humano F4/T-002 e F5 permanecem pendentes
 type: reference
+---
+
+# Controle do workstream pelo operador — MVP entregue (26/12/2026)
+
+## Estado final (26/12/2026)
+
+- **F0–F4 concluídos e integrados** em `feat/workstream-operator-control` (`89519c33`, 23 commits à frente de `origin/feat/workstream-operator-control`; não foi feito push nem PR). F0/T-002 em `docs/design/delegate-workstream-operator.md`.
+- **Rota aprovada pelo operador:** executor `agy` (Gemini Hydrogen High, "Helium"), revisor `flash-review` (DeepSeek V4.1 Flash); gate no host e vereditos registrados em `~/.atomic-skills/delegate/runs.jsonl` para `WSO-L1-A`, `WSO-L1-B`, `WSO-L2-A`, `WSO-L2-B` (e cartões de fix).
+- **Leva 1 (F1+F2):** `ws_store.py`/`ws_cli.py` com vínculo fixo `home`+`branch` e resolução somente leitura; `ws_session.py`; `ws_cli_read.py` com `list`, `inbox`, `say`; `ws_inbox.py` com captura compartilhada (`source: "hook" | "cli"`); `add --next`; `decide`/`approve` single-use por `triaged_ids(events)`; tabela atualizada em `skills/core/delegate.md`; contadores de instalador ajustados em `tests/install.test.js` (160/321) e `tests/detect.test.js` (20 core).
+- **Leva 2 (F3+F4):** `skills/core/workstream.md` (`/atomic-skills:workstream`, Iron Law `THE OPERATOR SPEAKS; THE AGENT RECORDS; THE RUNNER DECIDES.`, `argument_hint: [status|decide|triage|add|start|close]`, `version_added: 2.10.0`), entrada `core.workstream` no catálogo, ponteiros em `delegate.md`/`batch.md:37`, docs gerados (`README.md`, `docs/skills/workstream.md`, `meta/catalog.json`, `site/dist/`), `tests/workstream-operator-skill.test.js`, teste de integração end-to-end em `tests/delegate-runner-workstream-operator.test.js` e entrada em `CHANGELOG.md` sob `## [Unreleased]`/`### Added`.
+- **Gates finais:** `npm run validate-skills`, `npm run check-docs`, `npm test` (2824 testes, 0 falhas, com `--test-concurrency=4` para evitar corrida de `tests/progress-collector.test.js`), `bash scripts/qa.sh fast`; todos verdes no HEAD `89519c33`. Smoke manual sem hooks (`init` → `list --json` → `add decision` → `say --json` → `decide` → `inbox --json` → `status --json`) passou.
+- **Revisões `flash-review`:** todos os majors corrigidos em rodadas de fix (inclusive um cartão extra autorizado pelo operador para F05 de `WSO-L2-A`), follow-ups `FINDINGS 0`. Medium `F03` de `WSO-L1-B` (asserção de `--session op-1` faltando em `tests/delegate-runner-workstream-operator.test.js:526`) fica registrado, não corrigido (regra de uma rodada por major).
+- **Armadilhas de ambiente:** PATH precisa do Node real (`/Users/henry/Library/Application Support/io.yerd.Yerd/tools/node-versions/24.24.0/node-v24.24.0-darwin-arm64/bin`) à frente do shim `yerd` e `PYTHONDONTWRITEBYTECODE=1`; `agy` só pode rodar `command(git)` (docs gerados e testes rodam no host); worktree novo precisa de `node_modules/` e `qa/.venv/` ignorados (symlinks de diretórios).
+- **Pendências:** F4/T-002 dogfood humano em repo de rascunho (sessão operador `/atomic-skills:workstream` + sessão orquestradora `/atomic-skills:batch`, com e sem hooks) ainda não executado; dogfood parcial substituído por smoke CLI + teste de integração; F5 (policy set, item_changed, overview, helper de home, wait-ci flow) só a pedido; push/PR da branch ainda não feitos.
+
 ---
 
 # Controle do workstream pelo operador — plano aprovado, pronto para iniciar (24/12/2026)

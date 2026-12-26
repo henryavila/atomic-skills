@@ -12,7 +12,7 @@ Os handoffs e notas abaixo que falam de automate, project flow ou dashboard são
 
 ## Arquivos de memória
 
-- [reference-workstream-operator-control-2026-12-18.md](reference-workstream-operator-control-2026-12-18.md) — **Entrada atual (próxima sessão).** Plano `docs/plans/2026-12-18-workstream-operator-control.md` **revisado (C01–C21) e aprovado explicitamente em 24/12/2026**; próxima sessão começa por **F0/T-002** (doc do papel do agente operador) e **F0/T-003** (cartões/rota da Leva 1 + tabela/sim do operador), depois **Leva 1 (F1+F2)**; ground-truth `fp=6b3c929dbd23` detector exit 0; branch `feat/workstream-operator-control` sem código novo
+- [reference-workstream-operator-control-2026-12-18.md](reference-workstream-operator-control-2026-12-18.md) — **Entrada atual.** MVP **entregue em 26/12/2026** (F0–F4 em `feat/workstream-operator-control`, `89519c33`, 23 commits à frente de origin, sem push/PR): skill `/atomic-skills:workstream` (`2.10.0`), `list`/`inbox`/`say`/`add --next`, vínculo fixo `home`+`branch`, `decide`/`approve` single-use, docs gerados, teste de integração e changelog; rota `agy` + `flash-review`, todos os majors corrigidos e gates verdes; pendem dogfood humano F4/T-002 e F5
 
 - [handoff-delegate-orquestracao-2026-11-18.md](handoff-delegate-orquestracao-2026-11-18.md) — Delegate consolidado em `main` (PR #54) e instalado nos seis agentes em 18/11/2026; regras de modelo, armadilhas e o que falta (T2)
 
