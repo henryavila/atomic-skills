@@ -14,7 +14,8 @@
 
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { PUBLIC_IDE_IDS } from '../src/config.js';
+import { isDirectExecution } from '../src/runtime-paths.js';
 
 const SUPPORTED_TIERS = new Set(['operational', 'layout-only']);
 
@@ -145,44 +146,29 @@ function parseArgs(argv) {
   return { manifest };
 }
 
-async function main() {
-  const { manifest } = parseArgs(process.argv.slice(2));
+/** Validate the manifest named by --manifest; returns the exit code. */
+export function main({ args = process.argv.slice(2), out = console } = {}) {
+  const { manifest } = parseArgs(args);
   if (!manifest) {
-    console.error('Usage: node scripts/validate-host-qualification.js --manifest <path>');
-    process.exit(2);
-  }
-
-  let publicIdeIds;
-  try {
-    const cfg = await import(new URL('../src/config.js', import.meta.url).href);
-    publicIdeIds = cfg.PUBLIC_IDE_IDS;
-  } catch (err) {
-    console.error(`ERROR: failed to load PUBLIC_IDE_IDS: ${err.message}`);
-    process.exit(2);
+    out.error('Usage: node scripts/validate-host-qualification.js --manifest <path>');
+    return 2;
   }
 
   let doc;
   try {
     doc = loadHostQualification(manifest);
   } catch (err) {
-    console.error(`ERROR: ${err.message}`);
-    process.exit(2);
+    out.error(`ERROR: ${err.message}`);
+    return 2;
   }
 
-  const report = validateHostQualification(doc, { publicIdeIds });
+  const report = validateHostQualification(doc, { publicIdeIds: PUBLIC_IDE_IDS });
   if (!report.ok) {
-    for (const e of report.errors) console.error(`ERROR: ${e}`);
-    process.exit(1);
+    for (const e of report.errors) out.error(`ERROR: ${e}`);
+    return 1;
   }
-  console.log(`OK: host-qualification (${doc.hosts.length} hosts)`);
+  out.log(`OK: host-qualification (${doc.hosts.length} hosts)`);
+  return 0;
 }
 
-const isDirect = process.argv[1]
-  && pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
-
-if (isDirect) {
-  main().catch((err) => {
-    console.error(err);
-    process.exit(2);
-  });
-}
+if (isDirectExecution(import.meta.url)) process.exitCode = main();

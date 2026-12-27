@@ -1,11 +1,3 @@
-scripts/design-gates.js::*	22.8
-scripts/find-plans-missing-ground-truth.js::*	22.2
-scripts/generate-site.js::*	23.4
-scripts/lib/frontmatter.js::*	22.7
-scripts/validate-host-qualification.js::*	25
-scripts/verify-ci-candidate.js::*	23.5
-scripts/verify-installed-runtime.js::*	35.9
-scripts/verify-upstream-receipt.js::*	24.8
 src/install.js::*	21.1
 src/runtime-locks.js::*	33.6
 src/ui.js::*	46.2
