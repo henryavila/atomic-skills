@@ -557,6 +557,7 @@ import importlib.util, pathlib, sys
 spec = importlib.util.spec_from_file_location("progress", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+from progress_lib import panel_files
 root = pathlib.Path(sys.argv[2])
 real = root / "real"
 real.mkdir()
@@ -564,11 +565,11 @@ link = root / "link"
 link.symlink_to(real, target_is_directory=True)
 node = link / "node"
 node.write_text("")
-module.sys.executable = str(link / "python")
-module.shutil.which = lambda name: str(node) if name == "node" else None
-parts = module.panel_path().split(":")
-assert str(link) in parts, module.panel_path()
-assert str(real) not in parts, module.panel_path()
+panel_files.sys.executable = str(link / "python")
+panel_files.shutil.which = lambda name: str(node) if name == "node" else None
+parts = panel_files.panel_path().split(":")
+assert str(link) in parts, panel_files.panel_path()
+assert str(real) not in parts, panel_files.panel_path()
 `;
     const res = spawnSync(PYTHON3, ['-c', script, PROGRESS_PY, root], {
       encoding: 'utf8',
@@ -2112,10 +2113,11 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("progress", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+from progress_lib import panel_files
 def explode():
     raise ValueError("cannot render")
-module.render_manifest = explode
-module.refresh_manifest()
+panel_files.render_manifest = explode
+panel_files.refresh_manifest()
 print("ok")
 `;
     const res = spawnSync(PYTHON3, ['-c', script, PROGRESS_PY], {

@@ -7,7 +7,6 @@ scripts/generate-skill-docs.js::*	100
 scripts/lib/frontmatter.js::*	22.7
 scripts/new-skill.js::*	100
 scripts/run-tests.mjs::*	100
-scripts/test-with-upstream-pack.js::*	100
 scripts/validate-host-qualification.js::*	25
 scripts/validate-skills.js::*	100
 scripts/verify-ci-candidate.js::*	23.5
