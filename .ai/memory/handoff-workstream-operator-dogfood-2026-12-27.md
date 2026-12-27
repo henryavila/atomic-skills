@@ -29,3 +29,9 @@ Executado sobre o código entregue em `feat/workstream-operator-control` (`0eb10
 ## Conclusão
 
 Nenhum defeito bloqueante no laço operador ↔ orquestrador; os fluxos sem hooks (`say`) e com hooks, o handoff para `/batch`, a adoção de `--next` na próxima leva e as recusas single-use funcionaram no CLI entregue. Ainda pendente: o dogfood **humano ao vivo** em IDE (sessões reais `/atomic-skills:workstream` e `/atomic-skills:batch`, com e sem hooks registrados).
+
+## Continuação em outro computador / outro agente (27/12/2026)
+
+- **Fonte de verdade:** branch `feat/workstream-operator-control`, validada em `main`; plano `docs/plans/2026-12-18-workstream-operator-control.md`, design `docs/design/delegate-workstream-operator.md`, esta memória e `reference-workstream-operator-control-2026-12-18.md`. Cartões, outputs e `runs.jsonl` do delegate são **locais** (`~/.atomic-skills/delegate/`) e não viajam no git — não dependa deles noutra máquina.
+- **Para retomar:** (1) F4/T-002 dogfood humano ao vivo em IDE; (2) atritos 1/4 do dogfood (frase de `--id` obrigatório em `workstream.md`; mensagem de recusa de reuso após `decide`); (3) F5 só a pedido; (4) revisão/merge do PR.
+- **Ambiente de verificação:** usar o binário real do Node no início do PATH (não shim `yerd`, que falha com `HOME` sobrescrito), `PYTHONDONTWRITEBYTECODE=1`, e suíte com `--test-concurrency=4` para evitar a corrida de `tests/progress-collector.test.js`. Worktree novo do delegate precisa de `node_modules/` e `qa/.venv/` ignorados (diretórios de symlinks para o checkout principal). `agy` só executa `command(git)`: docs gerados e gates rodam no host.
