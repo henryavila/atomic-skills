@@ -16,35 +16,36 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
 import { buildCatalogJson } from './lib/build-catalog-json.js';
+import { isDirectExecution } from '../src/runtime-paths.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const PROJECT_ROOT = join(__dirname, '..');
-const CATALOG_YAML = join(PROJECT_ROOT, 'meta', 'catalog.yaml');
-const CATALOG_JSON = join(PROJECT_ROOT, 'meta', 'catalog.json');
+const PROJECT_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Normalize EOLs so --check is portable under Windows checkout (CRLF vs LF). */
 function normalizeEol(text) {
   return String(text).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 }
 
-function main() {
-  const checkMode = new Set(process.argv.slice(2)).has('--check');
+/** Write or check meta/catalog.json under `projectRoot`; returns the exit code. */
+export function main({ args = process.argv.slice(2), projectRoot = PROJECT_ROOT, out = console } = {}) {
+  const checkMode = args.includes('--check');
+  const catalogJsonPath = join(projectRoot, 'meta', 'catalog.json');
 
-  const catalogData = parse(readFileSync(CATALOG_YAML, 'utf8'));
+  const catalogData = parse(readFileSync(join(projectRoot, 'meta', 'catalog.yaml'), 'utf8'));
   const records = buildCatalogJson(catalogData);
   const expected = JSON.stringify(records, null, 2) + '\n';
 
   if (checkMode) {
-    const current = existsSync(CATALOG_JSON) ? readFileSync(CATALOG_JSON, 'utf8') : '';
+    const current = existsSync(catalogJsonPath) ? readFileSync(catalogJsonPath, 'utf8') : '';
     if (normalizeEol(current) !== normalizeEol(expected)) {
-      console.error('✖ meta/catalog.json is stale — run `npm run generate-docs` to update.');
-      process.exit(1);
+      out.error('✖ meta/catalog.json is stale — run `npm run generate-docs` to update.');
+      return 1;
     }
-    process.exit(0);
+    return 0;
   }
 
-  writeFileSync(CATALOG_JSON, expected, 'utf8');
-  console.log(`✓ meta/catalog.json generated (${records.length} skills)`);
+  writeFileSync(catalogJsonPath, expected, 'utf8');
+  out.log(`✓ meta/catalog.json generated (${records.length} skills)`);
+  return 0;
 }
 
-main();
+if (isDirectExecution(import.meta.url)) process.exitCode = main();

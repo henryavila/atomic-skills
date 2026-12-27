@@ -12,6 +12,7 @@ import { readdirSync, statSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { isDirectExecution } from '../src/runtime-paths.js';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -34,24 +35,29 @@ function collectTestFiles(dir, acc = []) {
   return acc;
 }
 
-const files = [
-  ...collectTestFiles(join(ROOT, 'tests')),
-  ...collectTestFiles(join(ROOT, 'test')),
-].sort();
+/** Run node --test on every *.test.js under tests/ and test/; returns the exit code. */
+export function main({ projectRoot = ROOT, spawn = spawnSync, out = console } = {}) {
+  const files = [
+    ...collectTestFiles(join(projectRoot, 'tests')),
+    ...collectTestFiles(join(projectRoot, 'test')),
+  ].sort();
 
-if (files.length === 0) {
-  console.error('run-tests: no *.test.js files found under tests/ or test/');
-  process.exit(2);
+  if (files.length === 0) {
+    out.error('run-tests: no *.test.js files found under tests/ or test/');
+    return 2;
+  }
+
+  const result = spawn(process.execPath, ['--test', ...files], {
+    cwd: projectRoot,
+    stdio: 'inherit',
+    env: process.env,
+  });
+
+  if (result.error) {
+    out.error(result.error);
+    return 1;
+  }
+  return result.status ?? 1;
 }
 
-const result = spawnSync(process.execPath, ['--test', ...files], {
-  cwd: ROOT,
-  stdio: 'inherit',
-  env: process.env,
-});
-
-if (result.error) {
-  console.error(result.error);
-  process.exit(1);
-}
-process.exit(result.status ?? 1);
+if (isDirectExecution(import.meta.url)) process.exitCode = main();
