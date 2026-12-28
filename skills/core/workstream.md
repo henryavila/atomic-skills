@@ -5,18 +5,22 @@ If `{{ARG_VAR}}` was provided, inspect its first token:
 - `decide` — present open decisions (question, options, recommendation), wait for the operator's literal reply, capture a fresh single-use message id (hook or `workstream say`), and record `workstream decide`.
 - `triage` — show untriaged messages, `inbox` items, and loose ends, propose destinations, confirm, and run `workstream triage` (plus `workstream add` when creating an item).
 - `add` — add an operator demand (`inbox`, `decision`, `operator_task`, or `wait`), defaulting to `--next` while a leva is open.
+- `edit` — change the question, options or recommendation of a decision nobody answered yet.
+- `policy` — show the policy (what the agent does alone, parallel cards, push, message storage) and change it with the operator's explicit yes.
+- `wait-ci` — wait for the pull requests of delivered cards, only when the operator asks.
 - `start` — show leva readiness and hand off explicitly to `/atomic-skills:batch` (in this conversation, or the operator runs `/atomic-skills:batch` in a separate orchestrator session).
 - `close` — mark items `done` or `drop` as requested, pre-check readiness, and run `workstream close` only on explicit owner request.
-- Any other token (including `approve`, which is not accepted and is not a flow) — show the six valid flows (`status`, `decide`, `triage`, `add`, `start`, `close`) as help and ask the operator what they want to do via {{ASK_USER_QUESTION_TOOL}}; never guess.
+- Any other token (including `approve`, which is not accepted and is not a flow) — show the nine valid flows (`status`, `decide`, `triage`, `add`, `edit`, `policy`, `wait-ci`, `start`, `close`) as help and ask the operator what they want to do via {{ASK_USER_QUESTION_TOOL}}; never guess.
 
 ## Iron Law
 
 THE OPERATOR SPEAKS; THE AGENT RECORDS; THE RUNNER DECIDES.
 
 <HARD-GATE>
-- Never run `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, `wait-ci`, `merge`, `workstream batch open/usage/close`, or `workstream approve`, and never select or switch a workstream by mutable session binding (never use `workstream bind`).
+- Never run `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, `merge`, `workstream batch open/usage/close`, or `workstream approve`, and never select or switch a workstream by mutable session binding (never use `workstream bind`).
 - Never run `workstream decide` without an explicit operator message from this conversation and a fresh, single-use captured message id (from the hook or `workstream say`): never reuse an old, already consumed, or already triaged id, and never fabricate or invent a message id.
 - In the no-hook path, pass only the literal text of the operator's current message to `workstream say --text`, and pass only the captured id to `workstream decide --message`.
+- Never run `workstream policy set` without the operator's explicit yes to the exact change in this conversation: the policy decides what the agent pushes and merges alone and whether the operator's words are committed.
 - Never answer a decision for the operator; always show the question, options, and recommendation before deciding.
 - Never edit events, `STATUS.md`, cards, or `inbox.jsonl` by hand; only the runner writes workstream state.
 - Never start or continue a leva automatically or in the background; only hand off to `/atomic-skills:batch` upon explicit operator request.
@@ -44,7 +48,15 @@ To discover all registered workstreams (open and closed) locally without calling
 python3 {{ASSETS_PATH}}/delegate.py workstream list --json
 ```
 
-Each entry returns `id`, `open`, `home`, `branch`, `goal`, `done_when`, `bound` (true only when the current worktree or branch matches the fixed binding), and `batch` (`{id, open, can_close}` or `null`).
+To see every open workstream at once with how much waits for the operator in each, use `overview` (local facts, no `gh`, no message or item text):
+
+```bash
+python3 {{ASSETS_PATH}}/delegate.py workstream overview --json
+```
+
+Each `overview` entry adds `readable` (false when the `home` was removed or is on another branch; `operator` is then `null`, and a workstream closed before its home went away cannot be told apart) and `operator` (`decisions`, `operator_tasks`, `inbox_items`, `untriaged_messages` and `approve_route`, true when a ready card only waits for the route approval).
+
+Each `list` entry returns `id`, `open`, `home`, `branch`, `goal`, `done_when`, `bound` (true only when the current worktree or branch matches the fixed binding), and `batch` (`{id, open, can_close}` or `null`).
 
 ## Panel and Operator Queue
 
@@ -111,6 +123,36 @@ Add an operator-level demand (`inbox`, `decision`, `operator_task`, or `wait`); 
    (Include required type options such as `--text`, `--option`/`--recommendation`, or `--until-date`/`--until-item`/`--condition`, and `--origin <msg-id>` when converting a captured message.)
 3. Omit `--next` to enter the currently open leva **only** when the operator explicitly asks to place the item in the current leva, after warning them that adding it to the current leva blocks `batch close` until resolved.
 4. Hook-captured messages (`inbox.jsonl`) while a leva is open are not tied to the `--next` backlog option: they stay untriaged in the local inbox, may trigger a once-per-chain `Stop` hook block until triaged, and—if still untriaged when the leva closes—are carried forward as `carried_messages` (requiring triage before `workstream close`, so triage them promptly).
+
+### `edit`
+
+Only for a `decision` that is still open; an answered or dropped one is refused, and so is any other item type.
+
+1. Show the current question, `options` and `recommendation`, and the wording that would replace them. Wait for the operator's explicit request or confirmation.
+2. Record only what changes; `--option` replaces the whole list, so pass every option:
+   ```bash
+   python3 {{ASSETS_PATH}}/delegate.py workstream edit <decision> [--title "<question>"] [--option "<a>" --option "<b>"] [--recommendation "<text>"] [--workstream <id>]
+   ```
+3. Show the new question before taking an answer. The runner refuses a message said before the change as its answer: capture a new one.
+
+### `policy`
+
+1. Show `policy` from `workstream status --json`: `max_parallel`, `push` (`manual` or `always`), `store_messages` and `agent_does`. Without a request to change it, stop there.
+2. State the exact change and its effect: `push always` lets the agent push and open pull requests, `merge_on_green_ci` lets it merge, `remove_integrated_worktree` lets it delete integrated worktrees and branches, and `store_messages true` commits the operator's words to the repository. Wait for the explicit yes.
+3. Capture that yes as in `decide` (hook id or `workstream say`) and record only the keys that change; `--agent-does` replaces the whole list and `--no-agent-does` empties it:
+   ```bash
+   python3 {{ASSETS_PATH}}/delegate.py workstream policy set [--max-parallel <n>] [--push manual|always] [--store-messages true|false] [--agent-does <name>]... [--no-agent-does] --message <id> [--workstream <id>]
+   ```
+
+### `wait-ci`
+
+Only when the operator asks to wait for the checks. It reads pull requests through `gh`, writes nothing and never merges.
+
+```bash
+python3 {{ASSETS_PATH}}/delegate.py workstream wait-ci [--timeout <seconds>] [--workstream <id>]
+```
+
+Exit 2 means a pending pull request settled: the changed cards are on stderr as `<item> <value> <url>`; show them. Exit 0 with no output means nothing was pending, the time ended or `gh` did not answer: read `workstream status --json` and show each card's `ci` instead of saying the checks passed. Merging stays with the orchestrator.
 
 ### `start`
 

@@ -1062,6 +1062,7 @@ core:
     when_to_use:
       - 'You want to inspect the workstream panel, open decisions, operator tasks, or untriaged inbox messages'
       - 'You want to answer a workstream decision, triage inbox items, or add a demand'
+      - 'You want to reword an open decision, change the workstream policy, or see every open workstream at once'
       - 'You want to check leva readiness and hand off explicitly to /atomic-skills:batch'
       - 'You want to close completed items or explicitly close the workstream'
     when_not_to_use:
@@ -1083,12 +1084,12 @@ core:
     # Executor choice: control-knobs emoji and optional flow/--workstream args schema.
     emoji: '🎛️'
     version_added: '2.10.0'
-    argument_hint: '[status|decide|triage|add|start|close]'
+    argument_hint: '[status|decide|triage|add|edit|policy|wait-ci|start|close]'
     args:
       - name: flow
         kind: positional
         required: false
-        description: 'Optional flow: status (default panel + operator queue), decide, triage, add, start (handoff to /batch), or close.'
+        description: 'Optional flow: status (default panel + operator queue), decide, triage, add, edit (an open decision), policy, wait-ci, start (handoff to /batch), or close.'
       - name: '--workstream'
         kind: option
         required: false

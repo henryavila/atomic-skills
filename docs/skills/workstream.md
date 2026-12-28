@@ -15,6 +15,7 @@ Present the workstream status panel and operator queue, capture explicit operato
 **When to use:**
 - You want to inspect the workstream panel, open decisions, operator tasks, or untriaged inbox messages
 - You want to answer a workstream decision, triage inbox items, or add a demand
+- You want to reword an open decision, change the workstream policy, or see every open workstream at once
 - You want to check leva readiness and hand off explicitly to /atomic-skills:batch
 - You want to close completed items or explicitly close the workstream
 
@@ -29,7 +30,7 @@ Present the workstream status panel and operator queue, capture explicit operato
 
 | Name | Kind | Required | Description |
 |------|------|----------|-------------|
-| `flow` | positional | optional | Optional flow: status (default panel + operator queue), decide, triage, add, start (handoff to /batch), or close. |
+| `flow` | positional | optional | Optional flow: status (default panel + operator queue), decide, triage, add, edit (an open decision), policy, wait-ci, start (handoff to /batch), or close. |
 | `--workstream` | option | optional | Explicit workstream id when fixed worktree/branch resolution does not select it. |
 
 **Examples:**

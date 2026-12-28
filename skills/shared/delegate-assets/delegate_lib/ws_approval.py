@@ -1,4 +1,5 @@
 """The workstream route approval: the profiles it holds and the cards it covers."""
+import datetime as dt
 import hashlib
 import json
 
@@ -59,3 +60,22 @@ def message_text(message):
 def message_sha256(message):
     """The digest that binds an approval or a decision to the captured message."""
     return hashlib.sha256(message_text(message).encode("utf-8")).hexdigest()
+
+
+def _moment(raw):
+    try:
+        return dt.datetime.fromisoformat(str(raw))
+    except ValueError:
+        return None
+
+
+def refuse_stale_answer(events, item_id, message):
+    """Refuse words said before the question they would answer was last changed."""
+    changed = [event.get("at") for event in events if event.get("type") == "item_changed"
+               and (event.get("data") or {}).get("item") == item_id]
+    if not changed:
+        return
+    said, last = _moment(message.get("at")), _moment(changed[-1])
+    if said is None or last is None or said < last:
+        usage_error('message "%s" was said before decision "%s" was changed; show the new '
+                    "question and capture a new answer" % (message.get("id"), item_id))

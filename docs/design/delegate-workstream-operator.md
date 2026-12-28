@@ -38,7 +38,11 @@ O agente operador **nunca** roda `approve` nem comandos `workstream batch ...`. 
 | `workstream close` | sim | só a pedido explícito do dono; pré-checagem mostra os motivos; `--force` só a pedido explícito |
 | `workstream approve --message <id>` | não | executado pelo `/batch` no contexto do orquestrador com o sim explícito capturado; a skill operadora nunca roda e `approve` não é token de `{{ARG_VAR}}` |
 | `workstream batch open/usage/close` | não | `/batch` no contexto do orquestrador; a skill operadora só exibe prontidão e cita a linha fixa quando o runner a imprime |
-| `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, `wait-ci`, merge | não | orquestrador (`wait-ci` fica para F5) |
+| `workstream overview [--json]` | sim | leitura; só fatos locais, sem `gh` e sem texto de mensagem |
+| `workstream edit` | sim | só decisão aberta, a pedido do operador; invalida resposta dita antes da mudança |
+| `workstream policy set --message <id>` | sim | sim explícito à mudança exata, com id novo/single-use |
+| `workstream wait-ci` | sim | só quando o operador pede para esperar; nunca mescla |
+| `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, merge | não | orquestrador |
 | `workstream init`, `card`, `hook`, `bind` | não | setup/registro; a seleção de workstream nunca usa binding de sessão mutável |
 | editar eventos, `STATUS.md`, cartões, `inbox.jsonl` | nunca | só o runner escreve o estado |
 
@@ -48,7 +52,7 @@ O agente operador **nunca** roda `approve` nem comandos `workstream batch ...`. 
 - No caminho sem hook, `say --text` recebe só o texto literal da mensagem atual do operador; `decide` recebe só o id capturado, nunca uma resposta inventada ou parafraseada.
 - Nunca responder uma decisão pelo operador; mostrar pergunta, opções e recomendação antes de decidir.
 - Mostrar a rota (executor, review route, cheap reviewer e aviso de Muse/risco) no painel, sem aprovar.
-- Nunca rodar `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, `wait-ci`, merge, `workstream batch open/usage/close` nem `workstream approve`; nunca selecionar/trocar workstream por binding de sessão mutável.
+- Nunca rodar `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, merge, `workstream batch open/usage/close` nem `workstream approve`; nunca selecionar/trocar workstream por binding de sessão mutável.
 - Nunca iniciar ou continuar leva automaticamente ou em background: só fazer handoff para `/batch` após pedido explícito do operador.
 - Nunca `--force` nem `close` sem pedido explícito do dono; a recusa do runner é a resposta.
 - Token desconhecido em `{{ARG_VAR}}` (inclusive `approve`) mostra a ajuda e pergunta; nunca adivinha.
@@ -109,7 +113,7 @@ O painel é montado só de leituras: `status --json` (goal/done-when, rota aprov
 
 ## Fluxos de `{{ARG_VAR}}` na skill
 
-O primeiro token opcional de `/atomic-skills:workstream` é um dos seis: `status`, `decide`, `triage`, `add`, `start`, `close`. Ausente = painel + fila do operador. `approve` não é fluxo e não é aceito; token desconhecido mostra a ajuda e pergunta, nunca adivinha. `status`/ausente só mostra; `decide` mostra e espera a resposta explícita, captura via id do hook ou `say` e chama `decide` com id novo; `triage` mostra e propõe destinos por id, confirma e chama `triage` em lote (e `add` se virar item); `add` adiciona demanda com `--next` por padrão quando há leva aberta (ou na leva atual só a pedido explícito, com aviso); `start` mostra prontidão e faz handoff para `/batch`; `close` marca `done`/`drop` e fecha o workstream só a pedido explícito, mostrando a recusa do runner.
+O primeiro token opcional de `/atomic-skills:workstream` é um dos nove: `status`, `decide`, `triage`, `add`, `edit`, `policy`, `wait-ci`, `start`, `close`. Ausente = painel + fila do operador. `approve` não é fluxo e não é aceito; token desconhecido mostra a ajuda e pergunta, nunca adivinha. `status`/ausente só mostra; `decide` mostra e espera a resposta explícita, captura via id do hook ou `say` e chama `decide` com id novo; `triage` mostra e propõe destinos por id, confirma e chama `triage` em lote (e `add` se virar item); `add` adiciona demanda com `--next` por padrão quando há leva aberta (ou na leva atual só a pedido explícito, com aviso); `start` mostra prontidão e faz handoff para `/batch`; `close` marca `done`/`drop` e fecha o workstream só a pedido explícito, mostrando a recusa do runner.
 
 ## Design histórico × código atual
 

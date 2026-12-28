@@ -10,11 +10,14 @@ from delegate_lib.config import CLAUDE_REVIEWS, MUSE_PROFILES, MUSE_WARNING
 from delegate_lib.model_policy import check_one_cheap_reviewer
 from delegate_lib.core import common_dir_path, git, repo_identity, usage_error
 from delegate_lib.ws_approval import (
-    approval_profiles, latest_approval, message_sha256, message_text,
+    approval_profiles, latest_approval, message_sha256, message_text, refuse_stale_answer,
 )
 from delegate_lib.ws_advance import advance_card, advance_step
 from delegate_lib.ws_batch import batch_value, members, open_batch, summary_lines
-from delegate_lib.ws_items import ITEM_ID_RE, build_item, fold_events, item_problems
+from delegate_lib.ws_home import create_home
+from delegate_lib.ws_items import (
+    AGENT_DOES, ITEM_ID_RE, build_item, fold_events, item_problems,
+)
 from delegate_lib.ws_loose import loose_ends
 from delegate_lib.ws_next import next_result
 from delegate_lib.ws_pr import read_pr_facts
@@ -150,14 +153,27 @@ def _check_init_conflicts(slug, home, branch):
                         % (branch, existing_id))
 
 
+def _init_home(a):
+    """The worktree that keeps the folder: the one named, the current one, or a new one."""
+    if a.home_branch and not a.create_home:
+        usage_error("--home-branch needs --create-home")
+    if not a.create_home:
+        return _resolve_home(a)
+    if a.home:
+        usage_error("--home names an existing worktree and --create-home makes one: pass one of them")
+    return create_home(os.getcwd(), a.id, a.home_branch, a.integration_ref)
+
+
 def cmd_init(a):
     slug = require_slug()
     if not valid_id(a.id):
         usage_error("invalid workstream id: use 1 to 64 letters, digits, dots, underscores or hyphens")
     if a.max_parallel is not None and a.max_parallel < 1:
         usage_error("--max-parallel must be an integer of at least 1")
-    home = _resolve_home(a)
-    if registry_dir(slug, a.id).exists() or workstream_folder(home, a.id).exists():
+    if registry_dir(slug, a.id).exists():
+        usage_error('workstream "%s" already exists' % a.id)
+    home = _init_home(a)
+    if workstream_folder(home, a.id).exists():
         usage_error('workstream "%s" already exists' % a.id)
     branch = _init_branch(home)
     _check_init_conflicts(slug, home, branch)
@@ -334,7 +350,7 @@ def _message_by_id(inbox, message_id):
     return None
 
 
-def _consume_message(slug, ws_id, events, message_id):
+def consume_message(slug, ws_id, events, message_id):
     """Look up `message_id` in the inbox and refuse reuse after any triage/decide/approve."""
     message = _message_by_id(read_inbox(slug, ws_id), message_id)
     if message is None:
@@ -345,18 +361,25 @@ def _consume_message(slug, ws_id, events, message_id):
     return message
 
 
+def open_decision(items, states, item_id):
+    """The decision `item_id` names, still open; exit 2 when it is anything else."""
+    item = _require_item(items, item_id)
+    if item.get("type") != "decision":
+        usage_error('item "%s" is not a decision' % item_id)
+    state = (states.get(item_id) or {}).get("state")
+    if state == "answered":
+        usage_error('decision "%s" is already answered' % item_id)
+    if state in CLOSED_STATES:
+        usage_error('decision "%s" is already closed' % item_id)
+    return item
+
+
 @writes_open_workstream
 def cmd_decide(a, slug, ws_id, home):
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
-    item = _require_item(items, a.decision)
-    if item.get("type") != "decision":
-        usage_error('item "%s" is not a decision' % a.decision)
-    state = (states.get(a.decision) or {}).get("state")
-    if state == "answered":
-        usage_error('decision "%s" is already answered' % a.decision)
-    if state in CLOSED_STATES:
-        usage_error('decision "%s" is already closed' % a.decision)
-    message = _consume_message(slug, ws_id, events, a.message)
+    open_decision(items, states, a.decision)
+    message = consume_message(slug, ws_id, events, a.message)
+    refuse_stale_answer(events, a.decision, message)
     data = {
         "item": a.decision,
         "answer": a.answer,
@@ -376,7 +399,7 @@ def cmd_decide(a, slug, ws_id, home):
 @writes_open_workstream
 def cmd_approve(a, slug, ws_id, home):
     events, _, definition, _, _ = load_workstream(slug, home, ws_id)
-    message = _consume_message(slug, ws_id, events, a.message)
+    message = consume_message(slug, ws_id, events, a.message)
     route = approval_profiles(a.route)
     review_route = approval_profiles(a.review_route, review=True)
     check_one_cheap_reviewer(review_route)
@@ -591,11 +614,14 @@ def _add_definition_parsers(commands):
     init.add_argument("--goal", required=True)
     init.add_argument("--done-when", required=True)
     init.add_argument("--home")
+    init.add_argument("--create-home", action="store_true",
+                      help="cut the home worktree in <repo>-delegate/<id>")
+    init.add_argument("--home-branch", help="branch of the new home; default workstream/<id>")
     init.add_argument("--integration-ref", default="origin/main")
     init.add_argument("--max-parallel", type=int, default=2)
     init.add_argument("--push", choices=("manual", "always"), default="manual")
     init.add_argument("--agent-does", action="append",
-                      choices=("merge_on_green_ci", "remove_integrated_worktree"),
+                      choices=AGENT_DOES,
                       default=[])
     init.set_defaults(f=cmd_init)
 
@@ -681,6 +707,7 @@ def add_workstream_parser(sub):
     advance.add_argument("--workstream")
     advance.set_defaults(f=cmd_advance)
     add_read_parsers(commands)
+    add_owner_parsers(commands)
     add_wait_parser(commands)
     add_hook_parsers(commands)
     add_batch_parsers(commands)
@@ -689,6 +716,13 @@ def add_workstream_parser(sub):
 def add_read_parsers(commands):
     """Register `list`, `inbox` and `say`; imported here to keep ws_cli.py under its line ceiling."""
     from delegate_lib.ws_cli_read import add_read_parsers as _register
+
+    _register(commands)
+
+
+def add_owner_parsers(commands):
+    """Register `policy` and `edit`; imported here because ws_owner reads this module."""
+    from delegate_lib.ws_owner import add_owner_parsers as _register
 
     _register(commands)
 
