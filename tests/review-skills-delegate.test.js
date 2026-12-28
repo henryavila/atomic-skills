@@ -77,12 +77,26 @@ describe('review skills run their reviewers through the delegate', () => {
   // One path only: the runner's reviewers read, the host verifies, and a fix is
   // a card of its own. These are the pieces of the reviews the host ran itself.
   const HOST_REVIEW = [
-    /git stash/, /\/tmp\//, /\{\{REPLACE_TOOL\}\}/, /\{\{INVESTIGATOR_TOOL\}\}/,
+    /git stash/, /\/tmp\//, /\{\{INVESTIGATOR_TOOL\}\}/,
     /Flow [A-D]\b/, /self-loop/i, /VERIFICATION LOOP/i, /local-only/, /briefing-template/,
   ];
   const DELEGATE_ONLY = {
     'review-code': ['skills/core/review-code.md', 'skills/shared/local-review-assets/diff-capture.md'],
+    // The host edits the plan, so this skill does name the edit tool.
+    'review-plan': ['skills/core/review-plan.md', 'skills/shared/review-plan-assets/plan-initiative-depth.md'],
   };
+
+  it('review-code edits no file', () => {
+    assert.ok(DELEGATE_ONLY['review-code'].every((rel) => !read(rel).includes('{{REPLACE_TOOL}}')));
+  });
+
+  it('review-plan names no skill, script or receipt that is gone', () => {
+    const text = DELEGATE_ONLY['review-plan'].map(read).join('\n');
+    assert.doesNotMatch(text, /project-status|project-plan|find-unreviewed-plans|same-family remap|Sealed envelope/);
+    const scripts = [...text.matchAll(/scripts\/[a-z-]+\.js/g)].map((match) => match[0]);
+    assert.ok(scripts.length > 0);
+    assert.deepEqual(scripts.filter((rel) => !existsSync(join(REPO_ROOT, rel))), []);
+  });
 
   for (const [skill, files] of Object.entries(DELEGATE_ONLY)) {
     it(`${skill} has no reviewer, loop, stash or edit of its own`, () => {

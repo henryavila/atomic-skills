@@ -32,7 +32,7 @@ Skip this section when the plan is the only attached file. A source is a require
 
 ## When the plan carries initiative blocks
 
-Skip this section when the attached plan has no `---INITIATIVE` line. Each block is the task detail of one phase. Never edit an initiative file. Cite the line of the plan and of the initiative for each finding:
+Skip this section when the attached plan has no `---INITIATIVE` line. Each block is the task detail of one phase, copied from the file its first line names; open that file for its line numbers. Never edit an initiative file. Cite the line of the plan and of the initiative for each finding:
 
 1. Gate and tasks: every exit gate of a phase is delivered by at least one task of its initiative.
 2. Contradictions: no task contradicts a task of another initiative.

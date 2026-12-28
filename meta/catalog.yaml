@@ -174,52 +174,48 @@ core:
 
   review-plan:
     name: review-plan
-    title: 'Review Plan — Adversarial (Local + Delegate)'
-    description: 'Adversarial review of an implementation plan. Step 0 picks mode: local self-loop, delegated review by another model family through the delegate runner, or both (local first, then delegate on the cleaned plan). Optional cross-reference against external artifacts.'
+    title: 'Review Plan — Adversarial, by Another Model Family'
+    description: 'Adversarial review of an implementation plan by reviewers of another model family, through the delegate runner, optionally against its source artifacts (PRD, specs, designs) and initiatives; you verify the findings and edit the plan once with the accepted ones. --mode=ground-truth checks the plan against the code instead.'
     value_pitch: >
       A plan reviewed by its own author inherits every blind spot that wrote
-      it — the gaps read as completeness from the inside. `review-plan` runs
-      adversarial passes that actively hunt for what's missing: a fast local
-      self-loop, a reviewer of another model family picked by the delegate
-      runner that can't see your intent, or both. It surfaces the unhandled edge case, the optimistic assumption,
-      and the silent dependency *before* execution turns them into rework —
-      and never approves without cited evidence.
+      it — the gaps read as completeness from the inside. `review-plan` hands
+      the plan to a reviewer of another model family, picked by the delegate
+      runner, that can't see your intent. It surfaces the unhandled edge case,
+      the optimistic assumption, and the silent dependency *before* execution
+      turns them into rework — and never approves without cited evidence.
     purpose: >
-      Adversarially review an implementation plan before it runs — locally
-      (fast, cheap), through the delegate runner by a reviewer of another
-      model family, or both (default: local first, then the delegated review
-      of the cleaned plan) — hunting for gaps, missing edge cases, and optimistic
-      assumptions, and approving only on cited evidence. Optionally
-      cross-references the plan against its source PRD/spec.
+      Adversarially review an implementation plan before it runs, through the
+      delegate runner, by a reviewer of another model family — hunting for
+      gaps, missing edge cases, and optimistic assumptions, and approving only
+      on cited evidence. Optionally checks the plan against its source
+      PRD/spec. The ground-truth mode checks its premises against the code.
     when_to_use:
       - 'You finished writing a plan and want a structural review'
-      - 'Significant plan about to enter execution (both mode recommended)'
-      - 'Cross-model bug hunt against self-preference bias (delegate or both)'
+      - 'Significant plan about to enter execution'
+      - 'Cross-model bug hunt against self-preference bias'
       - 'Plan was derived from a PRD/spec and you want coverage verification'
     when_not_to_use:
       - 'Plan is still brainstorming (not structured yet)'
       - 'Trivial plan (skip review entirely)'
-      - 'No delegate reviewer of another family can run (use --mode=local)'
+      - 'No delegate reviewer of another family can run'
       - 'Post-ship residual / intent-vs-delivered system audit (use audit-delivery — hard on phase-done)'
     examples:
       - command: '/atomic-skills:review-plan docs/plans/migration.md'
-        description: 'Interactive picker — chooses mode + cross-ref'
-      - command: '/atomic-skills:review-plan docs/plans/migration.md --mode=local'
-        description: 'Force local-only self-loop (consistency — not ground-truth)'
+        description: 'Reviewer of another model family; asks which source artifacts to attach'
+      - command: '/atomic-skills:review-plan docs/plans/migration.md --cross-ref=docs/prd.md --reviewers=2'
+        description: 'Two reviewers of different families check the plan against its PRD'
       - command: '/atomic-skills:review-plan docs/plans/migration.md --mode=ground-truth'
         description: 'Plan↔code ground-truth (A+B) — mandatory before implement; alias --mode=gt'
-      - command: '/atomic-skills:review-plan docs/plans/migration.md --mode=both'
-        description: 'Local then a reviewer of another family through the delegate'
     related: [review-code, audit-delivery, delegate]
     tags: [review, planning, adversarial, cross-model, ground-truth]
     ide_compatibility: [claude-code, antigravity, cursor, codex]
     requires_args: true
     mutates_repo: true
     network_required: true
-    one_liner: 'Adversarial plan review with local/ground-truth/delegate/both modes'
+    one_liner: 'Adversarial plan review by another model family, plus a ground-truth mode'
     emoji: '🔍'
     version_added: '2.0.0'
-    argument_hint: '<plan.md> [--mode=local|ground-truth|gt|delegate|both] [--reviewers=N] [xref flags]'
+    argument_hint: '<plan.md> [--mode=ground-truth|gt] [--reviewers=N] [--workstream=<id>] [xref flags]'
     args:
       - name: plan-path
         kind: positional
@@ -228,7 +224,7 @@ core:
       - name: '--mode'
         kind: option
         required: false
-        description: 'Force a review mode (local, ground-truth/gt, delegate, both, or the v2.x alias internal). Skips the Step 0a picker. ground-truth is specialized plan↔code Flow E (required before implement).'
+        description: 'ground-truth (alias gt) runs the plan↔code Flow E, required before implement, instead of the delegated review.'
       - name: '--reviewers'
         kind: option
         required: false
@@ -237,10 +233,14 @@ core:
         kind: option
         required: false
         description: 'Delegate review route to use instead of the configured one (comma-separated profiles).'
+      - name: '--workstream'
+        kind: option
+        required: false
+        description: 'Take the yes to the reviewers from the route this workstream approved.'
       - name: '--no-cross-ref'
         kind: flag
         required: false
-        description: 'Skip the Step 0b cross-ref picker; force internal-only.'
+        description: 'Skip the cross-ref question; review the plan without source artifacts.'
       - name: '--cross-ref'
         kind: option
         required: false
@@ -250,7 +250,7 @@ core:
         required: false
         description: 'Alias of --cross-ref (compat with v2.x).'
     output_artifacts:
-      - '.atomic-skills/reviews/YYYY-MM-DD-HHMM-<slug>.md (delegate/both modes)'
+      - '.atomic-skills/reviews/YYYY-MM-DD-HHMM-<slug>.md (delegated review)'
     dependencies: [git, python3]
     iron_law: 'NO APPROVAL WITHOUT EVIDENCE.'
     schema_version: '0.2'
