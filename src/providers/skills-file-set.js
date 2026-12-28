@@ -19,8 +19,7 @@ export const DEFAULT_MEMORY_PATH = '.ai/memory/';
 
 /**
  * Pure computation of the atomic-skills file set — skill bodies, shared assets
- * (including arbitrary subdir recursion, e.g. codex-bridge-assets/providers/ and
- * codex-bridge-assets/providers/{codex,grok}/) and the per-IDE namespace root —
+ * (including arbitrary subdir recursion, e.g. delegate-assets/delegate_lib/) and the per-IDE namespace root —
  * returned as `[{ path, content }]` with project-root-relative paths. This is
  * the declarative file-set domain (P2) the reconcileFileSet effect manages.
  *

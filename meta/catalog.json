@@ -120,7 +120,7 @@
   {
     "id": "/atomic-skills:review-plan",
     "icon": "🔍",
-    "oneLiner": "Adversarial plan review with local/ground-truth/codex/both modes",
+    "oneLiner": "Adversarial plan review with local/ground-truth/delegate/both modes",
     "facets": [
       "review",
       "planning",
@@ -128,17 +128,17 @@
       "cross-model",
       "ground-truth"
     ],
-    "summary": "Adversarially review an implementation plan before it runs — locally (fast, cheap), via a cross-model codex envelope (~$1-2), or both (default: local first, then codex on the cleaned plan in a sealed envelope) — hunting for gaps, missing edge cases, and optimistic assumptions, and approving only on cited evidence. Optionally cross-references the plan against its source PRD/spec.",
+    "summary": "Adversarially review an implementation plan before it runs — locally (fast, cheap), through the delegate runner by a reviewer of another model family, or both (default: local first, then the delegated review of the cleaned plan) — hunting for gaps, missing edge cases, and optimistic assumptions, and approving only on cited evidence. Optionally cross-references the plan against its source PRD/spec.",
     "pros": [
       "You finished writing a plan and want a structural review",
       "Significant plan about to enter execution (both mode recommended)",
-      "Cross-model bug hunt against self-preference bias (codex or both)",
+      "Cross-model bug hunt against self-preference bias (delegate or both)",
       "Plan was derived from a PRD/spec and you want coverage verification"
     ],
     "cons": [
       "Plan is still brainstorming (not structured yet)",
       "Trivial plan (skip review entirely)",
-      "Codex CLI not installed and you need codex mode (use --mode=local)",
+      "No delegate reviewer of another family can run (use --mode=local)",
       "Post-ship residual / intent-vs-delivered system audit (use audit-delivery — hard on phase-done)"
     ],
     "examples": [
@@ -158,19 +158,19 @@
         "name": "--mode",
         "kind": "option",
         "required": false,
-        "description": "Force a review mode (local, ground-truth/gt, codex, grok, both*, external-both, or the v2.x alias internal). Skips the Step 0a picker. ground-truth is specialized plan↔code Flow E (required before implement)."
+        "description": "Force a review mode (local, ground-truth/gt, delegate, both, or the v2.x alias internal). Skips the Step 0a picker. ground-truth is specialized plan↔code Flow E (required before implement)."
       },
       {
-        "name": "--model",
+        "name": "--reviewers",
         "kind": "option",
         "required": false,
-        "description": "Force external reviewer model id (skips model picker). Use cli-default for empty --model flag. Also --model-codex / --model-grok / --ask-model."
+        "description": "Number of delegated reviewers, each of a different model family (default 1)."
       },
       {
-        "name": "--ask-model",
-        "kind": "flag",
+        "name": "--review-route",
+        "kind": "option",
         "required": false,
-        "description": "Prefer the catalog-recommended model for the external provider."
+        "description": "Delegate review route to use instead of the configured one (comma-separated profiles)."
       },
       {
         "name": "--no-cross-ref",
@@ -189,38 +189,32 @@
         "kind": "option",
         "required": false,
         "description": "Alias of --cross-ref (compat with v2.x)."
-      },
-      {
-        "name": "--allow-dirty",
-        "kind": "flag",
-        "required": false,
-        "description": "Pass through to the codex pre-flight; suppresses the dirty-tree abort."
       }
     ],
     "deps": [
-      "codex",
-      "git"
+      "git",
+      "python3"
     ],
     "outputs": [
-      ".atomic-skills/reviews/YYYY-MM-DD-HHMM-<slug>.md (codex/both modes)",
-      ".atomic-skills/reviews/INDEX.md"
+      ".atomic-skills/reviews/YYYY-MM-DD-HHMM-<slug>.md (delegate/both modes)"
     ],
     "refs": [
       "/atomic-skills:review-code",
-      "/atomic-skills:audit-delivery"
+      "/atomic-skills:audit-delivery",
+      "/atomic-skills:delegate"
     ]
   },
   {
     "id": "/atomic-skills:review-code",
     "icon": "🔬",
-    "oneLiner": "Adversarial code review with local/codex/both mode picker",
+    "oneLiner": "Adversarial code review with local/delegate/both mode picker",
     "facets": [
       "review",
       "code",
       "adversarial",
       "cross-model"
     ],
-    "summary": "Adversarially review code changes — a git ref (branch, commit, range), a scope keyword (wip = uncommitted work, branch = merge-base..HEAD, all = both), or no argument for an interactive scope picker — in clean context, with every finding tied to a file:line and no approval without evidence. Mode picker: local (fast, cheap), codex (cross-model via the OpenAI Codex CLI, ~$1-2), or both (default: local first, then codex on the byte-identical captured diff in a sealed envelope).",
+    "summary": "Adversarially review code changes — a git ref (branch, commit, range), a scope keyword (wip = uncommitted work, branch = merge-base..HEAD, all = both), or no argument for an interactive scope picker — in clean context, with every finding tied to a file:line and no approval without evidence. Mode picker: local (fast, cheap), delegate (a reviewer of another model family, picked by the delegate runner's review route), or both (default: local first, then the delegated review of the byte-identical captured diff).",
     "pros": [
       "You finished a coherent code change",
       "You just implemented something and it is still uncommitted (wip scope)",
@@ -231,7 +225,7 @@
     "cons": [
       "Nothing to review (clean tree, no commits ahead of base)",
       "Trivial change already heavily reviewed",
-      "Codex CLI not installed and you need codex mode (use --mode=local)",
+      "No delegate reviewer of another family can run (use --mode=local)",
       "You need intent-vs-delivered / half-migration proof (use audit-delivery — hard on phase-done; not a substitute for deliveryAuditGate)"
     ],
     "examples": [
@@ -251,19 +245,19 @@
         "name": "--mode",
         "kind": "option",
         "required": false,
-        "description": "Force a review mode (local, codex, grok, both*, external-both). Skips the Step 0 picker."
+        "description": "Force a review mode (local, delegate, both). Skips the Step 0 picker."
       },
       {
-        "name": "--model",
+        "name": "--reviewers",
         "kind": "option",
         "required": false,
-        "description": "Force external reviewer model id (skips model picker). Use cli-default for empty --model flag. Also --model-codex / --model-grok / --ask-model."
+        "description": "Number of delegated reviewers, each of a different model family (default 1)."
       },
       {
-        "name": "--ask-model",
-        "kind": "flag",
+        "name": "--review-route",
+        "kind": "option",
         "required": false,
-        "description": "Prefer the catalog-recommended model for the external provider."
+        "description": "Delegate review route to use instead of the configured one (comma-separated profiles)."
       },
       {
         "name": "--allow-dirty",
@@ -273,18 +267,18 @@
       }
     ],
     "deps": [
-      "codex",
-      "git"
+      "git",
+      "python3"
     ],
     "outputs": [
-      ".atomic-skills/reviews/YYYY-MM-DD-HHMM-<slug>.md (codex/both modes)",
-      ".atomic-skills/reviews/INDEX.md"
+      ".atomic-skills/reviews/YYYY-MM-DD-HHMM-<slug>.md (delegate/both modes)"
     ],
     "refs": [
       "/atomic-skills:review-plan",
       "/atomic-skills:fix",
       "/atomic-skills:hunt",
-      "/atomic-skills:audit-delivery"
+      "/atomic-skills:audit-delivery",
+      "/atomic-skills:delegate"
     ]
   },
   {

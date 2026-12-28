@@ -43,6 +43,9 @@ from delegate_lib.review_summary import (
     conclude, final_lines, fix_record, fix_step_lines, review_findings,
     review_pipeline_fields, reviewer_ran_line, reviews_summary,
 )
+from delegate_lib.review_walk import (
+    exhausted_outcome, walk_review_route,
+)
 from delegate_lib.scope import (
     scope_violations,
 )
@@ -189,41 +192,33 @@ def pending_run_step(ctx, request):
 
 def run_pending_route(ctx):
     """Try the ordered reviewers until one reads the work or the route ends."""
+    def run_step(profile):
+        return pending_run_step(ctx, StepRequest(profile, "review", ctx.p["review_card"],
+                                                 f"{ctx.base}...{ctx.head}", ctx.p["attachments"]))
+
     try:
-        for profile in ctx.route:
-            rec = pending_run_step(ctx, StepRequest(profile, "review", ctx.p["review_card"],
-                                                    f"{ctx.base}...{ctx.head}", ctx.p["attachments"]))
-            if tree_snapshot(ctx.cwd) != ctx.snapshot:
-                ctx.error, ctx.outcome = "review_wrote: tree changed after gate", "no_reviewer"
-                break
-            if rec["failure"] in REVIEW_RETRY:
-                continue
-            if rec["failure"] == "none":
-                ctx.reviewer_profile, ctx.review_rec, ctx.outcome = profile, rec, "reviewed"
-            else:
-                ctx.error = rec["failure"] + (f": {rec['hint']}" if rec.get("hint") else "")
-                ctx.outcome = "no_reviewer"
-            break
+        walk = walk_review_route(ctx.route, run_step, ctx.cwd, ctx.snapshot)
     except PausedError:
         ctx.error, ctx.outcome = "paused", "paused"
-    if ctx.outcome is None:
-        waiting = [rec for rec in ctx.attempts if rec["failure"] != OVER_MODEL_CAP]
-        # A skipped not-offered reviewer leaves the review pending, as a cooling
-        # one does: the catalogue may offer the model again later.
-        if ((waiting or ctx.skipped_not_offered)
-                and all(rec["failure"] in NO_CAPACITY for rec in waiting)):
-            ctx.outcome = "review_pending"
-        else:
-            ctx.outcome = "no_reviewer"
-        gone = [entry["profile"] for entry in ctx.skipped_not_offered]
-        if ctx.attempts:
-            ctx.error = "reviewer routes exhausted: " + ", ".join(
-                f"{rec['profile']} ({attempt_failure(rec)})" for rec in ctx.attempts)
-            if gone:
-                ctx.error += "; not offered: " + ", ".join(gone)
-        else:
-            _, ctx.error = no_reviewer_reason(
-                ctx.executor_family, ctx.wanted, availability())
+        return
+    if walk.outcome == "reviewed":
+        ctx.reviewer_profile, ctx.review_rec, ctx.outcome = walk.profile, walk.rec, "reviewed"
+        return
+    if walk.outcome is not None:
+        ctx.error, ctx.outcome = walk.error, walk.outcome
+        return
+    # A skipped not-offered reviewer leaves the review pending, as a cooling
+    # one does: the catalogue may offer the model again later.
+    ctx.outcome = exhausted_outcome(ctx.attempts, waiting_elsewhere=bool(ctx.skipped_not_offered))
+    gone = [entry["profile"] for entry in ctx.skipped_not_offered]
+    if ctx.attempts:
+        ctx.error = "reviewer routes exhausted: " + ", ".join(
+            f"{rec['profile']} ({attempt_failure(rec)})" for rec in ctx.attempts)
+        if gone:
+            ctx.error += "; not offered: " + ", ".join(gone)
+    else:
+        _, ctx.error = no_reviewer_reason(
+            ctx.executor_family, ctx.wanted, availability())
 
 
 def pending_fix(ctx):

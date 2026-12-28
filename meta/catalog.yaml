@@ -174,32 +174,32 @@ core:
 
   review-plan:
     name: review-plan
-    title: 'Review Plan — Adversarial (Local + Codex)'
-    description: 'Adversarial review of an implementation plan. Step 0 picks mode: local self-loop, codex cross-model envelope, or both (local first → codex on cleaned plan). Optional cross-reference against external artifacts.'
+    title: 'Review Plan — Adversarial (Local + Delegate)'
+    description: 'Adversarial review of an implementation plan. Step 0 picks mode: local self-loop, delegated review by another model family through the delegate runner, or both (local first, then delegate on the cleaned plan). Optional cross-reference against external artifacts.'
     value_pitch: >
       A plan reviewed by its own author inherits every blind spot that wrote
       it — the gaps read as completeness from the inside. `review-plan` runs
       adversarial passes that actively hunt for what's missing: a fast local
-      self-loop, a cross-model codex envelope that can't see your intent, or
-      both. It surfaces the unhandled edge case, the optimistic assumption,
+      self-loop, a reviewer of another model family picked by the delegate
+      runner that can't see your intent, or both. It surfaces the unhandled edge case, the optimistic assumption,
       and the silent dependency *before* execution turns them into rework —
       and never approves without cited evidence.
     purpose: >
       Adversarially review an implementation plan before it runs — locally
-      (fast, cheap), via a cross-model codex envelope (~$1-2), or both
-      (default: local first, then codex on the cleaned plan in a sealed
-      envelope) — hunting for gaps, missing edge cases, and optimistic
+      (fast, cheap), through the delegate runner by a reviewer of another
+      model family, or both (default: local first, then the delegated review
+      of the cleaned plan) — hunting for gaps, missing edge cases, and optimistic
       assumptions, and approving only on cited evidence. Optionally
       cross-references the plan against its source PRD/spec.
     when_to_use:
       - 'You finished writing a plan and want a structural review'
       - 'Significant plan about to enter execution (both mode recommended)'
-      - 'Cross-model bug hunt against self-preference bias (codex or both)'
+      - 'Cross-model bug hunt against self-preference bias (delegate or both)'
       - 'Plan was derived from a PRD/spec and you want coverage verification'
     when_not_to_use:
       - 'Plan is still brainstorming (not structured yet)'
       - 'Trivial plan (skip review entirely)'
-      - 'Codex CLI not installed and you need codex mode (use --mode=local)'
+      - 'No delegate reviewer of another family can run (use --mode=local)'
       - 'Post-ship residual / intent-vs-delivered system audit (use audit-delivery — hard on phase-done)'
     examples:
       - command: '/atomic-skills:review-plan docs/plans/migration.md'
@@ -209,17 +209,17 @@ core:
       - command: '/atomic-skills:review-plan docs/plans/migration.md --mode=ground-truth'
         description: 'Plan↔code ground-truth (A+B) — mandatory before implement; alias --mode=gt'
       - command: '/atomic-skills:review-plan docs/plans/migration.md --mode=both'
-        description: 'Local then host external default (sealed envelope)'
-    related: [review-code, audit-delivery]
+        description: 'Local then a reviewer of another family through the delegate'
+    related: [review-code, audit-delivery, delegate]
     tags: [review, planning, adversarial, cross-model, ground-truth]
     ide_compatibility: [claude-code, antigravity, cursor, codex]
     requires_args: true
     mutates_repo: true
     network_required: true
-    one_liner: 'Adversarial plan review with local/ground-truth/codex/both modes'
+    one_liner: 'Adversarial plan review with local/ground-truth/delegate/both modes'
     emoji: '🔍'
     version_added: '2.0.0'
-    argument_hint: '<plan.md> [--mode=local|ground-truth|gt|codex|grok|claude|both*|ext-both] [--model=ID|--ask-model] [xref flags]'
+    argument_hint: '<plan.md> [--mode=local|ground-truth|gt|delegate|both] [--reviewers=N] [xref flags]'
     args:
       - name: plan-path
         kind: positional
@@ -228,15 +228,15 @@ core:
       - name: '--mode'
         kind: option
         required: false
-        description: 'Force a review mode (local, ground-truth/gt, codex, grok, both*, external-both, or the v2.x alias internal). Skips the Step 0a picker. ground-truth is specialized plan↔code Flow E (required before implement).'
-      - name: '--model'
+        description: 'Force a review mode (local, ground-truth/gt, delegate, both, or the v2.x alias internal). Skips the Step 0a picker. ground-truth is specialized plan↔code Flow E (required before implement).'
+      - name: '--reviewers'
         kind: option
         required: false
-        description: 'Force external reviewer model id (skips model picker). Use cli-default for empty --model flag. Also --model-codex / --model-grok / --ask-model.'
-      - name: '--ask-model'
-        kind: flag
+        description: 'Number of delegated reviewers, each of a different model family (default 1).'
+      - name: '--review-route'
+        kind: option
         required: false
-        description: 'Prefer the catalog-recommended model for the external provider.'
+        description: 'Delegate review route to use instead of the configured one (comma-separated profiles).'
       - name: '--no-cross-ref'
         kind: flag
         required: false
@@ -249,26 +249,22 @@ core:
         kind: option
         required: false
         description: 'Alias of --cross-ref (compat with v2.x).'
-      - name: '--allow-dirty'
-        kind: flag
-        required: false
-        description: 'Pass through to the codex pre-flight; suppresses the dirty-tree abort.'
     output_artifacts:
-      - '.atomic-skills/reviews/YYYY-MM-DD-HHMM-<slug>.md (codex/both modes)'
-      - '.atomic-skills/reviews/INDEX.md'
-    dependencies: [codex, git]
+      - '.atomic-skills/reviews/YYYY-MM-DD-HHMM-<slug>.md (delegate/both modes)'
+    dependencies: [git, python3]
     iron_law: 'NO APPROVAL WITHOUT EVIDENCE.'
     schema_version: '0.2'
 
   review-code:
     name: review-code
-    title: 'Review Code — Adversarial (Local + Codex)'
-    description: 'Adversarial review of code changes given a git ref (branch, commit, or range), a scope keyword (wip | branch | all), or no argument (interactive scope picker over uncommitted work and branch commits). Step 0 picks mode: local self-loop, codex cross-model envelope, or both (local first → codex on the same captured diff).'
+    title: 'Review Code — Adversarial (Local + Delegate)'
+    description: 'Adversarial review of code changes given a git ref (branch, commit, or range), a scope keyword (wip | branch | all), or no argument (interactive scope picker over uncommitted work and branch commits). Step 0 picks mode: local self-loop, delegated review by another model family through the delegate runner, or both (local first, then delegate on the same captured diff).'
     value_pitch: >
       Reviewing your own diff in the same context that wrote it inherits
       every blind spot and rationalization. `review-code` captures the diff
-      once and hands it to a sealed reviewer with clean context — locally,
-      cross-model via codex, or both — stripped of commit messages and intent
+      once and hands it to a reviewer with clean context — locally, a
+      reviewer of another model family through the delegate runner, or
+      both — stripped of commit messages and intent
       so framing can't suppress findings. Every finding cites file:line; no
       evidence, no approval.
     purpose: >
@@ -276,9 +272,10 @@ core:
       a scope keyword (wip = uncommitted work, branch = merge-base..HEAD,
       all = both), or no argument for an interactive scope picker — in clean
       context, with every finding tied to a file:line and no approval without
-      evidence. Mode picker: local (fast, cheap), codex (cross-model via the
-      OpenAI Codex CLI, ~$1-2), or both (default: local first, then codex on
-      the byte-identical captured diff in a sealed envelope).
+      evidence. Mode picker: local (fast, cheap), delegate (a reviewer of
+      another model family, picked by the delegate runner's review route), or
+      both (default: local first, then the delegated review of the
+      byte-identical captured diff).
     when_to_use:
       - 'You finished a coherent code change'
       - 'You just implemented something and it is still uncommitted (wip scope)'
@@ -288,7 +285,7 @@ core:
     when_not_to_use:
       - 'Nothing to review (clean tree, no commits ahead of base)'
       - 'Trivial change already heavily reviewed'
-      - 'Codex CLI not installed and you need codex mode (use --mode=local)'
+      - 'No delegate reviewer of another family can run (use --mode=local)'
       - 'You need intent-vs-delivered / half-migration proof (use audit-delivery — hard on phase-done; not a substitute for deliveryAuditGate)'
     examples:
       - command: '/atomic-skills:review-code'
@@ -298,17 +295,17 @@ core:
       - command: '/atomic-skills:review-code feat/new-feature --mode=local'
         description: 'Force local-only self-loop'
       - command: '/atomic-skills:review-code main..HEAD --mode=both'
-        description: 'Local then codex (sealed envelope)'
-    related: [review-plan, fix, hunt, audit-delivery]
+        description: 'Local then a reviewer of another family through the delegate'
+    related: [review-plan, fix, hunt, audit-delivery, delegate]
     tags: [review, code, adversarial, cross-model]
     ide_compatibility: [claude-code, antigravity, cursor, codex]
     requires_args: false
     mutates_repo: true
     network_required: true
-    one_liner: 'Adversarial code review with local/codex/both mode picker'
+    one_liner: 'Adversarial code review with local/delegate/both mode picker'
     emoji: '🔬'
     version_added: '2.0.0'
-    argument_hint: '[ref|wip|branch|all] [--mode=local|codex|grok|claude|both*|ext-both] [--model=ID|--ask-model]'
+    argument_hint: '[ref|wip|branch|all] [--mode=local|delegate|both] [--reviewers=N]'
     args:
       - name: git-ref
         kind: positional
@@ -317,23 +314,22 @@ core:
       - name: '--mode'
         kind: option
         required: false
-        description: 'Force a review mode (local, codex, grok, both*, external-both). Skips the Step 0 picker.'
-      - name: '--model'
+        description: 'Force a review mode (local, delegate, both). Skips the Step 0 picker.'
+      - name: '--reviewers'
         kind: option
         required: false
-        description: 'Force external reviewer model id (skips model picker). Use cli-default for empty --model flag. Also --model-codex / --model-grok / --ask-model.'
-      - name: '--ask-model'
-        kind: flag
+        description: 'Number of delegated reviewers, each of a different model family (default 1).'
+      - name: '--review-route'
+        kind: option
         required: false
-        description: 'Prefer the catalog-recommended model for the external provider.'
+        description: 'Delegate review route to use instead of the configured one (comma-separated profiles).'
       - name: '--allow-dirty'
         kind: flag
         required: false
         description: 'Include working-tree changes in the captured diff; suppresses the dirty-tree abort.'
     output_artifacts:
-      - '.atomic-skills/reviews/YYYY-MM-DD-HHMM-<slug>.md (codex/both modes)'
-      - '.atomic-skills/reviews/INDEX.md'
-    dependencies: [codex, git]
+      - '.atomic-skills/reviews/YYYY-MM-DD-HHMM-<slug>.md (delegate/both modes)'
+    dependencies: [git, python3]
     iron_law: 'NO APPROVAL WITHOUT EVIDENCE.'
     schema_version: '0.2'
 

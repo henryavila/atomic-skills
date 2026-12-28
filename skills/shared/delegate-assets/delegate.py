@@ -103,6 +103,7 @@ from delegate_lib.fix_round import (
     _fix_round_start, _fix_route, _fix_commit, _fix_gate, _fix_review_setup,
     _run_fix_review,
 )
+from delegate_lib.skill_review import add_review_parser
 from delegate_lib.local_run import (
     _run_local_executor, _local_outcome, _local_run_record, _complete_local_run, execute_run,
     cmd_run, _publish_slot, _acquire_and_wait, _cleanup_local_run, _checkpoint_stopped_run,
@@ -457,7 +458,7 @@ def launches(a):
     `pipeline` and `review-pending --id`. Listing or dropping pending reviews,
     `status` (which has its own `runner:` line) and the other reads do not
     print the unreleased-runner warning."""
-    if a.cmd in ("run", "pipeline"):
+    if a.cmd in ("run", "pipeline", "review"):
         return True
     return a.cmd == "review-pending" and bool(a.id) and not a.drop
 
@@ -536,7 +537,7 @@ def install_signal_handlers():
 
 def normalize_timeout_args(a):
     """Round the caps to whole seconds and refuse one below the minimum."""
-    if a.cmd not in ("run", "pipeline"):
+    if a.cmd not in ("run", "pipeline", "review"):
         return
     # Whole seconds for the caps (the remote path passes them on a command line).
     for name in ("timeout", "review_timeout", "gate_timeout", "wait"):
@@ -574,6 +575,7 @@ def main():
     add_remote_gc_parser(sub)
     add_workstream_parser(sub)
     add_cheap_review_parser(sub)
+    add_review_parser(sub, duration_arg, DEFAULT_TIMEOUT_S)
     add_watch_parser(sub)
     install_signal_handlers()
     a = ap.parse_args()

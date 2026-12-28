@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>🔬 Review Code — Adversarial (Local + Codex) · Atomic Skills</title>
-<meta name="description" content="Adversarial code review with local/codex/both mode picker">
+<title>🔬 Review Code — Adversarial (Local + Delegate) · Atomic Skills</title>
+<meta name="description" content="Adversarial code review with local/delegate/both mode picker">
 <link rel="stylesheet" href="../../assets/ds.css">
 <script>(function(){var K="as-color-scheme";function read(){try{var v=localStorage.getItem(K);return v==='light'||v==='dark'?v:'system'}catch(e){return'system'}}function apply(mode){var r=document.documentElement;if(mode==='light'||mode==='dark')r.setAttribute('data-theme',mode);else r.removeAttribute('data-theme');document.querySelectorAll('[data-theme-set]').forEach(function(b){b.setAttribute('aria-checked',String(b.getAttribute('data-theme-set')===mode))})}apply(read());document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-theme-set]');if(!b)return;var mode=b.getAttribute('data-theme-set');try{localStorage.setItem(K,mode)}catch(err){}apply(mode)});document.addEventListener('DOMContentLoaded',function(){apply(read())})})();</script>
 </head>
@@ -32,14 +32,14 @@
         <span class="eyebrow">review-code</span>
         <span class="badge badge-module">core</span>
       </div>
-      <h1>🔬 Review Code — Adversarial (Local + Codex)</h1>
-      <p class="lede">Adversarial code review with local/codex/both mode picker</p>
+      <h1>🔬 Review Code — Adversarial (Local + Delegate)</h1>
+      <p class="lede">Adversarial code review with local/delegate/both mode picker</p>
       <div class="iron-law">NO APPROVAL WITHOUT EVIDENCE.</div>
     </section>
 
     <section class="section card prose">
       <h2>Why it exists</h2>
-      <p>Reviewing your own diff in the same context that wrote it inherits every blind spot and rationalization. `review-code` captures the diff once and hands it to a sealed reviewer with clean context — locally, cross-model via codex, or both — stripped of commit messages and intent so framing can&#39;t suppress findings. Every finding cites file:line; no evidence, no approval.</p>
+      <p>Reviewing your own diff in the same context that wrote it inherits every blind spot and rationalization. `review-code` captures the diff once and hands it to a reviewer with clean context — locally, a reviewer of another model family through the delegate runner, or both — stripped of commit messages and intent so framing can&#39;t suppress findings. Every finding cites file:line; no evidence, no approval.</p>
     </section>
 
     <section class="section">
@@ -58,7 +58,7 @@
       <ul class="plain">
 <li>Nothing to review (clean tree, no commits ahead of base)</li>
 <li>Trivial change already heavily reviewed</li>
-<li>Codex CLI not installed and you need codex mode (use --mode=local)</li>
+<li>No delegate reviewer of another family can run (use --mode=local)</li>
 <li>You need intent-vs-delivered / half-migration proof (use audit-delivery — hard on phase-done; not a substitute for deliveryAuditGate)</li>
 </ul>
     </section>
@@ -69,7 +69,7 @@
 <li><div class="cmd">/atomic-skills:review-code</div><div class="desc">No argument — picks scope (wip/branch/all) then mode</div></li>
 <li><div class="cmd">/atomic-skills:review-code wip --mode=local</div><div class="desc">Review uncommitted work, local-only self-loop</div></li>
 <li><div class="cmd">/atomic-skills:review-code feat/new-feature --mode=local</div><div class="desc">Force local-only self-loop</div></li>
-<li><div class="cmd">/atomic-skills:review-code main..HEAD --mode=both</div><div class="desc">Local then codex (sealed envelope)</div></li>
+<li><div class="cmd">/atomic-skills:review-code main..HEAD --mode=both</div><div class="desc">Local then a reviewer of another family through the delegate</div></li>
 </ul>
     </section>
   </main>

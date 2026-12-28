@@ -107,8 +107,8 @@ Compact index (name · one-liner · Iron Law).
 | 🔧 | [`fix`](docs/skills/fix.md) | Diagnose root cause → write test → fix → verify | `NO FIX WITHOUT ROOT CAUSE.` |
 | 💾 | [`save-and-push`](docs/skills/save-and-push.md) | Scan for secrets, group commits, save learnings, push safely | `NO PUSH WITHOUT FRESH VERIFICATION.` |
 | 🚀 | [`release`](docs/skills/release.md) | Chooser plans bump; ship GH Release; npm stage+2FA only | `NO BUMP WITHOUT THE CHOOSER.` |
-| 🔍 | [`review-plan`](docs/skills/review-plan.md) | Adversarial plan review with local/ground-truth/codex/both modes | `NO APPROVAL WITHOUT EVIDENCE.` |
-| 🔬 | [`review-code`](docs/skills/review-code.md) | Adversarial code review with local/codex/both mode picker | `NO APPROVAL WITHOUT EVIDENCE.` |
+| 🔍 | [`review-plan`](docs/skills/review-plan.md) | Adversarial plan review with local/ground-truth/delegate/both modes | `NO APPROVAL WITHOUT EVIDENCE.` |
+| 🔬 | [`review-code`](docs/skills/review-code.md) | Adversarial code review with local/delegate/both mode picker | `NO APPROVAL WITHOUT EVIDENCE.` |
 | 📝 | [`prompt`](docs/skills/prompt.md) | Generate a self-contained prompt with exact paths and guardrails | `NO PROMPT WITHOUT CODEBASE ANALYSIS.` |
 | 🎯 | [`hunt`](docs/skills/hunt.md) | Adversarial tests from the spec, not the code — depth over breadth | `NO HUNT WITHOUT BOUNDED SCOPE.` |
 | 🚀 | [`parallel-dispatch`](docs/skills/parallel-dispatch.md) | Dispatch a task list to N parallel sessions with verified isolation | `NO LAUNCH WITHOUT MECHANICAL SCOPE ISOLATION.` |

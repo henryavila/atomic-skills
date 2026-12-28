@@ -34,7 +34,7 @@ Approve unless there are **serious gaps**. The critic is adversarial about subst
 
 ## Required output — the verdict block
 
-Respond in this exact structure (reuses the codex pass-1 shape from `skills/shared/codex-bridge-assets/output-template-pass1.txt:7-13`, so the gate parses one shape regardless of provider). No prose before the frontmatter.
+Respond in this exact structure, so the gate parses one shape regardless of provider. No prose before the frontmatter.
 
 ````markdown
 ---

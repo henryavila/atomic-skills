@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Operator workstream control (`/atomic-skills:workstream`).** A new `/atomic-skills:workstream` operator skill reads workstream state and runs operator verbs (`list`, `inbox`, `say`, `decide`, `triage`, `add`, `done`, `drop`, `close`), handing off explicitly to `/atomic-skills:batch` to open, approve, and close batches. `delegate.py workstream` adds `workstream list`, `inbox`, `say` (hook-free local capture to `inbox.jsonl`), and `add --next` (backlog items kept outside an open batch until adopted), records fixed `home` + `branch` binding on `init` with read-only resolution, and enforces single-use `--message` ids across `decide`, `approve`, and `triage`.
 
+### Changed
+
+- **review-code and review-plan use the delegate to pick their reviewers.** Their own envelope (mode picker `codex|grok|claude|agy|both-*|external-both`, model picker, two-pass envelope and provider leaves) is gone. The modes are now `local` (a clean-context agent of the host), `delegate` and `both` (default); review-plan keeps `ground-truth`. The delegated leg runs `delegate.py review --kind code|plan`, which walks the delegate's review route with the same loop as a pipeline review: a reviewer of the author's family is never launched, cooling or not-offered reviewers are skipped, a provider limit moves to the next one, and the severity rubric decides the severity. `--reviewers N` asks for N families (default 1) and merges their answers; `--show-route` prints the reviewers for the user's yes without launching. A plan reaches Antigravity and Claude reviewers as an attachment in the prompt. Grok is no longer a reviewer, since the delegate has no Grok profile.
+- **Delegate: one review loop.** `pipeline` and `review-pending` share `delegate_lib/review_walk.py` with `review`; the loop that existed twice is gone.
+
+### Removed
+
+- `skills/shared/codex-bridge-assets/`, `src/cross-model-host-default.js`, `src/external-both-merge.js`, `scripts/merge-external-both.js`, `src/resolve-review-model.js`, `src/review-model-catalog.js`, `scripts/list-review-models.js`, `src/provider-limit-failure.js`, `scripts/classify-provider-limit.js`, `src/review-provider-field.js` and their tests.
+
 ### Fixed
 
 - **A closed workstream takes no more writes.** `workstream add`, `card`, `triage`, `decide`, `approve`, `done`, `drop` and `say` exit 2 on a closed workstream instead of recording a demand nobody would read.

@@ -31,6 +31,9 @@ from delegate_lib.pipeline import (
 from delegate_lib.review_routes import (
     first_reviewer_back,
 )
+from delegate_lib.review_walk import (
+    TREE_CHANGED_ERROR, exhausted_outcome, walk_review_route,
+)
 from delegate_lib.review_summary import (
     conclude, final_lines, fix_record, fix_step_lines, merge_reviews, review_findings,
     review_pipeline_fields, reviewer_ran_line, reviews_summary,
@@ -97,51 +100,45 @@ def run_pipeline_review(st):
     st.skipped_not_offered.extend(gone)
     st.skipped_not_offered_review.extend(gone)
     not_offered_reviewers = [entry["profile"] for entry in gone]
-    for profile in st.review_route:
+
+    def skip(profile):
         check_paused()
         if MODELS[profile][2] == executor_family:
             skipped_reviewers.append(profile)
-            continue
+            return True
         if profile in not_offered_reviewers:
-            continue
+            return True
         if profile not in class_route:
             st.skipped_review_class.append(profile)
-            continue
+            return True
         until = cooling_until(profile)
         if until:
             entry = {"profile": profile, "until": until}
             st.skipped_cooling.append(entry)
             st.skipped_cooling_review.append(entry)
-            continue
+            return True
+        return False
+
+    def run_step(profile):
         st.review_rec = pipeline_attempt(st, StepRequest(
             profile, "review", str(review_card_copy),
             diff_range=f"{st.base_commit}...{gated_snapshot[0]}",
             attachments=[st.a.card, *st.a.review_attach]))
-        # Quota classification retains its precedence, but writes are never safe to retry.
-        if tree_snapshot(st.cwd) != gated_snapshot:
-            st.error = "review_wrote: tree changed after gate"
-            st.outcome = "no_reviewer"
-            break
-        if st.review_rec["failure"] in REVIEW_RETRY:
-            continue
-        if st.review_rec["failure"] == "none":
-            st.reviewer_profile = profile
-            st.outcome = "reviewed"
-            review_second_pass(st, profile, review_card_copy, gated_snapshot)
-        else:
-            st.error = st.review_rec["failure"] + (
-                f": {st.review_rec['hint']}" if st.review_rec.get("hint") else "")
-            st.outcome = "no_reviewer"
-        break
-    if st.outcome is not None:
+        return st.review_rec
+
+    walk = walk_review_route(st.review_route, run_step, st.cwd, gated_snapshot, skip)
+    if walk.outcome == "reviewed":
+        st.reviewer_profile = walk.profile
+        st.outcome = "reviewed"
+        review_second_pass(st, walk.profile, review_card_copy, gated_snapshot)
         return
-    st.outcome = "no_reviewer"
+    if walk.outcome is not None:
+        st.error, st.outcome = walk.error, walk.outcome
+        return
     tried = [rec for rec in st.attempts if rec["role"] == "review"]
-    # A reviewer refused for size will refuse again: it does not decide this.
-    waiting = [rec for rec in tried if rec["failure"] != OVER_MODEL_CAP]
-    if ((waiting or st.skipped_cooling_review or not_offered_reviewers)
-            and all(rec["failure"] in NO_CAPACITY for rec in waiting)):
-        st.outcome = "review_pending"
+    st.outcome = exhausted_outcome(
+        tried, waiting_elsewhere=bool(st.skipped_cooling_review or not_offered_reviewers))
+    if st.outcome == "review_pending":
         st.pending_file = pipeline_pending_file(st, review_card_copy, gated_snapshot[0], executor_family)
     st.error = review_exhausted_error(tried, skipped_reviewers, st.skipped_cooling_review,
                                       not_offered_reviewers)
@@ -163,7 +160,7 @@ def review_second_pass(st, profile, review_card_copy, gated_snapshot):
         attachments=[st.a.card, *st.a.review_attach],
         review_method="second"))
     if tree_snapshot(st.cwd) != gated_snapshot:
-        st.error = "review_wrote: tree changed after gate"
+        st.error = TREE_CHANGED_ERROR
         st.outcome = "no_reviewer"
         return
     if st.second_review_rec["failure"] != "none":
