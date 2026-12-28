@@ -9,7 +9,7 @@ come from `delegate.py review`, never from this skill.
 ## Iron Law
 
 NO APPROVAL WITHOUT EVIDENCE.
-- Every finding is a rubric line with `file:line` and its answers; the runner computes the severity. A finding the runner left `unclassified` is verified by hand before it counts.
+- Every finding of a delegated review is a rubric line with `file:line` and its answers; the runner computes the severity. In `ground-truth` no runner runs: you classify by `ground-truth-review.md`, with the plan line and the code evidence. A finding the runner left `unclassified` is verified by hand before it counts.
 - A finding counts as real only after you opened the cited plan line, and the line of the source or initiative it names.
 
 NO INTENT IN THE DELEGATED REVIEW.
@@ -147,7 +147,7 @@ or bend them here.
    The frontmatter holds what the reviewer checks (tasks, exit gates, scope,
    `subPhaseCount`); do not shorten it. Delete the file when the review ends.
 3. **Reviewers and the yes.** Run the command below with `--show-route` in place
-   of `--confirmed`: it launches nothing and prints the reviewers that would run
+   of `--confirmed` (inside a workstream, `--workstream <id> --show-route`): it launches nothing and prints the reviewers that would run
    (profile, family, model, usable now) and the ones left out (author family,
    cooling, not offered).
    - **Inside a workstream** (`--workstream <id>`): the operator already said yes
@@ -241,7 +241,7 @@ Full procedure + empty-repo rules + section template:
 
 ## Severity → Action
 
-The severities are the runner's:
+The severities of a delegated review are the runner's (`ground-truth` uses its own, in Flow E):
 
 - **major:** blocks the implementation, or a missing requirement — fixed in the plan before it runs, unless the user keeps it on purpose.
 - **medium**, **minor:** proposed in the same table; the user decides.
@@ -270,8 +270,9 @@ code-quality gates` block:
 - Ground-truth: N/A in the delegated review — use Flow E (`--mode=ground-truth`). When mode=ground-truth: Status=<…>; mode=ground-truth in Reviews line; detector exit 0.
 ```
 
-The block goes into the review file under `.atomic-skills/reviews/<…>.md`. Silent
-skipping is forbidden.
+After a delegated review the block goes into the review file under
+`.atomic-skills/reviews/<…>.md`. `ground-truth` writes no review file: put the block
+in your reply. Silent skipping is forbidden.
 
 ## Red Flags
 

@@ -24,7 +24,7 @@ Skip this step entirely if `--no-initiatives` was supplied.
    for a `phases:` array and a `slug:` field.
 
 2. If the frontmatter has no `phases:` key, or `phases` is empty: set
-   `initiative_map = {}` and skip the rest of Step 0c. This plan has no
+   `initiative_map = {}` and skip the rest of this section. This plan has no
    phase structure (standalone or flat plan).
 
 3. Derive the initiative directory from `plan_path`, layout-aware:

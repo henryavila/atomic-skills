@@ -105,6 +105,22 @@ describe('review skills run their reviewers through the delegate', () => {
     assert.doesNotMatch(policy, /as scope `all` does/);
   });
 
+  it('review-plan does not hold ground-truth to rules of the delegated review', () => {
+    const body = read('skills/core/review-plan.md');
+    const law = body.split('## Iron Law')[1].split('NO INTENT IN')[0];
+    assert.match(law, /ground-truth/);
+    const block = body.split('the block goes into')[1].split('## Red Flags')[0];
+    assert.match(block, /ground-truth/);
+    const [, whenNot] = read('meta/catalog.yaml').split(/\n {2}review-plan:\n/)[1].split('when_not_to_use:');
+    assert.match(whenNot.split('\n').find((line) => line.includes('No delegate reviewer')), /ground-truth/);
+  });
+
+  it('both review skills say how to see the route inside a workstream', () => {
+    for (const skill of ['review-code', 'review-plan']) {
+      assert.match(read(`skills/core/${skill}.md`), /`--workstream <id> --show-route`/, skill);
+    }
+  });
+
   it('review-plan names no skill, script or receipt that is gone', () => {
     const text = DELEGATE_ONLY['review-plan'].map(read).join('\n');
     assert.doesNotMatch(text, /project-status|project-plan|find-unreviewed-plans|same-family remap|Sealed envelope/);

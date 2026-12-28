@@ -65,8 +65,8 @@ skill NEVER re-implements the match logic, it defers to that module.
 wrote it (`anthropic` for Claude, `openai` for Codex, `gemini` for Gemini). The
 runner skips its reviewers.
 
-Run the command of Step 4 with `--show-route` in place of `--confirmed`: it
-launches nothing and prints the reviewers that would run (profile, family, model,
+Run the command of Step 4 with `--show-route` in place of `--confirmed`
+(inside a workstream, `--workstream <id> --show-route`): it launches nothing and prints the reviewers that would run (profile, family, model,
 usable now) and the ones left out (author family, cooling, not offered). Then:
 
 - **Inside a workstream** (`--workstream <id>`): the operator already said yes to

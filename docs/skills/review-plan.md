@@ -21,7 +21,7 @@ Adversarially review an implementation plan before it runs, through the delegate
 **When NOT to use:**
 - Plan is still brainstorming (not structured yet)
 - Trivial plan (skip review entirely)
-- No delegate reviewer of another family can run
+- No delegate reviewer of another family can run (`--mode=ground-truth` needs none)
 - Post-ship residual / intent-vs-delivered system audit (use audit-delivery — hard on phase-done)
 
 ## Reference
