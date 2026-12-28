@@ -90,7 +90,7 @@ describe('installSkills', () => {
     assert.ok(content.startsWith('---\n'));
     assert.ok(content.includes("description: '"));
     assert.ok(!content.includes('name: fix')); // commands don't have name field
-    assert.strictEqual(result.files.length, 157); // single IDE: core + shared assets + auto-update
+    assert.strictEqual(result.files.length, 155); // single IDE: core + shared assets + auto-update
   });
 
   it('creates markdown files for antigravity skills under .agent/skills', () => {
@@ -211,7 +211,7 @@ describe('installSkills', () => {
 
     assert.ok(existsSync(join(tempDir, '.claude/commands/atomic-skills/init-memory.md')));
     assert.ok(existsSync(join(tempDir, '.claude/atomic-skills/_assets/connect.md')));
-    assert.strictEqual(result.files.length, 157); // core + shared assets + auto-update hook
+    assert.strictEqual(result.files.length, 155); // core + shared assets + auto-update hook
     assert.ok(result.files.some((f) => f.source === 'core/init-memory'));
     assert.ok(result.files.some((f) => f.source === '_assets/memory-assets/connect.md'));
   });
@@ -278,7 +278,7 @@ describe('installSkills', () => {
 
     assert.ok(existsSync(join(tempDir, '.claude/commands/atomic-skills/fix.md')));
     assert.ok(existsSync(join(tempDir, '.agent/skills/atomic-skills-fix/SKILL.md')));
-    assert.strictEqual(result.files.length, 313); // 2 IDEs + shared assets; antigravity has no namespace-root SKILL.md
+    assert.strictEqual(result.files.length, 309); // 2 IDEs + shared assets; antigravity has no namespace-root SKILL.md
   });
 
   it('injects PT communication directive when language=pt; skill body remains EN', () => {
@@ -354,7 +354,7 @@ describe('installSkills', () => {
       scope: 'user',
     });
 
-    assert.strictEqual(result.files.length, 157);
+    assert.strictEqual(result.files.length, 155);
     assert.ok(existsSync(join(tempDir, '.claude/commands/atomic-skills/init-memory.md')));
   });
 
@@ -483,18 +483,18 @@ describe('installSkills', () => {
       'delegate_lib/review_walk.py must be installed',
     );
     // review-code and review-plan reach their reviewers through the delegate.
-    for (const card of ['review-code-card.md', 'review-plan-card.md', 'anti-framing-directive.txt']) {
+    for (const card of ['review-code-card.md', 'review-plan-card.md']) {
       assert.ok(files.includes(card), `must include review asset ${card}`);
     }
     for (const gone of ['providers', 'envelope-orchestration.md', 'review-mode-ux.md',
-      'host-default-external.md', 'invocation-canonical.txt', 'preflight-checks.txt']) {
+      'host-default-external.md', 'invocation-canonical.txt', 'preflight-checks.txt',
+      'briefing-template.txt', 'anti-framing-directive.txt']) {
       assert.equal(files.includes(gone), false, `${gone} (removed review envelope) must not be installed`);
     }
     for (const helper of [
       'worktree-isolation.md',
       'debug-techniques.md',
       'diff-capture.md',
-      'briefing-template.txt',
     ]) {
       assert.ok(files.includes(helper), `must include runtime helper ${helper}`);
     }

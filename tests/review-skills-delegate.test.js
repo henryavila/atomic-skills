@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,4 +73,46 @@ describe('review skills run their reviewers through the delegate', () => {
     // Validate
     assert.deepEqual(present, []);
   });
+
+  // One path only: the runner's reviewers read, the host verifies, and a fix is
+  // a card of its own. These are the pieces of the reviews the host ran itself.
+  const HOST_REVIEW = [
+    /git stash/, /\/tmp\//, /\{\{REPLACE_TOOL\}\}/, /\{\{INVESTIGATOR_TOOL\}\}/,
+    /Flow [A-D]\b/, /self-loop/i, /VERIFICATION LOOP/i, /local-only/, /briefing-template/,
+  ];
+  const DELEGATE_ONLY = {
+    'review-code': ['skills/core/review-code.md', 'skills/shared/local-review-assets/diff-capture.md'],
+  };
+
+  for (const [skill, files] of Object.entries(DELEGATE_ONLY)) {
+    it(`${skill} has no reviewer, loop, stash or edit of its own`, () => {
+      const offenders = files.flatMap((rel) => HOST_REVIEW
+        .filter((piece) => piece.test(read(rel)))
+        .map((piece) => `${rel}: ${piece}`));
+      assert.deepEqual(offenders, []);
+    });
+
+    it(`${skill} refuses the removed modes and says what replaced them`, () => {
+      const text = files.map(read).join('\n');
+      assert.match(text, /`--mode=local`, `--mode=both`[^\n]*refuse/i);
+      assert.match(text, /--workstream/);
+    });
+
+    it(`${skill} offers no removed mode in the catalog`, () => {
+      const entry = JSON.parse(read('meta/catalog.json')).find((item) => item.id === `/atomic-skills:${skill}`);
+      assert.doesNotMatch(JSON.stringify(entry), /--mode=(local|both|internal)|local\/delegate|mode picker/);
+    });
+
+    it(`${skill} names only options the runner has`, () => {
+      const help = spawnSync('python3',
+        [join(REPO_ROOT, 'skills/shared/delegate-assets/delegate.py'), 'review', '--help'],
+        { encoding: 'utf8' }).stdout;
+      const commands = files.flatMap((rel) => read(rel)
+        .replace(/\$\([^)]*\)/g, '') // `$(git ... --show-toplevel)` is not an option of the runner
+        .match(/delegate\.py review --kind[^`]*/g) ?? []);
+      const options = new Set(commands.flatMap((command) => command.match(/--[a-z][a-z-]+/g)));
+      assert.ok(options.size > 5, 'the skill shows the command');
+      assert.deepEqual([...options].filter((option) => !help.includes(option)), []);
+    });
+  }
 });

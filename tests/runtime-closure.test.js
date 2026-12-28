@@ -76,7 +76,6 @@ describe('installed runtime closure', () => {
       'ground-truth-review.md',
       'debug-techniques.md',
       'diff-capture.md',
-      'briefing-template.txt',
     ]) {
       assert.ok(
         paths.has(`.agents/atomic-skills/_assets/${helper}`),
