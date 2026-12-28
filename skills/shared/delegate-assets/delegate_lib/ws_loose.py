@@ -96,13 +96,22 @@ def _run_ends(records, identity, created, closed):
     return found
 
 
-def _unfinished_review_ends(records, identity, created, closed):
+def _of_workstream(record, ws_id):
+    """A review names the workstream it was asked for; one that names none
+    belongs to every workstream of its repository, like a run."""
+    return record.get("workstream") in (None, ws_id)
+
+
+def _unfinished_review_ends(records, scope, closed):
     """The last review of each id when nobody read the work, one loose end each."""
+    identity, created, ws_id = scope
     done = _last_reviews(records, ("reviewed",))
     found = []
     for review_id, index in _last_reviews(records, UNFINISHED_REVIEWS).items():
         record = records[index]
-        if record.get("repo") != identity or done.get(review_id, -1) > index:
+        if record.get("repo") != identity or not _of_workstream(record, ws_id):
+            continue
+        if done.get(review_id, -1) > index:
             continue
         completed = record.get("completed")
         key = "review:%s:%s" % (review_id, completed)
@@ -132,16 +141,17 @@ def _records_with_findings(records, identity):
             yield record, before
 
 
-def _finding_ends(records, identity, created, closed):
+def _finding_ends(records, scope, closed):
     """Findings a pipeline or a review of this repository left, one loose end each.
 
     A later review under an id already used numbers its findings from F01 again,
     so its keys carry the round: triage of the first review never hides them."""
+    identity, created, ws_id = scope
     found = []
     for record, before in _records_with_findings(records, identity):
         record_id = record["id"]
         written = _parse_time(record.get("at") or record.get("completed"))
-        if not _not_before(written, created):
+        if not _not_before(written, created) or not _of_workstream(record, ws_id):
             continue
         for finding in record.get("findings_left") or []:
             if not isinstance(finding, dict) or finding.get("severity") not in (
@@ -183,14 +193,15 @@ def pending_loose_ends(identity, closed):
     return sorted(found, key=lambda entry: entry["key"])
 
 
-def loose_ends(events, identity):
-    """Every open loose end of this repository, sorted by its stable key."""
+def loose_ends(events, identity, ws_id):
+    """Every open loose end of this repository and workstream, sorted by its stable key."""
     closed = triaged_ids(events)
     records = read_jsonl(LOG)
     created = _created_at(events)
+    scope = (identity, created, ws_id)
     found = (_run_ends(records, identity, created, closed)
-             + _unfinished_review_ends(records, identity, created, closed)
-             + _finding_ends(records, identity, created, closed)
+             + _unfinished_review_ends(records, scope, closed)
+             + _finding_ends(records, scope, closed)
              + pending_loose_ends(identity, closed))
     unique: Dict[str, dict] = {}
     for entry in found:

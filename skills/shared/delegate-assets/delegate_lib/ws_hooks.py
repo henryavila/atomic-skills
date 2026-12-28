@@ -125,7 +125,7 @@ def append_exports(env_file, session, ws_id):
 
 def session_output(slug, ws_id, home, session, env_file):
     events, skipped, definition, items, states, untriaged = status_view(slug, ws_id, home)
-    facts = {"untriaged": untriaged, "skipped": skipped, "loose_ends": current_loose_ends(events)}
+    facts = {"untriaged": untriaged, "skipped": skipped, "loose_ends": current_loose_ends(events, ws_id)}
     lines = [
         "workstream %s (%s)" % (ws_id, definition.get("goal") or ""),
         render_status_text(definition, items, states, facts),

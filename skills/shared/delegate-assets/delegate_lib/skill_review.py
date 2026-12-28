@@ -24,6 +24,7 @@ from delegate_lib.model_policy import check_claude_review, check_one_cheap_revie
 from delegate_lib.pipeline import cooling_until, not_offered_entries
 from delegate_lib.prompts import diff_exclude_arg, read_severity_rubric
 from delegate_lib.review_checkout import ISOLATED_NOTE, ReviewCheckout, checkout_at, resolve_range
+from delegate_lib.review_consent import Consent, workstream_consent
 from delegate_lib.review_routes import canonical_review_route
 from delegate_lib.review_summary import merge_reviews, review_findings, review_left
 from delegate_lib.review_walk import exhausted_outcome, walk_review_route
@@ -45,6 +46,7 @@ class SkillReview:
     cwd: str
     project: str
     route: list
+    consent: Consent = dataclasses.field(default_factory=Consent)
     attempt_root: object = None
     card: object = None
     diff_range: object = None
@@ -65,7 +67,7 @@ class SkillReview:
 
 def check_input(a):
     """Refuse a review whose material is missing before anything runs."""
-    if not a.confirmed and not a.show_route:
+    if not (a.confirmed or a.show_route or a.workstream):
         usage_error("--confirmed required: show the reviewer table and get the operator's yes first")
     if a.reviewers < 1:
         usage_error("--reviewers must be 1 or more")
@@ -89,9 +91,10 @@ def check_input(a):
         usage_error(f"the plan {a.artifact} has fewer than {MIN_PLAN_LINES} lines")
 
 
-def review_route(a, cwd):
-    """The review route: --review-route, else the layered config for the author family."""
-    raw = a.review_route
+def review_route(a, cwd, consent):
+    """The review route: --review-route, else the one the workstream approved,
+    else the layered config for the author family."""
+    raw = a.review_route or list(consent.review_route) or None
     if raw is None:
         try:
             raw = route_config.load(cwd).review_route(a.author_family)
@@ -102,6 +105,11 @@ def review_route(a, cwd):
     except ValueError as exc:
         usage_error(str(exc))
     check_one_cheap_reviewer(route)
+    refusal = consent.refusal(route, a.author_family) if consent.workstream else ""
+    if refusal and not a.show_route:
+        usage_error(refusal)
+    if refusal:  # shown, not run: the login and the yes of a reviewer do not matter
+        return route
     # Only a reviewer that may run is checked: one of the author family is
     # skipped anyway, and its own refusal would stop the whole route.
     others = [p for p in route if MODELS[p][2] != a.author_family]
@@ -119,10 +127,12 @@ def build_state(a):
     check_input(a)
     cwd = str(Path(a.cwd).resolve())
     top = git(cwd, "rev-parse", "--show-toplevel") or cwd
-    route = review_route(a, cwd)
+    consent = workstream_consent(a, cwd) if a.workstream else Consent()
+    a.allow_claude_review = a.allow_claude_review or consent.allow_claude_review
+    route = review_route(a, cwd, consent)
     read_severity_rubric()
     diff_range, tip = resolve_range(cwd, a.diff_range) if a.diff_range else (None, None)
-    return SkillReview(a=a, cwd=cwd, project=Path(top).name, route=route,
+    return SkillReview(a=a, cwd=cwd, project=Path(top).name, route=route, consent=consent,
                        diff_range=diff_range, tip=tip, checkout=ReviewCheckout(cwd, tip))
 
 
@@ -161,7 +171,8 @@ def run_step(st, profile):
             card=str(st.card), out=str(st.attempt_root / f"{step}-review-{profile}"),
             project=st.project, timeout=a.timeout, wait_s=a.wait, confirmed=True, attempt=1,
             diff_range=st.diff_range, attachments=[a.artifact] if a.artifact else [],
-            allow_claude_review=a.allow_claude_review, author_family=a.author_family,
+            allow_claude_review=a.allow_claude_review,
+            allow_muse=st.consent.allow_muse, author_family=a.author_family,
             diff_exclude=a.diff_exclude or None))
     except SlotTimeoutError as exc:
         rec.update(exc.record)
@@ -257,6 +268,7 @@ def write_review_file(st):
 def result(st):
     review = review_findings(st.review_file) if st.review_file else None
     return {
+        **({"workstream": st.consent.workstream} if st.consent.workstream else {}),
         "kind": "review", "id": st.a.id, "review_kind": st.a.kind, "outcome": st.outcome,
         "completed": now().isoformat(timespec="seconds"), "project": st.project,
         "repo": ATTRIBUTION.get("repo"), "author_family": st.a.author_family, "route": st.route,
@@ -276,7 +288,10 @@ def show_route(st):
     """The reviewers the operator approves: who would run, in order, and who is left out."""
     runnable = sort_out_route(st)
     avail = availability()
+    refusal = st.consent.refusal(st.route, st.a.author_family)
     print(json.dumps({
+        **({"approval": {"workstream": st.consent.workstream, "covered": not refusal, "reason": refusal}}
+           if st.consent.workstream else {}),
         "review_kind": st.a.kind, "author_family": st.a.author_family, "reviewers": st.a.reviewers,
         "route": [{"profile": p, "family": MODELS[p][2], "model": MODELS[p][1],
                    "usable": usable(p, avail)} for p in runnable],
@@ -333,6 +348,8 @@ def add_review_parser(sub, duration_arg, default_timeout_s):
                    help="print the reviewers that would run and the ones left out, launch nothing")
     r.add_argument("--confirmed", action="store_true",
                    help="the operator approved the reviewers shown in the table")
+    r.add_argument("--workstream", metavar="ID",
+                   help="take the operator's yes from the route this workstream approved, instead of --confirmed")
     r.add_argument("--allow-claude-review", action="store_true",
                    help="the operator said yes to the cheap reviewer for this review")
     r.add_argument("--cheap-review-grant", metavar="SCOPE",
