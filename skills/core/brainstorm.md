@@ -102,7 +102,7 @@ Plus, for a usable design: `## Interview` (ratified B0 spine), `## Context` (why
 
 ## Cross-agent note
 
-The panel and critic are dispatched as {{INVESTIGATOR_TOOL}} subagents and verdicts pass through durable text (the committed `design.md` and the critic's verdict block) — no host-orchestration tooling drives the spine, so it runs identically on every IDE. Where the host cannot guarantee a fresh isolated subagent (the investigator tool is read-only), the critic falls back to the codex bridge per `critic.md`.
+The panel and critic are dispatched as {{INVESTIGATOR_TOOL}} subagents and verdicts pass through durable text (the committed `design.md` and the critic's verdict block) — no host-orchestration tooling drives the spine, so it runs identically on every IDE. Where the host cannot guarantee a fresh isolated subagent (the investigator tool is read-only), the critic runs as the `--solo` tier of `critic.md`: an advisory verdict, never a gate-pass.
 
 {{#if ide.claude-code}}
 Optional accelerator (Claude Code): fan the panel + critic out in parallel natively.

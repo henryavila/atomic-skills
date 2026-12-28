@@ -61,7 +61,7 @@ describe('review skills run their reviewers through the delegate', () => {
 
   it('no skill sends work to an external model outside the delegate', () => {
     const files = filesUnder('skills').filter((rel) => !rel.includes('__pycache__'));
-    const offenders = files.filter((rel) => /cross-model bridge|host external model|via external model|codex critic/i.test(read(rel)));
+    const offenders = files.filter((rel) => /(?:codex|cross-model)[ -]bridge|host external model|via external model|codex critic/i.test(read(rel)));
     assert.deepEqual(offenders, []);
   });
 
