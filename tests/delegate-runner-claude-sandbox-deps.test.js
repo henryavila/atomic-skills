@@ -172,6 +172,7 @@ describe('delegate.py Claude reviewer without its sandbox', {
     assert.equal(pipeRec.kind, 'pipeline');
     assert.equal(pipeRec.outcome, 'review_pending');
     assert.deepEqual(pipeRec.attempts.map((rec) => rec.profile), ['flash', 'codex-review']);
+    assert.deepEqual([pipeRec.route, pipeRec.review_route], [['flash'], ['codex-review', 'claude-review']]);
     assert.equal(pipeRec.skipped_no_sandbox.length, 1);
     assert.equal(pipeRec.skipped_no_sandbox[0].profile, 'claude-review');
     assert.equal(pipeRec.skipped_no_sandbox[0].sandbox, 'missing socat');
@@ -231,6 +232,12 @@ describe('delegate.py Claude reviewer without its sandbox', {
     assert.deepEqual(table.route.map((entry) => entry.profile), ['codex-review']);
     assert.deepEqual(table.skipped_no_sandbox.map((entry) => [entry.profile, entry.sandbox]),
       [['claude-review', 'missing socat']]);
+
+    // Its login does not matter: it will not start.
+    const loggedOut = runDelegate(args('codex-review,claude-review', ['--show-route']),
+      env({ FAKE_AUTH_STATUS: '{"loggedIn": false}' }), repoDir);
+    assert.equal(loggedOut.status, 0, loggedOut.stderr);
+    assert.deepEqual(JSON.parse(loggedOut.stdout).skipped_no_sandbox, table.skipped_no_sandbox);
 
     const alone = runDelegate(args('claude-review', ['--confirmed']), env(), repoDir);
     assert.equal(alone.status, 1, alone.stderr);
