@@ -380,7 +380,9 @@ describe('delegate.py review (review-code and review-plan through the delegate)'
     // Validate
     assert.equal(res.status, 0, res.stderr);
     const sent = prompt(0);
-    assert.match(sent, /# Adversarial code review of `HEAD~1\.\.\.HEAD`/);
+    // Commit ids: they mean the same in the reviewer's own copy, and no branch name leaks.
+    const range = `${git(repoDir, 'rev-parse', 'HEAD~1')}...${git(repoDir, 'rev-parse', 'HEAD')}`;
+    assert.ok(sent.includes(`# Adversarial code review of \`${range}\``), sent.slice(0, 600));
     assert.match(sent, /\+two/);
     assert.match(sent, /# Severity rubric/);
     assert.doesNotMatch(sent, /commit-intent-marker/);

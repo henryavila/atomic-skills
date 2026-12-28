@@ -151,6 +151,13 @@ if cwd_tmpdir_file:
                           and os.path.isdir(os.environ["DELEGATE_SCRATCH"]),
     }))
 
+cat_file = os.environ.get("FAKE_CAT_FILE")
+if cat_file:
+    # What a reviewer that opens this file finds in its working directory.
+    opened = pathlib.Path(cat_file)
+    pathlib.Path(os.environ["FAKE_CAT_OUTPUT"]).write_text(json.dumps({
+        "cwd": os.getcwd(), "text": opened.read_text() if opened.exists() else None}))
+
 pwd_seen = os.environ.get("FAKE_PWD_OUTPUT")
 if pwd_seen:
     # What the executor believes its working directory is: the inherited PWD

@@ -23,6 +23,7 @@ from delegate_lib.local_run import execute_run
 from delegate_lib.model_policy import check_claude_review, check_one_cheap_reviewer, claude_last
 from delegate_lib.pipeline import cooling_until, not_offered_entries
 from delegate_lib.prompts import diff_exclude_arg, read_severity_rubric
+from delegate_lib.review_checkout import ISOLATED_NOTE, ReviewCheckout, checkout_at, resolve_range
 from delegate_lib.review_routes import canonical_review_route
 from delegate_lib.review_summary import merge_reviews, review_findings, review_left
 from delegate_lib.review_walk import exhausted_outcome, walk_review_route
@@ -46,6 +47,10 @@ class SkillReview:
     route: list
     attempt_root: object = None
     card: object = None
+    diff_range: object = None
+    tip: object = None
+    # Where the reviewers read: `cwd`, or a temporary copy at the tip.
+    checkout: object = None
     snapshot: object = None
     attempts: list = dataclasses.field(default_factory=list)
     reviews: list = dataclasses.field(default_factory=list)
@@ -116,7 +121,9 @@ def build_state(a):
     top = git(cwd, "rev-parse", "--show-toplevel") or cwd
     route = review_route(a, cwd)
     read_severity_rubric()
-    return SkillReview(a=a, cwd=cwd, project=Path(top).name, route=route)
+    diff_range, tip = resolve_range(cwd, a.diff_range) if a.diff_range else (None, None)
+    return SkillReview(a=a, cwd=cwd, project=Path(top).name, route=route,
+                       diff_range=diff_range, tip=tip, checkout=ReviewCheckout(cwd, tip))
 
 
 def prepare_outputs(st):
@@ -127,7 +134,7 @@ def prepare_outputs(st):
     # The card names what is reviewed; a captured diff has no range to name.
     st.card = st.attempt_root / "review-card.md"
     st.card.write_text((ASSETS_DIR / CARDS[st.a.kind]).read_text(encoding="utf-8").replace(
-        "{{DIFF_RANGE}}", st.a.diff_range or "the attached diff"), encoding="utf-8")
+        "{{DIFF_RANGE}}", st.diff_range or "the attached diff"), encoding="utf-8")
 
 
 def empty_diff(st):
@@ -135,7 +142,7 @@ def empty_diff(st):
     if st.a.artifact:
         return not Path(st.a.artifact).read_text(encoding="utf-8", errors="replace").strip()
     result = subprocess.run(
-        ["git", "-C", st.cwd, "diff", "--no-ext-diff", st.a.diff_range, "--", ":/",
+        ["git", "-C", st.cwd, "diff", "--no-ext-diff", st.diff_range, "--", ":/",
          *(f":(exclude){p}" for p in st.a.diff_exclude)], capture_output=True)
     if result.returncode:
         usage_error("cannot read --diff-range: " + result.stderr.decode("utf-8", errors="replace").strip())
@@ -150,10 +157,10 @@ def run_step(st, profile):
     a = st.a
     try:
         rec.update(execute_run(
-            task_id=a.id, task=f"{a.kind} review", role="review", profile=profile, cwd=st.cwd,
+            task_id=a.id, task=f"{a.kind} review", role="review", profile=profile, cwd=st.checkout.cwd,
             card=str(st.card), out=str(st.attempt_root / f"{step}-review-{profile}"),
             project=st.project, timeout=a.timeout, wait_s=a.wait, confirmed=True, attempt=1,
-            diff_range=a.diff_range, attachments=[a.artifact] if a.artifact else [],
+            diff_range=st.diff_range, attachments=[a.artifact] if a.artifact else [],
             allow_claude_review=a.allow_claude_review, author_family=a.author_family,
             diff_exclude=a.diff_exclude or None))
     except SlotTimeoutError as exc:
@@ -187,10 +194,10 @@ def sort_out_route(st):
 
 def run_reviews(st):
     """Walk the route until --reviewers reviewers of different families read the work."""
-    st.snapshot = tree_snapshot(st.cwd)
+    st.snapshot = tree_snapshot(st.checkout.cwd)
     remaining, families_done = sort_out_route(st), set()
     while len(st.reviews) < st.a.reviewers:
-        walk = walk_review_route(remaining, lambda p: run_step(st, p), st.cwd, st.snapshot,
+        walk = walk_review_route(remaining, lambda p: run_step(st, p), st.checkout.cwd, st.snapshot,
                                  lambda p: MODELS[p][2] in families_done)
         if walk.outcome != "reviewed":
             if walk.outcome is not None:
@@ -253,6 +260,7 @@ def result(st):
         "kind": "review", "id": st.a.id, "review_kind": st.a.kind, "outcome": st.outcome,
         "completed": now().isoformat(timespec="seconds"), "project": st.project,
         "repo": ATTRIBUTION.get("repo"), "author_family": st.a.author_family, "route": st.route,
+        "reviewed_commit": st.tip, "isolated": st.checkout.isolated,
         "reviewers": [rec["profile"] for rec in st.reviews],
         "attempts": [{"profile": rec["profile"], "failure": rec["failure"]} for rec in st.attempts],
         "skipped_family": st.skipped_family, "skipped_cooling": st.skipped_cooling,
@@ -288,7 +296,11 @@ def cmd_review(a):
     if a.kind == "code" and empty_diff(st):
         st.outcome, st.error = "empty_diff", f"{a.diff_range} has no change to review"
     else:
-        run_reviews(st)
+        with checkout_at(st.cwd, st.tip) as st.checkout:
+            if st.checkout.isolated:
+                with st.card.open("a", encoding="utf-8") as card:
+                    card.write(ISOLATED_NOTE)
+            run_reviews(st)
         if st.outcome == "reviewed":
             write_review_file(st)
     rec = result(st)
