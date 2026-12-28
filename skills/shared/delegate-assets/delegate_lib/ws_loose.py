@@ -11,7 +11,7 @@ from typing import Dict
 from delegate_lib.config import LOG
 from delegate_lib.core import repo_identity
 from delegate_lib.review_routes import pending_files
-from delegate_lib.review_summary import review_finding_id
+from delegate_lib.review_summary import later_finding_id
 from delegate_lib.ws_state import triaged_ids
 from delegate_lib.ws_store import read_jsonl
 
@@ -65,10 +65,11 @@ def _last_closers(records):
     return found
 
 
-def _last_reviews(records, outcomes):
-    """The index of the last `review` record of each id that ended in `outcomes`."""
+def _last_reviews(records, identity, outcomes):
+    """The index of the last `review` record of each id that ended in `outcomes`,
+    in this repository: ids repeat between repositories."""
     return {str(record["id"]): index for index, record in enumerate(records)
-            if record.get("kind") == "review" and record.get("id")
+            if record.get("kind") == "review" and record.get("id") and record.get("repo") == identity
             and record.get("outcome") in outcomes}
 
 
@@ -78,7 +79,7 @@ def _run_ends(records, identity, created, closed):
     A `review` record accounts for the reviewer runs of its id only: the run
     that wrote the code still needs its verdict."""
     closers = _last_closers(records)
-    reviews = _last_reviews(records, ("reviewed", *UNFINISHED_REVIEWS))
+    reviews = _last_reviews(records, identity, ("reviewed", *UNFINISHED_REVIEWS))
     found = []
     for index, record in enumerate(records):
         if record.get("kind") != "run" or record.get("repo") != identity:
@@ -105,11 +106,11 @@ def _of_workstream(record, ws_id):
 def _unfinished_review_ends(records, scope, closed):
     """The last review of each id when nobody read the work, one loose end each."""
     identity, created, ws_id = scope
-    done = _last_reviews(records, ("reviewed",))
+    done = _last_reviews(records, identity, ("reviewed",))
     found = []
-    for review_id, index in _last_reviews(records, UNFINISHED_REVIEWS).items():
+    for review_id, index in _last_reviews(records, identity, UNFINISHED_REVIEWS).items():
         record = records[index]
-        if record.get("repo") != identity or not _of_workstream(record, ws_id):
+        if not _of_workstream(record, ws_id):
             continue
         if done.get(review_id, -1) > index:
             continue
@@ -125,9 +126,10 @@ def _unfinished_review_ends(records, scope, closed):
 
 def _records_with_findings(records, identity):
     """Every pipeline and finished review of this repository, with the rounds of
-    reviews its id already had when it was written (0 for a pipeline, whose
-    findings carry their own round)."""
+    reviews its id already had when it was written. A pipeline of an id with no
+    `review` record before it counts none: its keys are the ids its summary shows."""
     rounds: Dict[str, int] = {}
+    reviewed = set()
     for record in records:
         record_id, kind = record.get("id"), record.get("kind")
         if record.get("repo") != identity or not record_id:
@@ -135,9 +137,10 @@ def _records_with_findings(records, identity):
         before = rounds.get(str(record_id), 0)
         if kind == "pipeline":
             rounds[str(record_id)] = before + (record.get("review_rounds") or 0)
-            yield record, 0
+            yield record, before if str(record_id) in reviewed else 0
         elif kind == "review" and record.get("outcome") == "reviewed":
             rounds[str(record_id)] = before + 1
+            reviewed.add(str(record_id))
             yield record, before
 
 
@@ -160,7 +163,7 @@ def _finding_ends(records, scope, closed):
             finding_id = finding.get("id")
             if not finding_id:
                 continue
-            key = "finding:%s:%s" % (record_id, review_finding_id(before, finding_id))
+            key = "finding:%s:%s" % (record_id, later_finding_id(before, finding_id))
             if key in closed:
                 continue
             text = "%s %s:%s" % (finding.get("severity"), finding.get("file") or "",

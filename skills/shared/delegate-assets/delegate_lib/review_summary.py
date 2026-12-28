@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from delegate_lib.gate_host import gate_note_lines, gate_record_fields
@@ -139,6 +140,15 @@ def review_finding_id(review_index, finding_id):
     """A finding id unique within the run: the first review keeps its ids and a
     later review's findings carry its round, so two `F01`s never collide."""
     return finding_id if review_index == 0 else f"R{review_index + 1}-{finding_id}"
+
+
+def later_finding_id(before, finding_id):
+    """`finding_id` moved past the `before` review rounds its task id already had;
+    an id that carries a round (`R2-F01`) moves from that one."""
+    carried = re.match(r"R(\d+)-(.+)$", str(finding_id))
+    if not carried:
+        return review_finding_id(before, finding_id)
+    return review_finding_id(before + int(carried[1]) - 1, carried[2])
 
 
 def left_findings(reviews, open_majors):

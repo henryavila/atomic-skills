@@ -452,4 +452,38 @@ describe('delegate.py workstream findings left by a pipeline', () => {
     ]);
     assert.deepEqual(looseKeys(), [`run:C1:${started}`]);
   });
+
+  it('is not closed by a review of another repository, or of none, under the same id', () => {
+    init();
+    const repo = identity(repoDir);
+    const started = '2099-01-01T00:00:00+00:00';
+    const pending = '2099-01-01T00:01:00+00:00';
+    const mine = [
+      { kind: 'review', id: 'RV1', repo, outcome: 'review_pending', completed: pending },
+      { kind: 'run', role: 'review', id: 'RV2', repo, started },
+    ];
+    const elsewhere = { kind: 'review', outcome: 'reviewed', findings_left: [], completed: '2099-01-01T00:02:00+00:00' };
+    for (const other of [{ repo: 'other/repo' }, {}]) {
+      appendLog([...mine, { ...elsewhere, ...other, id: 'RV1' }, { ...elsewhere, ...other, id: 'RV2' }]);
+      assert.deepEqual(looseKeys(), [`review:RV1:${pending}`, `run:RV2:${started}`]);
+    }
+  });
+
+  it('keeps the findings of a pipeline apart from those of an earlier review of its id', () => {
+    init();
+    const repo = identity(repoDir);
+    const left = (id, file) => ({ id, severity: 'major', file, line: 1, text: 'x' });
+    const review1 = { kind: 'review', id: 'C1', repo, outcome: 'reviewed',
+      completed: '2099-01-01T00:00:00+00:00', findings_left: [left('F01', 'a')] };
+    const piped = { kind: 'pipeline', id: 'C1', repo, review_rounds: 2, at: '2099-01-01T00:01:00+00:00',
+      findings_left: [left('F01', 'b'), left('R2-F01', 'c')] };
+    appendLog([review1, piped, { ...review1, findings_left: [left('F01', 'd')] }]);
+    const found = statusJson().loose_ends.map((loose) => `${loose.key} ${loose.text.split(' ')[1]}`);
+    assert.deepEqual(found, ['finding:C1:F01 a:1', 'finding:C1:R2-F01 b:1',
+      'finding:C1:R3-F01 c:1', 'finding:C1:R4-F01 d:1']);
+
+    // With no review before it, a pipeline keeps the ids its summary shows.
+    appendLog([piped]);
+    assert.deepEqual(looseKeys(), ['finding:C1:F01', 'finding:C1:R2-F01']);
+  });
 });
