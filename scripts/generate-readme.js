@@ -26,10 +26,9 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { renderReadmeFromPaths } from './lib/render-readme.js';
+import { isDirectExecution } from '../src/runtime-paths.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const PROJECT_ROOT = join(__dirname, '..');
-const README_PATH = join(PROJECT_ROOT, 'README.md');
+const PROJECT_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Normalize EOLs so --check is portable under Windows checkout (CRLF vs LF). */
 function normalizeEol(text) {
@@ -50,44 +49,42 @@ function diffLines(a, b) {
   return out.join('\n');
 }
 
-function main() {
-  const args = new Set(process.argv.slice(2));
-  const checkMode = args.has('--check');
+/** Rewrite or check README.md under `projectRoot`; returns the exit code. */
+export function main({ args = process.argv.slice(2), projectRoot = PROJECT_ROOT, out = console } = {}) {
+  const checkMode = args.includes('--check');
+  const readmePath = join(projectRoot, 'README.md');
 
-  if (!existsSync(README_PATH)) {
-    console.error(`ERROR: README.md not found at ${README_PATH}`);
-    process.exit(2);
+  if (!existsSync(readmePath)) {
+    out.error(`ERROR: README.md not found at ${readmePath}`);
+    return 2;
   }
 
   let next;
   try {
-    next = renderReadmeFromPaths({ projectRoot: PROJECT_ROOT });
+    next = renderReadmeFromPaths({ projectRoot });
   } catch (err) {
-    console.error(`ERROR: ${err.message}`);
-    process.exit(err.message.includes('parse') ? 2 : 1);
+    out.error(`ERROR: ${err.message}`);
+    return err.name === 'YAMLParseError' ? 2 : 1;
   }
 
-  const current = readFileSync(README_PATH, 'utf8');
-  const currentNorm = normalizeEol(current);
-  const nextNorm = normalizeEol(next);
+  const current = readFileSync(readmePath, 'utf8');
+  const inSync = normalizeEol(current) === normalizeEol(next);
 
   if (checkMode) {
-    if (currentNorm === nextNorm) {
-      process.exit(0);
-    }
-    console.error('✖ README.md is out of sync with meta/catalog.yaml');
-    console.error(diffLines(current, next));
-    process.exit(1);
+    if (inSync) return 0;
+    out.error('✖ README.md is out of sync with meta/catalog.yaml');
+    out.error(diffLines(current, next));
+    return 1;
   }
 
-  if (currentNorm === nextNorm) {
-    console.log('✓ README.md already up to date');
-    process.exit(0);
+  if (inSync) {
+    out.log('✓ README.md already up to date');
+    return 0;
   }
 
-  writeFileSync(README_PATH, next, 'utf8');
-  console.log('✓ README.md regenerated');
-  process.exit(0);
+  writeFileSync(readmePath, next, 'utf8');
+  out.log('✓ README.md regenerated');
+  return 0;
 }
 
-main();
+if (isDirectExecution(import.meta.url)) process.exitCode = main();

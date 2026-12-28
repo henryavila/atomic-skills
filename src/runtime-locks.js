@@ -6,19 +6,17 @@
  *   lock file = sha256(identity) under lockRoot
  *   acquire sorted unique identities; release reverse order.
  *
- * Prefer the engine implementation when it exports acquireLocks (remediated
- * builds / NODE_PATH overlay). Otherwise use a local compatible coordinator so
- * registry/runtime mutations still serialize before the package pin (T-006).
+ * The engine does not export a synchronous acquireLocks, so this module keeps
+ * a byte-compatible local coordinator: registry/runtime mutations serialize
+ * with the engine's own locks (T-006).
  */
 import {
   openSync, closeSync, writeSync, readFileSync, unlinkSync, mkdirSync, constants,
   existsSync, readdirSync, rmdirSync, statSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { resolve, join, dirname } from 'node:path';
+import { resolve, join } from 'node:path';
 import { homedir } from 'node:os';
-import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
 
 /**
  * Remove a runtime-state file, tolerating only ENOENT (a concurrent remover).
@@ -130,29 +128,13 @@ function localAcquireLocks(identities, { lockRoot, timeoutMs = 60_000, pollMs = 
   return { identities: unique, lockRoot, release };
 }
 
-function tryEngineLocks() {
-  // Optional: load remediated engine when overlay or newer package is present.
-  try {
-    if (process.env.ATOMIC_SKILLS_UPSTREAM_MI_ROOT) {
-      const entry = join(process.env.ATOMIC_SKILLS_UPSTREAM_MI_ROOT, 'src/lock.js');
-      if (existsSync(entry)) {
-        // Dynamic import is async; for sync path use createRequire on CJS-incompatible
-        // ESM — fall through to local protocol which is byte-compatible.
-      }
-    }
-  } catch {
-    // ignore
-  }
-  return null;
-}
-
 /**
- * @param {{ basePath: string, fingerprint?: string }} opts
+ * @param {{ basePath: string, fingerprint?: string, timeoutMs?: number }} opts
  * @param {() => T} fn
  * @returns {T}
  * @template T
  */
-export function withSharedRuntimeLocks({ basePath, fingerprint }, fn) {
+export function withSharedRuntimeLocks({ basePath, fingerprint, timeoutMs = 60_000 }, fn) {
   const registryPath = resolve(join(homedir(), '.atomic-skills', 'installs.json'));
   const runtimeRoot = resolve(join(homedir(), '.atomic-skills'));
   const lockRoot = join(homedir(), '.atomic-skills', 'locks');
@@ -166,10 +148,7 @@ export function withSharedRuntimeLocks({ basePath, fingerprint }, fn) {
     identities.push(resourceIdentity('runtime-slot', `${runtimeRoot}#${fingerprint}`));
   }
 
-  const engine = tryEngineLocks();
-  const locks = engine
-    ? engine.acquireLocks(identities, { lockRoot, timeoutMs: 60_000 })
-    : localAcquireLocks(identities, { lockRoot, timeoutMs: 60_000 });
+  const locks = localAcquireLocks(identities, { lockRoot, timeoutMs });
 
   try {
     return fn();
