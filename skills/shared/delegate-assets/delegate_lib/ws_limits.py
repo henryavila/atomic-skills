@@ -134,7 +134,7 @@ def session_workstream(slug, session):
     if not slug or not session:
         return None
     # Imported here: the hook module reads this package's command surface.
-    from delegate_lib.ws_hooks import read_binding
+    from delegate_lib.ws_session import read_binding
     from delegate_lib.ws_cli import open_candidates
     binding = read_binding(session) or {}
     ws_id = binding.get("id")

@@ -18,7 +18,7 @@ About to start the next leva, or a finding from outside, in the same session aft
 
 The front keeps one living state file (the file the project reads first after a `/clear` or a compaction). The leva's card list, each card's state, the usage readings and the "next leva" section live there, not in a second file. `workstream batch open --state <path>` records its path, and the `SessionStart` hook prints it with the hint to call this skill, for the open leva or the last one closed, whatever the session id is after the `/clear`.
 
-The workstream's `--home` must be a worktree of its own for the orchestration, never the package branch: the runner commits one event per change there.
+The workstream's `--home` must be a worktree of its own for the orchestration, never the package branch: the runner commits one event per change there. Like every worktree of the flow it lives in `<repo>-delegate/<slug>` beside the primary tree, for example `/code/shop-delegate/ws`.
 
 ## Open
 
@@ -34,7 +34,7 @@ The workstream's `--home` must be a worktree of its own for the orchestration, n
    ```
 
    The items the last leva carried are adopted; `--item` adopts another open one. An item added while the leva is open belongs to it.
-5. Stop the turn and wait for the owner's explicit yes. Then `workstream approve` the route with the message that carries the yes, and run the cards as `atomic-skills:delegate` says.
+5. Stop the turn and wait for the owner's explicit yes. `/atomic-skills:workstream` is the owner's central surface and hands off explicitly here; in the orchestrator context, `/atomic-skills:batch` owns the batch table + yes, `workstream batch open`/`usage`/`close`, and registers the route with `workstream approve --message <id>` using the captured yes message (from hook or `workstream say`), then runs the cards as `atomic-skills:delegate` says (`/atomic-skills:workstream` never runs `approve` or `batch`).
 
 During the leva, a finding from outside its cards goes to the living state's "next leva" section, where it never blocks the close; an `inbox` item added now belongs to the leva, so `next` asks for its triage first and the close waits for it. `python3 {{ASSETS_PATH}}/delegate.py workstream batch usage --weekly-pct <n> [...]` records a reading between the two ends, and `status` and `next` say when the leva spent more than its budget. The budget never blocks anything: it tells you to stop adding.
 

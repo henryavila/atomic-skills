@@ -218,4 +218,25 @@ describe('delegate.py Claude reviewer without its sandbox', {
       [['flash', 'none'], ['codex-review', 'provider_limit'], ['claude-review', 'sandbox_unavailable']]);
     assert.match(pipeRec.error, /claude-review \(sandbox_unavailable\)/);
   });
+
+  it('review skips a Claude reviewer without its sandbox and says why when no other is left', () => {
+    const range = commitFeature();
+    const args = (route, extra) => ['review', '--kind', 'code', '--id', 'RV1', '--cwd', repoDir,
+      '--diff-range', range, '--author-family', 'deepseek', '--review-route', route,
+      '--allow-claude-review', ...extra];
+
+    const shown = runDelegate(args('codex-review,claude-review', ['--show-route']), env(), repoDir);
+    assert.equal(shown.status, 0, shown.stderr);
+    const table = JSON.parse(shown.stdout);
+    assert.deepEqual(table.route.map((entry) => entry.profile), ['codex-review']);
+    assert.deepEqual(table.skipped_no_sandbox.map((entry) => [entry.profile, entry.sandbox]),
+      [['claude-review', 'missing socat']]);
+
+    const alone = runDelegate(args('claude-review', ['--confirmed']), env(), repoDir);
+    assert.equal(alone.status, 1, alone.stderr);
+    const rec = JSON.parse(alone.stdout);
+    assert.equal(rec.outcome, 'no_reviewer');
+    assert.deepEqual(rec.attempts, []);
+    assert.match(rec.error, /without sandbox: claude-review \(missing socat/);
+  });
 });

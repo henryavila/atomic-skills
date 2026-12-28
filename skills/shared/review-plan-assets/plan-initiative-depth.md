@@ -109,27 +109,25 @@ write the `## Reviews` receipt per § *Review receipt* below (mandatory
 non-materialized markdown file.
 
 Present the summary in this format. Sections marked `(local/both)` only
-appear in the corresponding mode; `(codex/both)` likewise.
+appear in the corresponding mode; `(delegate/both)` likewise.
 
 ```markdown
 ### Analysis Summary
 
-**Mode:** local | codex | both
+**Mode:** local | ground-truth | delegate | both
 **Cross-ref:** internal | <artifacts list> (local/both only)
 **Ground-truth:** complete | complete-empty-repo | complete-with-findings — premises=N impacts=K | detector exit 0
 **Initiatives discovered:** N/M phases (list any missing) | skipped (--no-initiatives) | N/A (no phases)
 **Iterations (local):** [N] (local/both only)
-**Codex iterations:** 2 (blind + informed) (codex/both only)
+**Reviewers:** <the JSON `reviewers`> (delegate/both only)
 **Counts (local):** critical: X, significant: Y, minor: Z (local/both only)
 **Counts (initiative-depth):** critical: X, significant: Y, minor: Z (only when initiative_map non-empty)
-**Counts (codex blind):** <B>B/<C>C/<M>M/<m>m/<n>n (codex/both only)
-**Counts (codex final):** <B>B/<C>C/<M>M/<m>m/<n>n (codex/both only)
-**Framing Δ (codex):** <d>d / <=>= / <+>+ (codex/both only)
+**Counts (delegated):** major: X, medium: Y, minor: Z, pre-existing: W (delegate/both only)
 
 | # | Finding | Severity | Source | Mode | Plan:line | Initiative:line | Artifact:line | Action |
 |---|---------|----------|--------|------|-----------|-----------------|---------------|--------|
 | 1 | <summary> | critical | plan | local | plan.md:108 | — | prd.md:42 | applied |
-| 2 | <summary> | blocker | initiative | codex | plan.md:45 | init-f0.md:18 | — | applied |
+| 2 | <summary> | major | initiative | codex-review | plan.md:45 | init-f0.md:18 | — | applied |
 | 3 | <summary> | major | initiative | local | — | init-f2.md:33 | — | recorded |
 
 Source: `plan` = finding in plan file only; `initiative` = finding
@@ -137,7 +135,7 @@ involving initiative file(s); `cross-ref` = finding involving external
 artifact(s).
 
 **Alignment notes added:** [N] (cross-ref only)
-**Reviews saved at:** `.atomic-skills/reviews/<file>.md` (any external / both* mode)
+**Reviews saved at:** `.atomic-skills/reviews/<file>.md` (delegate / both)
 **Final status:** Plan approved / with caveats / Escalated to user
 ```
 
@@ -157,18 +155,18 @@ materialized).
 Maintain a `## Reviews` section in the plan body, appended after `## Self-review
 against code-quality gates` (or at end-of-body if that block is absent). Write ONE
 line per review channel; **re-running a channel UPDATES its existing line, never
-duplicates** (idempotent — match by the `- internal:` / `- cross-model (<provider>):`
-prefix; legacy `- codex:` is still a valid reader key for the codex provider):
+duplicates** (idempotent — match by the `- internal:` / `- delegated (<reviewers>):`
+prefix; legacy `- codex:` and `- cross-model (<provider>):` lines stay as history):
 
 ```markdown
 ## Reviews
 
 - internal: <zero findings | N finding(s) applied> @ <commitSha | uncommitted> (<ISO-8601 UTC>)
 - ground-truth: <complete | complete-empty-repo | complete-with-findings> | mode=ground-truth | fp=<12-hex> | premises=N | impacts=K @ <commitSha | uncommitted> (<ISO-8601 UTC>)
-- cross-model (<provider>): <PASSED | needs_changes (resolved) | SKIPPED — <reason>> — <reviews/<file>.md | n/a>
+- delegated (<reviewers>): <PASSED | needs_changes (resolved) | SKIPPED — <reason>> — <reviews/<file>.md | n/a>
 ```
 
-- `mode ∈ {local, both, both-codex, both-grok}` (any mode with a local leg): write/refresh
+- `mode ∈ {local, both}` (any mode with a local leg): write/refresh
   the `- internal:` line. Stamp the commit with {{BASH_TOOL}}
   `git rev-parse --short HEAD 2>/dev/null || echo uncommitted` and the time with
   `date -u +%Y-%m-%dT%H:%M:%SZ`; edit the body with {{REPLACE_TOOL}}. This line is
@@ -183,10 +181,8 @@ prefix; legacy `- codex:` is still a valid reader key for the codex provider):
   Re-running updates the existing line, never duplicates. A missing, thin, or
   stale receipt fails the detector — independent of `- internal:`. Missing
   `mode=` / `fp=` / thin section / stale substance all fail the detector.
-- External modes (`codex`, `grok`, `both`, `both-codex`, `both-grok`, `external-both`):
-  write/refresh a `- cross-model (<provider>):` line with the verdict and the
-  persisted `reviews/<file>.md` path, where `<provider>` is `route.externalProvider`
-  (or each entry of `route.externalProviders` for `external-both`). Optional —
-  cross-model is offered, not forced; a plan with only a cross-model line and no
-  `- internal:` line still reads as unreviewed by the gate. Legacy `- codex:`
-  lines remain valid readers (treat as provider `codex`).
+- Delegated modes (`delegate`, `both`): write/refresh a `- delegated (<reviewers>):`
+  line with the verdict and the persisted `reviews/<file>.md` path, where
+  `<reviewers>` is the JSON `reviewers` of `delegate.py review`, comma-separated.
+  Optional — the delegated review is offered, not forced; a plan with only a
+  delegated line and no `- internal:` line still reads as unreviewed.

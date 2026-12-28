@@ -94,6 +94,7 @@ describe('IDE config', () => {
   it('returns namespace root path for nested-namespace markdown IDEs', () => {
     assert.strictEqual(getNamespaceRootPath('cursor'), '.cursor/skills/atomic-skills/SKILL.md');
     assert.strictEqual(getNamespaceRootPath('antigravity'), null);
+    assert.strictEqual(getNamespaceRootPath('opencode'), null);
   });
 
   it('returns null for non-markdown IDEs', () => {

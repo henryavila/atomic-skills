@@ -31,6 +31,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
   let atomicHome;
   let emptyHome;
   let repoDir;
+  let homes;
   let baseEnv;
 
   beforeEach(() => {
@@ -38,6 +39,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     atomicHome = join(root, 'atomic-home');
     emptyHome = join(root, 'empty-home');
     repoDir = join(root, 'repo');
+    homes = new Map();
     mkdirSync(atomicHome, { recursive: true });
     mkdirSync(emptyHome, { recursive: true });
     mkdirSync(repoDir, { recursive: true });
@@ -79,7 +81,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
   }
 
   function wsFolder(id) {
-    return join(repoDir, '.atomic-skills', 'workstreams', id);
+    return join(homes.get(id) || repoDir, '.atomic-skills', 'workstreams', id);
   }
 
   function eventsDir(id) {
@@ -117,9 +119,10 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     writeJsonl(id, 'runs.jsonl', events);
   }
 
-  function init(id, extra = []) {
+  function init(id, extra = [], home = repoDir) {
+    homes.set(id, home);
     return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass',
-      '--home', repoDir, '--integration-ref', 'main', ...extra]);
+      '--home', home, '--integration-ref', 'main', ...extra]);
   }
 
   function addCard(id, branch, worktree, extra = []) {
@@ -438,7 +441,9 @@ describe('delegate.py workstream next, state and the closing commands', () => {
     assert.equal(two.parallel[0].command,
       `python3 ${DELEGATE_PY} pipeline --workstream WS2 --item C2`);
 
-    init('WS1', ['--max-parallel', '1']);
+    const wt1 = join(root, 'wt-ws1');
+    worktree('feat/ws1', wt1);
+    init('WS1', ['--max-parallel', '1'], wt1);
     addCard('C1', 'feat/c1', join(root, 'wt-c1'), ['--workstream', 'WS1',
       '--card', attachedCard('c1b.md')]);
     addCard('C2', 'feat/c2', join(root, 'wt-c2'), ['--workstream', 'WS1',
@@ -469,7 +474,9 @@ describe('delegate.py workstream next, state and the closing commands', () => {
       assert.deepEqual(one.parallel, [], 'the running card uses the only slot');
       assert.equal(one.idle, 'waiting for a running card: C-run');
 
-      init('WS2', ['--max-parallel', '2']);
+      const wt2 = join(root, 'wt-ws2');
+      worktree('feat/ws2', wt2);
+      init('WS2', ['--max-parallel', '2'], wt2);
       addCard('C-run2', 'feat/run2', join(root, 'wt-run2'),
         ['--workstream', 'WS2', '--card', attachedCard('run2.md')]);
       addCard('C-w1', 'feat/w1', join(root, 'wt-w1'),
@@ -684,7 +691,9 @@ describe('delegate.py workstream next, state and the closing commands', () => {
       createHash('sha256').update('ship it').digest('hex'));
     assert.equal('text' in decided.data, false);
 
-    init('WS2');
+    const wt2 = join(root, 'wt-ws2');
+    worktree('feat/ws2', wt2);
+    init('WS2', [], wt2);
     writeRawEvent('WS2', '20990101T000000000001Z-00000001.json', {
       id: '00000001', at: '2099-01-01T00:00:00+00:00', machine: 'm', session: null,
       type: 'workstream_created',

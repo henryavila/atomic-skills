@@ -1069,7 +1069,8 @@ import datetime, importlib.util, sys
 spec = importlib.util.spec_from_file_location("progress", sys.argv[1])
 progress = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(progress)
-view = progress.ProjectView(sys.argv[2], "main")
+from progress_lib import model
+view = model.ProjectView(sys.argv[2], "main")
 view.repo = "acme/app"
 view.id = "app"
 view.milestones = [{"id": "fundacao"}]
@@ -1078,7 +1079,7 @@ logged = [
     {"id": "OLD", "repo": "acme/app", "milestone": "ghost-old", "started": "2026-11-23T11:59:59+00:00"},
     {"id": "NEW", "repo": "acme/app", "milestone": "ghost-new", "started": "2026-11-23T12:00:01+00:00"},
 ]
-alerts = progress.unknown_milestone_alerts(view, [], logged, now=now)
+alerts = model.unknown_milestone_alerts(view, [], logged, now=now)
 assert [a["detalhe"] for a in alerts] == [
     "execução NEW usa o marco desconhecido ghost-new",
 ], alerts
@@ -1356,6 +1357,7 @@ import importlib.util, signal, sys
 spec = importlib.util.spec_from_file_location("progress", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+from progress_lib import collect
 
 class Proc:
     pid = 4242
@@ -1369,18 +1371,18 @@ def gone(pid, sig):
     calls.append(sig)
     if sig == 0:
         raise ProcessLookupError()
-module.os.killpg = gone
-module.stop_fetch_group(Proc())
+collect.os.killpg = gone
+collect.stop_fetch_group(Proc())
 assert calls == [signal.SIGTERM, 0], calls
 
 calls = []
 def denied(pid, sig):
     calls.append(sig)
     raise PermissionError("denied")
-module.os.killpg = denied
+collect.os.killpg = denied
 ticks = iter([0, 0.5, 0.5, 0.5, 0.5, 0.5, 2])
-module.time.monotonic = lambda: next(ticks, 2)
-module.stop_fetch_group(Proc())
+collect.time.monotonic = lambda: next(ticks, 2)
+collect.stop_fetch_group(Proc())
 assert calls == [signal.SIGTERM, 0, signal.SIGKILL], calls
 `;
     const res = spawnSync(PYTHON3, ['-c', script, PROGRESS_PY], {
@@ -1491,6 +1493,7 @@ def load(name, path):
 
 progress = load("progress_under_test", sys.argv[1])
 delegate = load("delegate_under_test", sys.argv[2])
+from progress_lib import repo
 
 urls = [
     "git@github.com:acme/app.git",
@@ -1507,7 +1510,7 @@ urls = [
 failed = []
 for url in urls:
     expected = delegate.repo_from_url(url)
-    actual = progress.repo_from_url(url)
+    actual = repo.repo_from_url(url)
     if actual != expected:
         failed.append("%r: progress %r, delegate %r" % (url, actual, expected))
 if failed:
@@ -1549,7 +1552,8 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("progress", sys.argv[1])
 progress = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(progress)
-print(progress.repo_identity(sys.argv[2]) or "")
+from progress_lib import repo
+print(repo.repo_identity(sys.argv[2]) or "")
 `;
     function identity(extraEnv) {
       const res = spawnSync(PYTHON3, ['-c', script, PROGRESS_PY, project], {
@@ -1580,8 +1584,9 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("progress", sys.argv[1])
 progress = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(progress)
-print(progress.repo_identity(sys.argv[2]))
-print(progress.repo_identity(sys.argv[2] + "/missing"))
+from progress_lib import repo
+print(repo.repo_identity(sys.argv[2]))
+print(repo.repo_identity(sys.argv[2] + "/missing"))
 `;
     const res = spawnSync(PYTHON3, ['-c', script, PROGRESS_PY, plain], {
       encoding: 'utf8',
@@ -1600,16 +1605,17 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("progress", sys.argv[1])
 progress = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(progress)
+from progress_lib import repo
 
-progress.git = lambda *args, **kwargs: 'a\\u0000b'
-print(progress.repo_identity(sys.argv[2]))
+repo.git = lambda *args, **kwargs: 'a\\u0000b'
+print(repo.repo_identity(sys.argv[2]))
 
 def injected(*args, **kwargs):
     raise AttributeError('injected')
 
-progress.git = injected
+repo.git = injected
 try:
-    progress.repo_identity(sys.argv[2])
+    repo.repo_identity(sys.argv[2])
 except AttributeError:
     print('propagated')
 else:
@@ -1753,13 +1759,14 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("progress", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-original = module.project_row
+from progress_lib import collect
+original = collect.project_row
 def explode(view, states):
     if view.id == "one":
         raise RuntimeError("boom")
     return original(view, states)
-module.project_row = explode
-projetos, marcos, execucoes, alertas, carried = module.build_panel(delegate_path=sys.argv[2])
+collect.project_row = explode
+projetos, marcos, execucoes, alertas, carried = collect.build_panel(delegate_path=sys.argv[2])
 assert [row["id"] for row in projetos] == ["one", "two"], projetos
 assert projetos[0]["feito"] == 0, projetos
 assert projetos[1]["total"] == 1, projetos
@@ -1787,6 +1794,7 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("progress", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+from progress_lib import collect
 def explode(view, states):
     if view.id == "one":
         raise RuntimeError("milestone boom")
@@ -1794,8 +1802,8 @@ def explode(view, states):
         "projeto": view.id, "marco": "x", "feito": 0, "total": 0, "pct": 0,
         "resumo": "", "prontos": 0, "bloqueados": 0, "rodando": 0,
     }]
-module.milestone_rows = explode
-projetos, marcos, execucoes, alertas, carried = module.build_panel(delegate_path=sys.argv[2])
+collect.milestone_rows = explode
+projetos, marcos, execucoes, alertas, carried = collect.build_panel(delegate_path=sys.argv[2])
 assert [row["id"] for row in projetos] == ["one", "two"], projetos
 assert sum(1 for row in projetos if row["id"] == "one") == 1, projetos
 assert projetos[0]["feito"] == 0, projetos

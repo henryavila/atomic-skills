@@ -7,10 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Operator workstream control (`/atomic-skills:workstream`).** A new `/atomic-skills:workstream` operator skill reads workstream state and runs operator verbs (`list`, `inbox`, `say`, `decide`, `triage`, `add`, `done`, `drop`, `close`), handing off explicitly to `/atomic-skills:batch` to open, approve, and close batches. `delegate.py workstream` adds `workstream list`, `inbox`, `say` (hook-free local capture to `inbox.jsonl`), and `add --next` (backlog items kept outside an open batch until adopted), records fixed `home` + `branch` binding on `init` with read-only resolution, and enforces single-use `--message` ids across `decide`, `approve`, and `triage`.
+
+### Changed
+
+- **review-code and review-plan use the delegate to pick their reviewers.** Their own envelope (mode picker `codex|grok|claude|agy|both-*|external-both`, model picker, two-pass envelope and provider leaves) is gone. The modes are now `local` (a clean-context agent of the host), `delegate` and `both` (default); review-plan keeps `ground-truth`. The delegated leg runs `delegate.py review --kind code|plan`, which walks the delegate's review route with the same loop as a pipeline review: a reviewer of the author's family is never launched, cooling or not-offered reviewers are skipped, a provider limit moves to the next one, and the severity rubric decides the severity. `--reviewers N` asks for N families (default 1) and merges their answers; `--show-route` prints the reviewers for the user's yes without launching. A plan reaches Antigravity and Claude reviewers as an attachment in the prompt. Grok is no longer a reviewer, since the delegate has no Grok profile.
+- **Delegate: one review loop.** `pipeline` and `review-pending` share `delegate_lib/review_walk.py` with `review`; the loop that existed twice is gone.
+
+### Removed
+
+- `skills/shared/codex-bridge-assets/`, `src/cross-model-host-default.js`, `src/external-both-merge.js`, `scripts/merge-external-both.js`, `src/resolve-review-model.js`, `src/review-model-catalog.js`, `scripts/list-review-models.js`, `src/provider-limit-failure.js`, `scripts/classify-provider-limit.js`, `src/review-provider-field.js` and their tests.
+
 ### Fixed
 
+- **A closed workstream takes no more writes.** `workstream add`, `card`, `triage`, `decide`, `approve`, `done`, `drop` and `say` exit 2 on a closed workstream instead of recording a demand nobody would read.
+- **The ground-truth detector runs from a path with a space.** `find-plans-missing-ground-truth.js` decided whether it was the entrypoint by comparing its URL with `file://` plus the raw path, so from a package root such as `/Users/me/My Projects/atomic-skills` (or on Windows) it printed nothing and exited 0. `review-plan` then read a missing ground-truth receipt as present. The scripts now share one entrypoint check that encodes the path.
+- **`generate-readme.js` exits 2 on a YAML parse error, as documented.** It looked for the word "parse" in the message, which the YAML parser's error does not contain, and exited 1.
 - **Delegate: a Claude reviewer without Claude Code's sandbox no longer costs a pipeline.** On Linux and WSL2 the sandbox needs `bwrap` and `socat`; without them Claude Code refused to start and the pipeline ended `no_reviewer` after the executor and the gate had run. `profiles` now shows `sandbox=ok` or `sandbox=missing <programs>` on both Claude lines and `route` warns with the install command. `run` refuses such a reviewer before launching; `pipeline` and `review-pending` skip it without an attempt (`skipped_no_sandbox`), and a pipeline whose review route has no other reviewer stops before the executor. When Claude Code refuses anyway, the run records `sandbox_unavailable` and the next reviewer takes the review.
 - **The installer checks Claude Code's sandbox programs on Linux** and, with a terminal, installs the missing ones with the system package manager (`sudo apt-get install -y bubblewrap socat` on Debian and Ubuntu); without a terminal it prints the command, and the install goes on either way. macOS needs nothing installed.
+
+## [2.9.0] - 2026-12-17
+
+### Added
+
+- **Delegate: routing can be configured for the user or for a project.** A new `delegate.py config` subcommand (`show`, `get`, `set`, `unset`, `check`) reads a layered document: the built-in routes, `$ATOMIC_SKILLS_HOME/delegate/config.json`, `<repo>/.atomic-skills/delegate.json`, `<repo>/.atomic-skills/delegate.local.json` and the `--route`/`--review-route` flags of one invocation, in that order of precedence. An agent can persist a route with one command; a new session then starts with it. `route` and `pipeline` resolve the effective routes and name the layer that supplied each value. A project file is discovered from `--cwd` through the git common directory, so a linked worktree reads the files of its main checkout. Writes hold a lock, are atomic and append a `config_change` record to the audit log. An invalid file is refused with exit 2 naming the file and the key, never silently replaced by the built-in route. The documented route config never bypasses `--confirmed`, the reviewer family rule, the Savant and Muse warnings, the cheap reviewer's yes or the slot limits.
+
+## [2.8.2] - 2026-12-16
+
+### Fixed
+
+- **OpenCode gets skills where it discovers them.** OpenCode treats a directory containing `SKILL.md` as one skill and never searches inside it, so the namespace-root `atomic-skills/SKILL.md` hid every nested skill; it is no longer written for OpenCode. User scope installs into `~/.config/opencode/skills` instead of `~/.opencode/skills`, which only resolved when the session ran from the home directory. The installer resolves the outermost symlinked ancestor of an IDE tree and journals the inner path, so uninstall stays exact.
 
 ## [2.8.1] - 2026-12-14
 
@@ -651,7 +679,9 @@ before the paid codex pass, and so codex sees a CLEANED artifact without
 anchoring on local findings (reverse order would let self-preference bias
 contaminate the cross-model invariant).
 
-[Unreleased]: https://github.com/henryavila/atomic-skills/compare/v2.8.1...HEAD
+[Unreleased]: https://github.com/henryavila/atomic-skills/compare/v2.9.0...HEAD
+[2.9.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.9.0
+[2.8.2]: https://github.com/henryavila/atomic-skills/releases/tag/v2.8.2
 [2.8.1]: https://github.com/henryavila/atomic-skills/releases/tag/v2.8.1
 [2.8.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.8.0
 [2.7.0]: https://github.com/henryavila/atomic-skills/releases/tag/v2.7.0

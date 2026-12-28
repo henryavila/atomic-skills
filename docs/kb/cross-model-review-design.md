@@ -1,5 +1,7 @@
 # Cross-Model Review — Design Principles
 
+> **Historical (2026-12-25).** The sealed envelope, provider leaves, mode and model pickers and `external-both` merge described below were removed. `review-code` and `review-plan` now reach reviewers of other families through `delegate.py review` (see the `delegate` skill, section "Review for review-code and review-plan"). The research on intent-free briefings still holds.
+
 ## When to use
 
 Use `review-plan` / `review-code` with an **external** mode when:

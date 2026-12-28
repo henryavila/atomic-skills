@@ -17,10 +17,8 @@ network call. The inbox block comes first and only once per chain
 (`stop_hook_active`); with nothing to block, an open batch may add its notice
 as a `systemMessage`, which never blocks (see ws_batch_hook).
 """
-import fcntl
 import json
 import os
-import re
 import shlex
 import sys
 from pathlib import Path
@@ -29,18 +27,19 @@ from delegate_lib.config import HOME
 from delegate_lib.core import now, repo_identity, usage_error
 from delegate_lib.ws_batch_hook import session_batch_line, stop_notice
 from delegate_lib.ws_cli import valid_id, current_loose_ends, next_view, open_candidates, status_view
+from delegate_lib.ws_inbox import capture_line, capture_message
 from delegate_lib.ws_loose import pending_loose_ends
 from delegate_lib.ws_render import render_next_text, render_status_text
+from delegate_lib.ws_session import read_binding, write_binding
 from delegate_lib.ws_state import untriaged_messages, triaged_ids
 from delegate_lib.ws_store import (
-    local_folder, read_events, read_inbox, read_registry, repo_slug,
+    read_events, read_inbox, read_registry, repo_slug,
 )
 
 SESSION_START = "SessionStart"
 USER_PROMPT = "UserPromptSubmit"
 STOP = "Stop"
 MESSAGE_TEXT_CHARS = 80
-UNTRIAGED_SHOWN = 10
 ERROR_LOG = HOME / "delegate" / "workstreams" / "hook-errors.log"
 # The destinations `workstream triage` takes, plus the way a new item inherits
 # the message it came from. The text is fixed: the agent copies a form.
@@ -50,35 +49,6 @@ TRIAGE_FORMS = (
     "workstream triage <ids...> --other-workstream <id>",
     "workstream add <type> --id <item> --title <title> --origin <id>",
 )
-
-
-def sessions_dir():
-    return HOME / "delegate" / "workstreams" / "sessions"
-
-
-def session_file(session):
-    """The binding file of one session; its id is made path-safe, never traversed."""
-    safe = re.sub(r"[^A-Za-z0-9._-]", "_", str(session))[:128]
-    return sessions_dir() / ("%s.json" % safe)
-
-
-def read_binding(session):
-    """The `{"slug", "id"}` binding of this session, or None."""
-    if not session:
-        return None
-    try:
-        value = json.loads(session_file(session).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return value if isinstance(value, dict) else None
-
-
-def write_binding(session, slug, ws_id):
-    target = session_file(session)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    value = {"slug": slug, "id": ws_id}
-    target.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return target
 
 
 def _registered_home(slug, ws_id):
@@ -127,44 +97,9 @@ def unbound_start(slug, candidates):
     return "\n".join(lines)
 
 
-def capture_message(slug, ws_id, session, text):
-    """Append one message to the local inbox under a lock and return it."""
-    folder = local_folder(slug, ws_id)
-    folder.mkdir(parents=True, exist_ok=True)
-    message = {
-        "id": "m-" + os.urandom(4).hex(),
-        "at": now().isoformat(),
-        "session": session,
-        "text": text,
-    }
-    line = json.dumps(message, ensure_ascii=False) + "\n"
-    with open(str(folder / "inbox.jsonl"), "a", encoding="utf-8") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            handle.write(line)
-            handle.flush()
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-    return message
-
-
-def untriaged_line(messages):
-    """The oldest untriaged ids, at most ten, then `+N` for the rest."""
-    ordered = sorted(messages, key=lambda message: (
-        str(message.get("at") or ""), str(message.get("id") or "")))
-    ids = [str(message.get("id")) for message in ordered if message.get("id")]
-    shown = ids[:UNTRIAGED_SHOWN]
-    if len(ids) > UNTRIAGED_SHOWN:
-        shown.append("+%d" % (len(ids) - UNTRIAGED_SHOWN))
-    return ", ".join(shown) if shown else "-"
-
-
 def prompt_output(slug, ws_id, home, session, prompt):
-    message = capture_message(slug, ws_id, session, prompt)
-    events, _ = read_events(home, ws_id)
-    pending = untriaged_messages(read_inbox(slug, ws_id), events)
-    return "workstream %s: captured as %s; untriaged: %s" % (
-        ws_id, message["id"], untriaged_line(pending))
+    message = capture_message(slug, ws_id, session, prompt, "hook")
+    return capture_line(slug, ws_id, home, message["id"])
 
 
 def append_exports(env_file, session, ws_id):
