@@ -486,4 +486,23 @@ describe('delegate.py workstream findings left by a pipeline', () => {
     appendLog([piped]);
     assert.deepEqual(looseKeys(), ['finding:C1:F01', 'finding:C1:R2-F01']);
   });
+
+  it('is neither closed nor renumbered by a review asked for in another workstream', () => {
+    init();
+    const base = { kind: 'review', repo: identity(repoDir) };
+    const finding = { id: 'F01', severity: 'major', file: 'a', line: 1, text: 'x' };
+    const at = (minute) => `2099-01-01T00:0${minute}:00+00:00`;
+    const pending = { ...base, id: 'RV1', outcome: 'review_pending' };
+    appendLog([
+      { ...pending, workstream: 'WS', completed: at(1) },
+      { ...pending, workstream: 'OTHER', completed: at(2) },
+      { ...base, id: 'RV1', workstream: 'OTHER', outcome: 'reviewed', findings_left: [finding], completed: at(3) },
+      { ...base, id: 'RV2', workstream: 'OTHER', outcome: 'reviewed', findings_left: [finding], completed: at(4) },
+      { ...base, id: 'RV2', workstream: 'WS', outcome: 'reviewed', findings_left: [finding], completed: at(5) },
+      // Asked for outside a workstream: any later review of its id closes it.
+      { ...pending, id: 'RV3', completed: at(6) },
+      { ...base, id: 'RV3', workstream: 'OTHER', outcome: 'reviewed', findings_left: [], completed: at(7) },
+    ]);
+    assert.deepEqual(looseKeys(), ['finding:RV2:F01', `review:RV1:${at(1)}`]);
+  });
 });

@@ -106,13 +106,15 @@ def _of_workstream(record, ws_id):
 def _unfinished_review_ends(records, scope, closed):
     """The last review of each id when nobody read the work, one loose end each."""
     identity, created, ws_id = scope
-    done = _last_reviews(records, identity, ("reviewed",))
+    # Another workstream's review closes only one that names no workstream.
+    mine = [record if _of_workstream(record, ws_id) else {} for record in records]
+    done = _last_reviews(mine, identity, ("reviewed",))
+    done_anywhere = _last_reviews(records, identity, ("reviewed",))
     found = []
-    for review_id, index in _last_reviews(records, identity, UNFINISHED_REVIEWS).items():
+    for review_id, index in _last_reviews(mine, identity, UNFINISHED_REVIEWS).items():
         record = records[index]
-        if not _of_workstream(record, ws_id):
-            continue
-        if done.get(review_id, -1) > index:
+        closers = done if record.get("workstream") else done_anywhere
+        if closers.get(review_id, -1) > index:
             continue
         completed = record.get("completed")
         key = "review:%s:%s" % (review_id, completed)
@@ -151,10 +153,11 @@ def _finding_ends(records, scope, closed):
     so its keys carry the round: triage of the first review never hides them."""
     identity, created, ws_id = scope
     found = []
-    for record, before in _records_with_findings(records, identity):
+    mine = [record for record in records if _of_workstream(record, ws_id)]
+    for record, before in _records_with_findings(mine, identity):
         record_id = record["id"]
         written = _parse_time(record.get("at") or record.get("completed"))
-        if not _not_before(written, created) or not _of_workstream(record, ws_id):
+        if not _not_before(written, created):
             continue
         for finding in record.get("findings_left") or []:
             if not isinstance(finding, dict) or finding.get("severity") not in (

@@ -416,6 +416,11 @@ describe('delegate.py workstream approve and the route it covers', () => {
     const flag = review(['--workstream', 'WS', '--allow-claude-review']);
     assert.equal(flag.status, 2, flag.stdout);
     assert.match(flag.stderr, /--allow-claude-review/);
+    const grant = runDelegate(['cheap-review', 'allow', '--scope', 's1', '--reason', 'yes'], baseEnv, repoDir);
+    assert.equal(grant.status, 0, grant.stderr);
+    const granted = review(['--workstream', 'WS', '--cheap-review-grant', 's1']);
+    assert.equal(granted.status, 2, granted.stdout);
+    assert.match(granted.stderr, /--cheap-review-grant cannot be given with --workstream/);
     approveReviews(['claude-review'], { allowClaudeReview: true });
     const res = review(['--workstream', 'WS', '--author-family', 'openai']);
     assert.equal(res.status, 0, res.stderr);
