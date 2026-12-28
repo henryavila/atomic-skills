@@ -14,7 +14,9 @@ from delegate_lib.ws_batch import (
     CLOSE_MESSAGE, POINT_KEYS, batch_check, batches, carried_items, open_batch,
     refresh_pr_fact,
 )
-from delegate_lib.ws_cli import load_workstream, require_slug, resolve_workstream, valid_id
+from delegate_lib.ws_cli import (
+    load_workstream, refuse_closed, require_slug, resolve_workstream, valid_id,
+)
 from delegate_lib.ws_items import fold_events
 from delegate_lib.ws_render import write_status_file
 from delegate_lib.ws_state import untriaged_messages
@@ -50,17 +52,12 @@ def _record_usage(a, batch_id, point):
         context_tokens=a.context_tokens, source=a.source, note=None, cwd=None))
 
 
-def _refuse_closed(events, ws_id):
-    if any(event.get("type") == "workstream_closed" for event in events):
-        usage_error('workstream "%s" is closed' % ws_id)
-
-
 def _target(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
     events, _ = read_events(home, ws_id)
-    _refuse_closed(events, ws_id)
+    refuse_closed(events, ws_id)
     return slug, ws_id, home, events
 
 
@@ -82,7 +79,7 @@ def _opening(a, home, ws_id, fixed):
     `fixed` holds the `start` point and the `budget`, checked before the lock.
     """
     events, _ = read_events(home, ws_id)
-    _refuse_closed(events, ws_id)
+    refuse_closed(events, ws_id)
     current = open_batch(events)
     if current:
         usage_error('batch "%s" is still open; close it first' % current["id"])

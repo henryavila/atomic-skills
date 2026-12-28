@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Operator workstream control (`/atomic-skills:workstream`).** A new `/atomic-skills:workstream` operator skill reads workstream state and runs operator verbs (`list`, `inbox`, `say`, `decide`, `triage`, `add`, `done`, `drop`, `close`), handing off explicitly to `/atomic-skills:batch` to open, approve, and close batches. `delegate.py workstream` adds `workstream list`, `inbox`, `say` (hook-free local capture to `inbox.jsonl`), and `add --next` (backlog items kept outside an open batch until adopted), records fixed `home` + `branch` binding on `init` with read-only resolution, and enforces single-use `--message` ids across `decide`, `approve`, and `triage`.
+
 ### Fixed
 
+- **A closed workstream takes no more writes.** `workstream add`, `card`, `triage`, `decide`, `approve`, `done`, `drop` and `say` exit 2 on a closed workstream instead of recording a demand nobody would read.
 - **The ground-truth detector runs from a path with a space.** `find-plans-missing-ground-truth.js` decided whether it was the entrypoint by comparing its URL with `file://` plus the raw path, so from a package root such as `/Users/me/My Projects/atomic-skills` (or on Windows) it printed nothing and exited 0. `review-plan` then read a missing ground-truth receipt as present. The scripts now share one entrypoint check that encodes the path.
 - **`generate-readme.js` exits 2 on a YAML parse error, as documented.** It looked for the word "parse" in the message, which the YAML parser's error does not contain, and exited 1.
 

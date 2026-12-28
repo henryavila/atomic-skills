@@ -14,7 +14,7 @@ import {
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawn } from 'node:child_process';
-import { PYTHON3, initGitRepo, runDelegate, runDelegateAsync } from './helpers/delegate-runner-kit.js';
+import { PYTHON3, git, initGitRepo, runDelegate, runDelegateAsync } from './helpers/delegate-runner-kit.js';
 
 const GH_SCRIPT = `#!/usr/bin/env node
 const fs = require('fs');
@@ -161,9 +161,9 @@ describe('delegate.py workstream batch (leva)', () => {
     return run.done;
   }
 
-  function init(id) {
+  function init(id, home = repoDir) {
     return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass',
-      '--home', repoDir, '--integration-ref', 'main']);
+      '--home', home, '--integration-ref', 'main']);
   }
 
   function addCard(id) {
@@ -428,8 +428,12 @@ describe('delegate.py workstream batch (leva)', () => {
   });
 
   it('SessionStart of an unbound session with several workstreams still names each batch', () => {
-    init('WS1');
-    init('WS2');
+    const wt1 = join(root, 'wt1');
+    const wt2 = join(root, 'wt2');
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/ws1', wt1);
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/ws2', wt2);
+    init('WS1', wt1);
+    init('WS2', wt2);
     ok(['batch', 'open', '7', '--state', '/state/WS1.md', '--weekly-pct', '1',
       '--workstream', 'WS1']);
     const out = sessionStart('fresh-after-clear', 'clear');
@@ -663,5 +667,45 @@ describe('delegate.py workstream batch (leva)', () => {
     assert.equal(closed.status, 1, JSON.stringify(closed));
     assert.match(closed.stdout, /open items: LATE/);
     assert.equal(events('WS').filter((event) => event.type === 'workstream_closed').length, 0);
+  });
+
+  function sayId(text) {
+    return JSON.parse(ok(['say', '--text', text, '--json']).stdout).id;
+  }
+
+  function addDecision(id) {
+    return ok(['add', 'decision', '--id', id, '--title', id, '--option', 'a',
+      '--option', 'b', '--recommendation', 'a']);
+  }
+
+  it('one message answers once: a decide waiting for the lock refuses a consumed id', async () => {
+    init('WS');
+    for (const id of ['D1', 'D2']) addDecision(id);
+    const first = sayId('pick a');
+    const decided = await pausedAtLock(['decide', 'D1', '--answer', 'a', '--message', first],
+      () => ok(['decide', 'D2', '--answer', 'a', '--message', first]));
+    assert.equal(decided.status, 2, JSON.stringify(decided));
+    assert.match(decided.stderr, /was already used/);
+    assert.equal(events('WS').filter((event) => event.type === 'decided').length, 1);
+  });
+
+  it('an approve waiting for the lock refuses a message a decide consumed meanwhile', async () => {
+    init('WS');
+    addDecision('D1');
+    const message = sayId('yes');
+    const approved = await pausedAtLock(
+      ['approve', '--message', message, '--route', 'flash', '--review-route', 'codex-review'],
+      () => ok(['decide', 'D1', '--answer', 'a', '--message', message]));
+    assert.equal(approved.status, 2, JSON.stringify(approved));
+    assert.match(approved.stderr, /was already used/);
+    assert.equal(events('WS').filter((event) => event.type === 'approved').length, 0);
+  });
+
+  it('a say waiting for the lock while the workstream closes is refused and not captured', async () => {
+    init('WS');
+    const said = await pausedAtLock(['say', '--text', 'late words'], () => ok(['close']));
+    assert.equal(said.status, 2, JSON.stringify(said));
+    assert.match(said.stderr, /workstream "WS" is closed/);
+    assert.deepEqual(JSON.parse(ok(['inbox', '--all', '--json']).stdout).messages, []);
   });
 });

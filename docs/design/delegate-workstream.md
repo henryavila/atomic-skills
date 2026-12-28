@@ -207,3 +207,7 @@ Um `card` pode apontar para um cartão do `marcos.json` (`milestone_card`). Quan
 - **Aprovação forjável.** Com a mensagem capturada pelo hook, forjar exige escrever no `inbox.jsonl`, o que fica visível. Continua auditável, não inviolável.
 - **Hook global.** Roda em toda sessão; qualquer erro sai em silêncio, e o `Stop` nunca toca a rede. Outro `Stop` do projeto soma no mesmo teto de continuações.
 - **Portão de qualidade.** A tabela de estados e a ordem do `next` nascem como dados, em módulos novos, sem copiar as funções de identidade do repositório pela terceira vez.
+
+## Nota histórica (2026-12-24)
+
+Este documento é o desenho original do workstream e é histórico onde diverge do código atual: não existem o tipo `check`, a opção `--allow-public` nem o evento `item_changed`; `status` sem argumento não lista workstreams; a entrada de demanda era só por hook. O papel do agente operador (`/atomic-skills:workstream`), o contrato single-use de `decide`/`approve`, o vínculo fixo `home` + `branch`, `list`/`inbox`/`say` e a fronteira com `/batch` estão em `docs/design/delegate-workstream-operator.md`.

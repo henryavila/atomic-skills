@@ -1,4 +1,5 @@
 """`delegate.py workstream` — the command surface of the versioned workstream store."""
+import functools
 import json
 import os
 import shutil
@@ -23,9 +24,9 @@ from delegate_lib.ws_state import (
     triaged_ids, untriaged_messages,
 )
 from delegate_lib.ws_store import (
-    read_events, read_inbox, read_registry, registry_dir, registry_root, repo_slug,
-    unpushed_count, workstream_folder, workstream_lock, write_event, write_events,
-    write_registry,
+    current_git_context, read_events, read_inbox, read_registries, read_registry,
+    registry_dir, repo_slug, resolved_path, unpushed_count, workstream_folder,
+    workstream_lock, write_event, write_events, write_registry,
 )
 
 
@@ -36,24 +37,36 @@ def require_slug():
     return slug
 
 
-def _is_closed(home, ws_id):
-    events, _ = read_events(home, ws_id)
+def _has_close(events):
     return any(event.get("type") == "workstream_closed" for event in events)
 
 
+def _is_closed(home, ws_id):
+    events, _ = read_events(home, ws_id)
+    return _has_close(events)
+
+
+def refuse_closed(events, ws_id):
+    if _has_close(events):
+        usage_error('workstream "%s" is closed' % ws_id)
+
+
 def open_candidates(slug):
-    base = registry_root(slug)
-    if not base.is_dir():
-        return []
-    found = []
-    for entry in sorted(base.iterdir()):
-        if not entry.is_dir():
-            continue
-        registry = read_registry(slug, entry.name)
-        home = registry.get("home") if registry else None
-        if home and not _is_closed(home, entry.name):
-            found.append(entry.name)
-    return found
+    return [ws_id for ws_id, reg in read_registries(slug)
+            if not _is_closed(reg["home"], ws_id)]
+
+
+def _resolve_registered_match(registries, top_resolved, branch):
+    """Match current worktree top-level first, then current branch, across all registered entries."""
+    if top_resolved:
+        for ws_id, reg in registries:
+            if resolved_path(reg.get("home")) == top_resolved:
+                return ws_id, reg["home"]
+    if branch:
+        for ws_id, reg in registries:
+            if reg.get("branch") == branch:
+                return ws_id, reg["home"]
+    return None
 
 
 def resolve_workstream(slug, explicit):
@@ -66,12 +79,38 @@ def resolve_workstream(slug, explicit):
         if not home:
             usage_error('workstream "%s" is not registered for this repository' % ws_id)
         return ws_id, home
+    top_resolved, branch = current_git_context()
+    matched = _resolve_registered_match(read_registries(slug), top_resolved, branch)
+    if matched:
+        return matched
     candidates = open_candidates(slug)
     if len(candidates) == 1:
         return candidates[0], read_registry(slug, candidates[0])["home"]
     if not candidates:
         usage_error("no open workstream for this repository; run workstream init")
     usage_error("several workstreams are open: %s; pass --workstream" % ", ".join(candidates))
+
+
+def writes_open_workstream(command):
+    """Run `command(a, slug, ws_id, home)` under the event lock of an open workstream.
+
+    The fixed binding also resolves a closed workstream, so its state can be
+    read. A write there would be lost, so it is refused. What the command
+    checks (a message not used yet, an item still open) holds when it writes.
+    """
+    @functools.wraps(command)
+    def run(a):
+        slug = require_slug()
+        ws_id, raw_home = resolve_workstream(slug, a.workstream)
+        home = Path(raw_home)
+        with workstream_lock(home, ws_id):
+            events, _ = read_events(home, ws_id)
+            if not events:
+                usage_error('workstream "%s" has no readable events in %s: the worktree was '
+                            "removed or is on another branch" % (ws_id, home))
+            refuse_closed(events, ws_id)
+            command(a, slug, ws_id, home)
+    return run
 
 
 def _resolve_home(a):
@@ -93,6 +132,24 @@ def _resolve_home(a):
     return home
 
 
+def _init_branch(home):
+    branch = git(str(home), "rev-parse", "--abbrev-ref", "HEAD")
+    if not branch or branch == "HEAD" or "\n" in branch:
+        usage_error("cannot read checked-out branch of --home %s (detached HEAD or unreadable)" % home)
+    return branch
+
+
+def _check_init_conflicts(slug, home, branch):
+    resolved_home = str(home)
+    for existing_id, reg in read_registries(slug):
+        if resolved_path(reg.get("home")) == resolved_home:
+            usage_error('worktree %s is already registered to workstream "%s"'
+                        % (home, existing_id))
+        if reg.get("branch") == branch:
+            usage_error('branch "%s" is already registered to workstream "%s"'
+                        % (branch, existing_id))
+
+
 def cmd_init(a):
     slug = require_slug()
     if not valid_id(a.id):
@@ -102,7 +159,9 @@ def cmd_init(a):
     home = _resolve_home(a)
     if registry_dir(slug, a.id).exists() or workstream_folder(home, a.id).exists():
         usage_error('workstream "%s" already exists' % a.id)
-    write_registry(slug, a.id, home)
+    branch = _init_branch(home)
+    _check_init_conflicts(slug, home, branch)
+    write_registry(slug, a.id, home, branch)
     data = {
         "goal": a.goal,
         "done_when": a.done_when,
@@ -128,16 +187,9 @@ def _copy_cards(home, ws_id, a):
         shutil.copyfile(raw, cards / ("%s%s" % (a.id, suffix)))
 
 
-def cmd_add(a):
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
-    home = Path(home)
+@writes_open_workstream
+def cmd_add(a, _slug, ws_id, home):
     # Under the lock: the open batch read here is still open when the item is written.
-    with workstream_lock(home, ws_id):
-        _add_item(a, home, ws_id)
-
-
-def _add_item(a, home, ws_id):
     events, _ = read_events(home, ws_id)
     definition, items = fold_events(events)
     problems = item_problems(a, a.item_type, items)
@@ -151,7 +203,7 @@ def _add_item(a, home, ws_id):
     _copy_cards(home, ws_id, a)
     item = build_item(a, a.item_type)
     batch = open_batch(events)
-    if batch:
+    if batch and not a.next:
         item["batch"] = batch["id"]
     writes = [("item_created", {"item": item})]
     if item.get("origin"):
@@ -259,10 +311,8 @@ def _triage_ids(raw_ids, messages, inbox_states, triaged, loose_keys):
     return ids
 
 
-def cmd_triage(a):
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
-    home = Path(home)
+@writes_open_workstream
+def cmd_triage(a, slug, ws_id, home):
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
     messages = {str(message["id"]) for message in read_inbox(slug, ws_id)
                 if message.get("id")}
@@ -284,10 +334,19 @@ def _message_by_id(inbox, message_id):
     return None
 
 
-def cmd_decide(a):
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
-    home = Path(home)
+def _consume_message(slug, ws_id, events, message_id):
+    """Look up `message_id` in the inbox and refuse reuse after any triage/decide/approve."""
+    message = _message_by_id(read_inbox(slug, ws_id), message_id)
+    if message is None:
+        usage_error('message "%s" is not in the inbox' % message_id)
+    if message_id in triaged_ids(events):
+        # Executor choice: single-use refusal wording when message id was already triaged.
+        usage_error('message "%s" was already used' % message_id)
+    return message
+
+
+@writes_open_workstream
+def cmd_decide(a, slug, ws_id, home):
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
     item = _require_item(items, a.decision)
     if item.get("type") != "decision":
@@ -297,9 +356,7 @@ def cmd_decide(a):
         usage_error('decision "%s" is already answered' % a.decision)
     if state in CLOSED_STATES:
         usage_error('decision "%s" is already closed' % a.decision)
-    message = _message_by_id(read_inbox(slug, ws_id), a.message)
-    if message is None:
-        usage_error('message "%s" is not in the inbox' % a.message)
+    message = _consume_message(slug, ws_id, events, a.message)
     data = {
         "item": a.decision,
         "answer": a.answer,
@@ -316,14 +373,10 @@ def cmd_decide(a):
     print("decision %s answered" % a.decision)
 
 
-def cmd_approve(a):
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
-    home = Path(home)
+@writes_open_workstream
+def cmd_approve(a, slug, ws_id, home):
     events, _, definition, _, _ = load_workstream(slug, home, ws_id)
-    message = _message_by_id(read_inbox(slug, ws_id), a.message)
-    if message is None:
-        usage_error('message "%s" is not in the inbox' % a.message)
+    message = _consume_message(slug, ws_id, events, a.message)
     route = approval_profiles(a.route)
     review_route = approval_profiles(a.review_route, review=True)
     check_one_cheap_reviewer(review_route)
@@ -351,10 +404,8 @@ def cmd_approve(a):
     print("route approved with %s" % ", ".join(route + review_route))
 
 
-def cmd_done(a):
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
-    home = Path(home)
+@writes_open_workstream
+def cmd_done(a, slug, ws_id, home):
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
     item = _require_item(items, a.item)
     if item.get("type") not in ("wait", "operator_task"):
@@ -366,10 +417,8 @@ def cmd_done(a):
     print("item %s closed" % a.item)
 
 
-def cmd_drop(a):
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
-    home = Path(home)
+@writes_open_workstream
+def cmd_drop(a, slug, ws_id, home):
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
     _require_item(items, a.item)
     if (states.get(a.item) or {}).get("state") in CLOSED_STATES:
@@ -390,7 +439,7 @@ def cmd_close(a):
 def _close(slug, ws_id, home):
     """Check and record the close under the lock, so no event lands in between."""
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
-    if any(event.get("type") == "workstream_closed" for event in events):
+    if _has_close(events):
         usage_error('workstream "%s" is already closed' % ws_id)
     open_items = [item.get("id") for item in items
                   if (states.get(item.get("id")) or {}).get("state") not in CLOSED_STATES]
@@ -408,10 +457,8 @@ def _close(slug, ws_id, home):
     print("workstream %s closed" % ws_id)
 
 
-def cmd_card(a):
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
-    home = Path(home)
+@writes_open_workstream
+def cmd_card(a, slug, ws_id, home):
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
     item = _require_item(items, a.item)
     if item.get("type") != "card":
@@ -576,6 +623,7 @@ def _add_definition_parsers(commands):
     add.add_argument("--until-item")
     add.add_argument("--condition")
     add.add_argument("--text")
+    add.add_argument("--next", action="store_true")
     add.set_defaults(f=cmd_add)
 
 
@@ -632,9 +680,17 @@ def add_workstream_parser(sub):
     advance.add_argument("item")
     advance.add_argument("--workstream")
     advance.set_defaults(f=cmd_advance)
+    add_read_parsers(commands)
     add_wait_parser(commands)
     add_hook_parsers(commands)
     add_batch_parsers(commands)
+
+
+def add_read_parsers(commands):
+    """Register `list`, `inbox` and `say`; imported here to keep ws_cli.py under its line ceiling."""
+    from delegate_lib.ws_cli_read import add_read_parsers as _register
+
+    _register(commands)
 
 
 def add_batch_parsers(commands):
