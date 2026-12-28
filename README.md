@@ -123,6 +123,7 @@ Compact index (name · one-liner · Iron Law).
 | 📊 | [`progress`](docs/skills/progress.md) | Derive project percentages from a committed map, merges and delegate runs | `NO PERCENTAGE WITHOUT A COMMITTED MAP AND GIT EVIDENCE.` |
 | 🚧 | [`quality-gate`](docs/skills/quality-gate.md) | One gate, debt that only goes down, strong confirmed from outside | `A DIMENSION IS STRONG ONLY WHEN IT IS DECLARED, ENFORCED, FOLLOWED AND CONFIRMED FROM OUTSIDE.` |
 | 📦 | [`batch`](docs/skills/batch.md) | Open a leva on a yes, close it on evidence, then stop for /clear | `NO LEVA STARTS WITHOUT THE OWNER'S YES AND NONE CLOSES WITHOUT THE CHECK; AT THE END, STOP.` |
+| 🎛️ | [`workstream`](docs/skills/workstream.md) | Operator panel, decisions, triage and /batch handoff over workstream CLI | `THE OPERATOR SPEAKS; THE AGENT RECORDS; THE RUNNER DECIDES.` |
 [SKILLS_TABLE_END]: #
 
 [SKILL_DETAILS_START]: #

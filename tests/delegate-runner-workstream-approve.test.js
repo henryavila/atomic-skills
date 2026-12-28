@@ -222,10 +222,16 @@ describe('delegate.py workstream approve and the route it covers', () => {
 
   it('replaces an earlier approval and shows the latest routes', () => {
     init();
-    const message = capture('use the second route');
-    ok(['approve', '--message', message.id, '--route', 'flash',
+    const first = capture('use the first route');
+    const second = capture('use the second route');
+    ok(['approve', '--message', first.id, '--route', 'flash',
       '--review-route', 'codex-review']);
-    ok(['approve', '--message', message.id, '--route', 'codex',
+    const reused = ws(['approve', '--message', first.id, '--route', 'codex',
+      '--review-route', 'agy-review', '--allow-claude-review']);
+    assert.equal(reused.status, 2, reused.stderr);
+    assert.equal(ofType('approved').length, 1);
+
+    ok(['approve', '--message', second.id, '--route', 'codex',
       '--review-route', 'agy-review', '--allow-claude-review']);
 
     assert.equal(ofType('approved').length, 2);
@@ -269,9 +275,11 @@ describe('delegate.py workstream approve and the route it covers', () => {
     init();
     const worktree = join(root, 'wt-c1');
     addCard('C1', 'feat/c1', worktree);
-    const message = capture('approve the card');
+    const msg1 = capture('approve the card 1');
+    const msg2 = capture('approve the card 2');
+    const msg3 = capture('approve the card 3');
 
-    ok(['approve', '--message', message.id, '--route', 'codex',
+    ok(['approve', '--message', msg1.id, '--route', 'codex',
       '--review-route', 'codex-review']);
     const wrongRoute = pipeline(['--workstream', 'WS', '--item', 'C1']);
     assert.equal(wrongRoute.status, 2, wrongRoute.stderr);
@@ -280,7 +288,7 @@ describe('delegate.py workstream approve and the route it covers', () => {
     assert.equal(existsSync(worktree), false);
     assert.equal(existsSync(logFile()), false);
 
-    ok(['approve', '--message', message.id, '--route', 'flash',
+    ok(['approve', '--message', msg2.id, '--route', 'flash',
       '--review-route', 'agy-review']);
     const wrongReviewer = pipeline(['--workstream', 'WS', '--item', 'C1']);
     assert.equal(wrongReviewer.status, 2, wrongReviewer.stderr);
@@ -288,7 +296,7 @@ describe('delegate.py workstream approve and the route it covers', () => {
     assert.equal(existsSync(worktree), false);
     assert.equal(existsSync(logFile()), false);
 
-    ok(['approve', '--message', message.id, '--route', 'flash',
+    ok(['approve', '--message', msg3.id, '--route', 'flash',
       '--review-route', 'codex-review']);
     const covered = pipeline(['--workstream', 'WS', '--item', 'C1'],
       steps([{ FAKE_COMMIT_FILE: 'feature.txt' }, {}]));

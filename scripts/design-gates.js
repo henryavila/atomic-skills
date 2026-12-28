@@ -23,7 +23,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isDirectExecution } from '../src/runtime-paths.js';
 
 export const SCHEMA_VERSION = '0.1';
 export const DESIGN_GATES_DIR_SEGMENTS = Object.freeze([
@@ -320,59 +320,59 @@ function parseJsonFlag(argv) {
   return JSON.parse(raw);
 }
 
-function main(argv) {
-  const [cmd, stateRoot, projectId, slug, ...rest] = argv;
+function printGate(gate, out) {
+  out.log(JSON.stringify(gate, null, 2));
+  return 0;
+}
+
+function readExisting(stateRoot, projectId, slug, out) {
+  const gate = readDesignGate(stateRoot, projectId, slug);
+  if (!gate) out.error(`design-gates: missing ${projectId}/${slug}`);
+  return gate;
+}
+
+function runCommand(cmd, [stateRoot, projectId, slug], rest, out) {
+  if (cmd === 'read') {
+    const gate = readExisting(stateRoot, projectId, slug, out);
+    return gate ? printGate(gate, out) : 1;
+  }
+  if (cmd === 'create') {
+    return printGate(createDesignGate(stateRoot, projectId, slug, parseJsonFlag(rest)), out);
+  }
+  if (cmd === 'update') {
+    const create = rest.includes('--create');
+    return printGate(updateDesignGate(stateRoot, projectId, slug, parseJsonFlag(rest), { create }), out);
+  }
+  if (cmd === 'ready') {
+    const gate = readExisting(stateRoot, projectId, slug, out);
+    if (!gate) return 1;
+    const missing = missingDesignGateFields(gate);
+    if (missing.length) {
+      out.error(`design-gates: not ready — missing: ${missing.join(', ')}`);
+      return 1;
+    }
+    out.log('design-gates: ready ✓');
+    return 0;
+  }
+  out.error(`design-gates: unknown command ${cmd}`);
+  return 2;
+}
+
+/** Run one CLI command; returns the exit code. */
+export function main({ args = process.argv.slice(2), out = console } = {}) {
+  const [cmd, stateRoot, projectId, slug, ...rest] = args;
   if (!cmd || !stateRoot || !projectId || !slug) {
-    console.error(
+    out.error(
       'usage: design-gates.js <read|create|update|ready> <state-root> <projectId> <slug> [--json ...]',
     );
-    process.exit(2);
+    return 2;
   }
   try {
-    if (cmd === 'read') {
-      const gate = readDesignGate(stateRoot, projectId, slug);
-      if (!gate) {
-        console.error(`design-gates: missing ${projectId}/${slug}`);
-        process.exit(1);
-      }
-      console.log(JSON.stringify(gate, null, 2));
-      process.exit(0);
-    }
-    if (cmd === 'create') {
-      const partial = parseJsonFlag(rest);
-      const gate = createDesignGate(stateRoot, projectId, slug, partial);
-      console.log(JSON.stringify(gate, null, 2));
-      process.exit(0);
-    }
-    if (cmd === 'update') {
-      const partial = parseJsonFlag(rest);
-      const create = rest.includes('--create');
-      const gate = updateDesignGate(stateRoot, projectId, slug, partial, { create });
-      console.log(JSON.stringify(gate, null, 2));
-      process.exit(0);
-    }
-    if (cmd === 'ready') {
-      const gate = readDesignGate(stateRoot, projectId, slug);
-      if (!gate) {
-        console.error(`design-gates: missing ${projectId}/${slug}`);
-        process.exit(1);
-      }
-      const missing = missingDesignGateFields(gate);
-      if (missing.length) {
-        console.error(`design-gates: not ready — missing: ${missing.join(', ')}`);
-        process.exit(1);
-      }
-      console.log('design-gates: ready ✓');
-      process.exit(0);
-    }
-    console.error(`design-gates: unknown command ${cmd}`);
-    process.exit(2);
+    return runCommand(cmd, [stateRoot, projectId, slug], rest, out);
   } catch (err) {
-    console.error(err.message || err);
-    process.exit(1);
+    out.error(err.message || err);
+    return 1;
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main(process.argv.slice(2));
-}
+if (isDirectExecution(import.meta.url)) process.exitCode = main();

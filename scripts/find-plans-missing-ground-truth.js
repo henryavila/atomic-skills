@@ -30,6 +30,7 @@ import {
   planSubstanceText,
   fingerprintSubstance,
 } from '../src/ground-truth-review.js';
+import { isDirectExecution } from '../src/runtime-paths.js';
 
 export {
   groundTruthReceiptGap,
@@ -184,29 +185,34 @@ export function findPlansMissingGroundTruth(target = process.cwd()) {
   return report;
 }
 
-// CLI
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const target = resolve(process.argv[2] || process.cwd());
-  const report = findPlansMissingGroundTruth(target);
-  if (!report.length) {
-    console.log('find-plans-missing-ground-truth: every plan carries a ground-truth review receipt ✓');
-    process.exit(0);
-  }
-  console.log(
+function printGaps(report, out) {
+  out.log(
     `find-plans-missing-ground-truth: ${report.length} plan(s) lack a ground-truth review receipt:`,
   );
   for (const r of report) {
     const fp = r.fingerprint ? ` (current fp=${r.fingerprint})` : '';
-    console.log(`  ${r.projectId}/${r.planSlug}/${r.planFile}: ${groundTruthGapMessage(r.reason)}${fp}`);
+    out.log(`  ${r.projectId}/${r.planSlug}/${r.planFile}: ${groundTruthGapMessage(r.reason)}${fp}`);
   }
-  console.log(
+  out.log(
     '\nRun `atomic-skills:review-plan --mode=ground-truth <plan>` (Flow E; alias --mode=gt).',
   );
-  console.log(
+  out.log(
     'Persist `## Ground-truth review` (Status + Scanned + ### A + ### B + Counts) and',
   );
-  console.log(
+  out.log(
     '`- ground-truth: … | mode=ground-truth | fp=<hex> | …` under `## Reviews` (fp from plan substance).',
   );
-  process.exit(1);
 }
+
+/** Report plans without a ground-truth receipt under args[0] (default: cwd); returns the exit code. */
+export function main({ args = process.argv.slice(2), out = console } = {}) {
+  const report = findPlansMissingGroundTruth(resolve(args[0] || process.cwd()));
+  if (!report.length) {
+    out.log('find-plans-missing-ground-truth: every plan carries a ground-truth review receipt ✓');
+    return 0;
+  }
+  printGaps(report, out);
+  return 1;
+}
+
+if (isDirectExecution(import.meta.url)) process.exitCode = main();

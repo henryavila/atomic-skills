@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>🎛️ Workstream — Operator Control Surface · Atomic Skills</title>
+<meta name="description" content="Operator panel, decisions, triage and /batch handoff over workstream CLI">
+<link rel="stylesheet" href="../../assets/ds.css">
+<script>(function(){var K="as-color-scheme";function read(){try{var v=localStorage.getItem(K);return v==='light'||v==='dark'?v:'system'}catch(e){return'system'}}function apply(mode){var r=document.documentElement;if(mode==='light'||mode==='dark')r.setAttribute('data-theme',mode);else r.removeAttribute('data-theme');document.querySelectorAll('[data-theme-set]').forEach(function(b){b.setAttribute('aria-checked',String(b.getAttribute('data-theme-set')===mode))})}apply(read());document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-theme-set]');if(!b)return;var mode=b.getAttribute('data-theme-set');try{localStorage.setItem(K,mode)}catch(err){}apply(mode)});document.addEventListener('DOMContentLoaded',function(){apply(read())})})();</script>
+</head>
+<body>
+<div class="site-shell">
+  <header class="site-header">
+    <a class="site-brand" href="../../index.html">
+      <span class="site-brand-title">Atomic Skills</span>
+      <span class="site-brand-sub">product docs</span>
+    </a>
+    <div class="site-header-tools">
+      <nav class="site-nav" aria-label="Primary">
+        <a href="../../index.html">Home</a>
+      <a href="../../skills/index.html" class="active">Skills</a>
+      <a href="../../modules/index.html">Modules</a>
+      <a href="../../hosts/index.html">Hosts</a>
+      </nav>
+      <div class="theme-switch" role="radiogroup" aria-label="Appearance"><button type="button" role="radio" data-theme-set="system" aria-checked="true">System</button><button type="button" role="radio" data-theme-set="light" aria-checked="false">Light</button><button type="button" role="radio" data-theme-set="dark" aria-checked="false">Dark</button></div>
+    </div>
+  </header>
+  <main class="site-main">
+    <section class="section">
+      <p class="back-link"><a href="../index.html">← All skills</a></p>
+      <div class="meta-row">
+        <span class="eyebrow">workstream</span>
+        <span class="badge badge-module">core</span>
+      </div>
+      <h1>🎛️ Workstream — Operator Control Surface</h1>
+      <p class="lede">Operator panel, decisions, triage and /batch handoff over workstream CLI</p>
+      <div class="iron-law">THE OPERATOR SPEAKS; THE AGENT RECORDS; THE RUNNER DECIDES.</div>
+    </section>
+
+    <section class="section card prose">
+      <h2>Why it exists</h2>
+      <p>Without a dedicated operator surface, decisions, untriaged inbox prompts, and new demands stay buried inside orchestrator prose or require raw CLI flags. `workstream` gives the owner one thin, read-first surface over `delegate.py workstream` — it never fabricates consent, never runs pipelines or approves routes itself, defaults new demands to `--next` while a leva is open, and hands off explicitly to `/atomic-skills:batch` only when the operator asks to start the next leva.</p>
+    </section>
+
+    <section class="section">
+      <h2>When to use</h2>
+      <ul class="plain">
+<li>You want to inspect the workstream panel, open decisions, operator tasks, or untriaged inbox messages</li>
+<li>You want to answer a workstream decision, triage inbox items, or add a demand</li>
+<li>You want to check leva readiness and hand off explicitly to /atomic-skills:batch</li>
+<li>You want to close completed items or explicitly close the workstream</li>
+</ul>
+    </section>
+
+    <section class="section">
+      <h2>When not to use</h2>
+      <ul class="plain">
+<li>Orchestrating cards, writing execution cards, running pipelines, or approving routes (use delegate and batch)</li>
+<li>Running a standalone delegated task with no workstream (use delegate)</li>
+<li>Deciding what architecture or product approach to build (use brainstorm)</li>
+</ul>
+    </section>
+
+    <section class="section">
+      <h2>Examples</h2>
+      <ul class="list-stack">
+<li><div class="cmd">/atomic-skills:workstream</div><div class="desc">Show the workstream panel and operator queue without starting a leva</div></li>
+<li><div class="cmd">/atomic-skills:workstream start</div><div class="desc">Check leva readiness and hand off explicitly to /atomic-skills:batch</div></li>
+</ul>
+    </section>
+  </main>
+  <footer class="site-footer">
+    Generated from <code>meta/catalog.yaml</code>, <code>src/config.js</code>,
+    and optional <code>meta/product/*.yaml</code> datasets.
+    Product HTML is a build view only — not the SSOT.
+  </footer>
+</div>
+</body>
+</html>

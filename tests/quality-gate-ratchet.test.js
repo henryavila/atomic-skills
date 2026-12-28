@@ -53,7 +53,7 @@ describe('ratchet.py', () => {
   }
 
   function run(args, { rootDir = root } = {}) {
-    const result = spawnSync('python3', ['-I', RATCHET_PY, '--root', rootDir, ...args], { encoding: 'utf8' });
+    const result = spawnSync('python3', [RATCHET_PY, '--root', rootDir, ...args], { encoding: 'utf8' });
     return { status: result.status, out: result.stdout, err: result.stderr };
   }
 

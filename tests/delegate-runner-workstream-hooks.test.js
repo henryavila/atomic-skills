@@ -104,9 +104,9 @@ describe('delegate.py workstream hook and bind', () => {
     return JSON.parse(ok(['status', '--workstream', id, '--json'], env).stdout);
   }
 
-  function init(id, extra = []) {
+  function init(id, extra = [], home = repoDir) {
     return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass',
-      '--home', repoDir, '--integration-ref', 'main', ...extra]);
+      '--home', home, '--integration-ref', 'main', ...extra]);
   }
 
   function bind(id, session, env = {}) {
@@ -193,8 +193,12 @@ describe('delegate.py workstream hook and bind', () => {
   });
 
   it('with two open workstreams an unbound session gets the bind hint and nothing else', () => {
-    init('WS1');
-    init('WS2');
+    const wt1 = join(root, 'wt1');
+    const wt2 = join(root, 'wt2');
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/ws1', wt1);
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/ws2', wt2);
+    init('WS1', [], wt1);
+    init('WS2', [], wt2);
 
     const start = hook('SessionStart', { source: 'startup' });
     assert.equal(start.status, 0, start.stderr);
@@ -231,8 +235,12 @@ describe('delegate.py workstream hook and bind', () => {
   });
 
   it('drops a binding whose workstream is closed and uses the one still open', () => {
-    init('WS1');
-    init('WS2');
+    const wt1 = join(root, 'wt1');
+    const wt2 = join(root, 'wt2');
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/ws1', wt1);
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/ws2', wt2);
+    init('WS1', [], wt1);
+    init('WS2', [], wt2);
     bind('WS1', 'sess-1');
     ok(['close', '--workstream', 'WS1']);
 

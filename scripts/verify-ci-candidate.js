@@ -22,6 +22,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDirectExecution } from '../src/runtime-paths.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -388,38 +389,39 @@ function reportMatrixResult(receipt, opts, matrix, errors) {
   errors.push(...matrix.errors);
 }
 
-const isMain = process.argv[1]
-  && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-
-if (isMain) {
+/** Check the receipt named by the arguments; returns the exit code. */
+export function main({ args = process.argv.slice(2), out = console } = {}) {
   try {
-    const args = parseArgs(process.argv.slice(2));
-    if (args.help) {
-      console.log('Usage: node scripts/verify-ci-candidate.js --receipt PATH [options]');
-      process.exit(0);
+    const options = parseArgs(args);
+    if (options.help) {
+      out.log('Usage: node scripts/verify-ci-candidate.js --receipt PATH [options]');
+      return 0;
     }
-    if (!existsSync(args.receipt)) {
-      console.error(`receipt not found: ${args.receipt}`);
-      process.exit(2);
+    if (!existsSync(options.receipt)) {
+      out.error(`receipt not found: ${options.receipt}`);
+      return 2;
     }
-    const receipt = JSON.parse(readFileSync(args.receipt, 'utf8'));
+    const receipt = JSON.parse(readFileSync(options.receipt, 'utf8'));
     const report = validateCiCandidate(receipt, {
-      requireOs: args.requireOs,
-      requireNode: args.requireNode,
-      hostManifest: args.hostManifest,
-      noProductDiff: args.noProductDiff,
-      allowPartial: args.allowPartial,
+      requireOs: options.requireOs,
+      requireNode: options.requireNode,
+      hostManifest: options.hostManifest,
+      noProductDiff: options.noProductDiff,
+      allowPartial: options.allowPartial,
     });
     if (!report.ok) {
-      console.error(report.errors.join('\n'));
-      process.exit(1);
+      out.error(report.errors.join('\n'));
+      return 1;
     }
-    console.log(
+    out.log(
       `CI candidate receipt OK: status=${receipt.status} sha=${receipt.candidateSha} `
-      + `(allowPartial=${args.allowPartial})`,
+      + `(allowPartial=${options.allowPartial})`,
     );
+    return 0;
   } catch (err) {
-    console.error(err.message || err);
-    process.exit(2);
+    out.error(err.message || err);
+    return 2;
   }
 }
+
+if (isDirectExecution(import.meta.url)) process.exitCode = main();
