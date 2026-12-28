@@ -50,6 +50,10 @@ ITEM_TYPES: Dict[str, Dict[str, Any]] = {
     },
 }
 
+# What `edit` may change in a decision; its id, type and history stay.
+DECISION_FIELDS = ("title", "options", "recommendation")
+# The steps the policy may let the agent do without asking.
+AGENT_DOES = ("merge_on_green_ci", "remove_integrated_worktree")
 DEFINITION_FIELDS = ("goal", "done_when", "integration_ref", "policy")
 ALL_OPTION_DESTS = frozenset(
     dest for table in ITEM_TYPES.values()
@@ -78,6 +82,23 @@ def provided_fields(a):
     return provided
 
 
+def _change_item(items, data):
+    """Apply one `item_changed` to a copy, so the created event stays as it was."""
+    changes = data.get("changes")
+    if not isinstance(changes, dict):
+        return
+    for index, item in enumerate(items):
+        if item.get("id") == data.get("item"):
+            items[index] = {**item, **{key: changes[key] for key in DECISION_FIELDS
+                                       if key in changes}}
+
+
+def _change_policy(definition, data):
+    if isinstance(data.get("policy"), dict):
+        current = definition.get("policy")
+        definition["policy"] = {**(current if isinstance(current, dict) else {}), **data["policy"]}
+
+
 def fold_events(events):
     """The workstream definition and its items in creation order."""
     definition = {key: None for key in DEFINITION_FIELDS}
@@ -92,6 +113,10 @@ def fold_events(events):
             item = data.get("item")
             if isinstance(item, dict) and item.get("id"):
                 items.append(item)
+        elif kind == "item_changed":
+            _change_item(items, data)
+        elif kind == "policy_changed":
+            _change_policy(definition, data)
     return definition, items
 
 

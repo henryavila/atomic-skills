@@ -244,6 +244,8 @@ Os dois agentes podem estar ligados ao mesmo workstream, na mesma conversa ou em
 
 ### F5 — Opcional (depois do MVP, não bloqueia)
 
+**Entregue em 27/12/2026** na branch `feat/workstream-operator-f5`, a pedido do operador. `policy set` exige `--message` (não estava no plano), porque a policy define o que o agente faz sozinho; editar uma decisão invalida mensagens anteriores como resposta.
+
 - `workstream policy set` (`max_parallel`, `push`, `store_messages`, `agent_does`) com evento `policy_changed` e testes de fold/state.
 - `item_changed` para editar título/opções/recomendação de uma decisão antes de respondida.
 - `workstream overview --json` (todos os abertos + contagens de operador + leva) para painel/dashboard local.

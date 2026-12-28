@@ -2332,7 +2332,9 @@ exec ${JSON.stringify(realUploadPack)} "$@"
       { env, cwd: root, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     try {
-      await waitFor(() => existsSync(marker), 15000);
+      // Both pids are read below, and the sleeper's is written last: a SIGINT
+      // sent once only the first exists kills the script before the second.
+      await waitFor(() => existsSync(sleeperMarker) && readFileSync(sleeperMarker, 'utf8').endsWith('\n'), 15000);
       const started = Date.now();
       const exited = once(child, 'exit', { signal: AbortSignal.timeout(15000) });
       child.kill('SIGINT');

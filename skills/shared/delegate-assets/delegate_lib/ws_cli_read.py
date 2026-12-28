@@ -1,4 +1,4 @@
-"""Workstream read and operator speech-capture commands: `list`, `inbox`, `say`."""
+"""Workstream read and operator speech-capture commands: `list`, `overview`, `inbox`, `say`."""
 import json
 import os
 from pathlib import Path
@@ -11,7 +11,8 @@ from delegate_lib.ws_cli import (
 )
 from delegate_lib.ws_inbox import capture_line, capture_message
 from delegate_lib.ws_items import fold_events
-from delegate_lib.ws_state import triaged_ids
+from delegate_lib.ws_next import route_needs_approval
+from delegate_lib.ws_state import CLOSED_STATES, triaged_ids, untriaged_messages
 from delegate_lib.ws_store import (
     current_git_context, matches_binding, read_events, read_inbox, read_registries,
 )
@@ -77,6 +78,46 @@ def cmd_list(a):
         return
     for row in rows:
         print(_format_list_line(row))
+
+
+def _operator_counts(slug, ws_id, home):
+    """How much waits for the operator in one workstream; ids and texts stay out."""
+    events, _, definition, items, states = load_workstream(slug, home, ws_id)
+    waiting = [item.get("type") for item in items
+               if (states.get(item.get("id")) or {}).get("state") not in CLOSED_STATES]
+    return {
+        "decisions": waiting.count("decision"),
+        "operator_tasks": waiting.count("operator_task"),
+        "inbox_items": waiting.count("inbox"),
+        "untriaged_messages": len(untriaged_messages(read_inbox(slug, ws_id), events)),
+        "approve_route": route_needs_approval(definition, items, states, events),
+    }
+
+
+def _overview_row(slug, ws_id, reg, git_ctx):
+    row = _list_entry(slug, ws_id, reg, git_ctx)
+    # No event at all: the home was removed or is on another branch.
+    row["readable"] = bool(read_events(reg["home"], ws_id)[0])
+    row["operator"] = _operator_counts(slug, ws_id, Path(reg["home"])) if row["readable"] else None
+    return row
+
+
+def cmd_overview(a):
+    """Every open workstream with what waits for the operator, from local facts only."""
+    slug = require_slug()
+    git_ctx = current_git_context()
+    rows = [_overview_row(slug, ws_id, reg, git_ctx) for ws_id, reg in read_registries(slug)]
+    rows = [row for row in rows if row["open"]]
+    if a.json:
+        print(json.dumps({"workstreams": rows}, ensure_ascii=False))
+        return
+    for row in rows:
+        if row["readable"]:
+            counts = " ".join("%s=%s" % (key, str(value).lower())
+                              for key, value in row["operator"].items())
+            print("%s %s" % (_format_list_line(row), counts))
+        else:
+            print("%s unreadable home=%s" % (row["id"], row["home"]))
 
 
 def _inbox_messages(inbox, triaged, show_all):
@@ -174,6 +215,10 @@ def add_read_parsers(commands):
     listed = commands.add_parser("list")
     listed.add_argument("--json", action="store_true")
     listed.set_defaults(f=cmd_list)
+
+    overview = commands.add_parser("overview")
+    overview.add_argument("--json", action="store_true")
+    overview.set_defaults(f=cmd_overview)
 
     inbox = commands.add_parser("inbox")
     inbox.add_argument("--workstream")

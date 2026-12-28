@@ -12,10 +12,13 @@ const CATALOG_PATH = join(REPO_ROOT, 'meta', 'catalog.yaml');
 const SKILL_PATH = join(REPO_ROOT, 'skills', 'core', 'workstream.md');
 
 const EXPECTED_IRON_LAW = 'THE OPERATOR SPEAKS; THE AGENT RECORDS; THE RUNNER DECIDES.';
-const EXPECTED_ARGUMENT_HINT = '[status|decide|triage|add|start|close]';
-const EXPECTED_FLOWS = ['status', 'decide', 'triage', 'add', 'start', 'close'];
+const EXPECTED_ARGUMENT_HINT = '[status|decide|triage|add|edit|policy|wait-ci|start|close]';
+const EXPECTED_FLOWS = [
+  'status', 'decide', 'triage', 'add', 'edit', 'policy', 'wait-ci', 'start', 'close',
+];
 const ALLOWED_WORKSTREAM_VERBS = new Set([
   'list', 'inbox', 'say', 'status', 'next', 'decide', 'triage', 'add', 'done', 'drop', 'close',
+  'overview', 'edit', 'policy', 'wait-ci',
 ]);
 const PROHIBITED_LITERALS = [
   'pipeline',
@@ -24,7 +27,6 @@ const PROHIBITED_LITERALS = [
   'record',
   'resume',
   'kill',
-  'wait-ci',
   'merge',
   'workstream batch open/usage/close',
   'workstream approve',
@@ -83,6 +85,10 @@ describe('operator skill /atomic-skills:workstream contract', () => {
     );
     assert.match(
       hardGate,
+      /Never run `workstream policy set` without the operator's explicit yes/,
+    );
+    assert.match(
+      hardGate,
       /Never pass `--force` or run `workstream close` without an explicit owner request/,
     );
     assert.match(
@@ -108,7 +114,7 @@ describe('operator skill /atomic-skills:workstream contract', () => {
     );
   });
 
-  it('defines the {{ARG_VAR}} contract for all six flows, absent default, start handoff, and unknown/approve rejection', () => {
+  it('defines the {{ARG_VAR}} contract for all nine flows, absent default, start handoff, and unknown/approve rejection', () => {
     const { body } = loadInputs();
     assert.ok(body.includes('{{ARG_VAR}}'), 'skill body must reference {{ARG_VAR}}');
     for (const flow of EXPECTED_FLOWS) {
@@ -125,7 +131,7 @@ describe('operator skill /atomic-skills:workstream contract', () => {
     assert.match(body, /`start` — .*hand off explicitly to `\/atomic-skills:batch`/);
     assert.match(
       body,
-      /Any other token \(including `approve`, which is not accepted and is not a flow\) — show the six valid flows/,
+      /Any other token \(including `approve`, which is not accepted and is not a flow\) — show the nine valid flows/,
     );
     assert.match(
       body,

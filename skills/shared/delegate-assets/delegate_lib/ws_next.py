@@ -234,6 +234,13 @@ def _parallel_candidates(pool, states, definition, ws_id, approval):
     return actions, None
 
 
+def route_needs_approval(definition, items, states, events):
+    """Whether a card is ready to run and only the operator's approval is missing."""
+    _, approve = _parallel_candidates(
+        (items, items), states, definition, None, latest_approval(events))
+    return approve is not None
+
+
 def _operator_entries(items, states):
     entries = []
     for item in items:
