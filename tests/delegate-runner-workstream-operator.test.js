@@ -687,6 +687,11 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
         ['approve', '--message', used.id, '--route', 'flash', '--review-route', 'codex-review'],
         ['done', 'D1', '--note', 'n'],
         ['drop', 'D1', '--reason', 'r'],
+        ['edit', 'D1', '--title', 'other'],
+        ['policy', 'set', '--max-parallel', '2', '--message', used.id],
+        ['batch', 'open', 'B1', '--state', '/state.md', '--weekly-pct', '1'],
+        ['batch', 'usage', '--weekly-pct', '1'],
+        ['batch', 'close', '--weekly-pct', '1'],
       ]) {
         const res = ws(args, {}, wt1);
         assert.equal(res.status, 2, `${args.join(' ')}\n${res.stderr}`);
@@ -717,6 +722,10 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
         for (const args of [
           ['say', '--text', 'late'],
           ['add', 'inbox', '--id', 'LATE', '--title', 't', '--text', 'x'],
+          ['batch', 'open', 'B1', '--state', '/state.md', '--weekly-pct', '1'],
+          ['batch', 'usage', '--weekly-pct', '1'],
+          ['batch', 'close', '--weekly-pct', '1'],
+          ['close'],
         ]) {
           const res = ws([...args, '--workstream', id]);
           assert.equal(res.status, 2, `${id} ${args.join(' ')}\n${res.stderr}`);

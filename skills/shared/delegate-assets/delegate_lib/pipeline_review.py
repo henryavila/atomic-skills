@@ -357,8 +357,9 @@ def pipeline_record(st, c, head, summary_file):
     # Chosen by this executor: the card's final check reads the effective routes
     # from this record, which carried only the winning profiles. `given` is the
     # resolved executor route followed by the resolved review route, before the
-    # reorder by quota.
-    route_len = len(st.given) - len(st.review_route)
+    # reorder by quota. Only the review route may be shortened (a Claude reviewer
+    # without its sandbox), so the split is the length of the executor route.
+    route_len = len(st.route)
     if st.fix:
         failed_step = None if st.fix.get("state") == "reviewed" else "fix_" + st.fix.get("stage", "executor")
     else:

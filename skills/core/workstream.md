@@ -40,7 +40,7 @@ Workstream resolution is read-only and follows this fixed order:
 
 If nothing matches and multiple workstreams are open, the runner exits 2 and lists the open workstream ids. Show that refusal directly without guessing; to target another workstream, run from its worktree/branch/session or pass `--workstream <id>` explicitly on that command. Never use `workstream bind` to select or switch workstreams.
 
-Steps 3 and 4 also match a closed workstream, so it can still be read. Every write to it (`say`, `add`, `edit`, `triage`, `decide`, `policy set`, `approve`, `card`, `done`, `drop`) exits 2 with `workstream "<id>" is closed`: show the refusal and ask which open workstream the operator means, then pass `--workstream <id>`.
+Steps 3 and 4 also match a closed workstream, so it can still be read. Every write to it (`say`, `add`, `edit`, `triage`, `decide`, `policy set`, `approve`, `card`, `done`, `drop`, `batch open|usage|close`) exits 2 with `workstream "<id>" is closed`: show the refusal and ask which open workstream the operator means, then pass `--workstream <id>`.
 
 To discover all registered workstreams (open and closed) locally without calling `gh` or mutating state, use {{BASH_TOOL}}:
 

@@ -100,9 +100,12 @@ def review_route(a, cwd):
     others = [p for p in route if MODELS[p][2] != a.author_family]
     for profile in others:
         check_claude_review(MODELS[profile][0], "review", a.allow_claude_review, a.author_family)
-    if any(p in CLAUDE_REVIEWS for p in others):
+    avail = availability()
+    claude = [p for p in others if p in CLAUDE_REVIEWS]
+    # One without its sandbox is skipped, so its login must not stop the route.
+    if claude and not no_sandbox(claude, avail):
         check_claude_login()
-    return claude_last(order_route(route, availability()))
+    return claude_last(order_route(route, avail))
 
 
 def build_state(a):
