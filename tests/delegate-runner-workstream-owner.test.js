@@ -301,5 +301,29 @@ describe('delegate.py workstream owner commands', () => {
       fails(args('WS2'), /already exists/);
       assert.equal(existsSync(join(root, 'repo-delegate', 'WS2')), false);
     });
+
+    it('leaves no worktree and no branch when the workstream or its branch is already taken', () => {
+      const refusedClean = (id, extra, branch, pattern) => {
+        const res = ws(args(id, extra));
+        assert.equal(res.status, 2, res.stderr || res.stdout);
+        assert.match(res.stderr, pattern);
+        assert.equal(existsSync(join(root, 'repo-delegate', id)), false);
+        assert.equal(git(repoDir, 'branch', '--list', branch), '');
+      };
+      // The integration ref already holds the folder of a workstream with this id.
+      const events = join(repoDir, '.atomic-skills', 'workstreams', 'WS', 'events');
+      mkdirSync(events, { recursive: true });
+      writeFileSync(join(events, 'old.json'), '{}');
+      git(repoDir, 'add', '-A');
+      git(repoDir, 'commit', '-q', '-m', 'old workstream');
+      refusedClean('WS', [], 'workstream/WS', /workstream "WS" already exists/);
+
+      // The branch and the home of another workstream stay taken after git forgets them.
+      ok(args('WS2', ['--home-branch', 'orq/two']));
+      const home = join(root, 'repo-delegate', 'WS2');
+      git(repoDir, 'worktree', 'remove', '--force', home);
+      git(repoDir, 'branch', '-D', 'orq/two');
+      refusedClean('WS3', ['--home-branch', 'orq/two'], 'orq/two', /branch "orq\/two" is already registered/);
+    });
   });
 });

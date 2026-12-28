@@ -32,8 +32,8 @@ Nenhum defeito bloqueante no laço operador ↔ orquestrador; os fluxos sem hook
 
 ## Continuação em outro computador / outro agente (27/12/2026)
 
-- **Fonte de verdade:** branch `feat/workstream-operator-control`, validada em `main`; plano `docs/plans/2026-12-18-workstream-operator-control.md`, design `docs/design/delegate-workstream-operator.md`, esta memória e `reference-workstream-operator-control-2026-12-18.md`. Cartões, outputs e `runs.jsonl` do delegate são **locais** (`~/.atomic-skills/delegate/`) e não viajam no git — não dependa deles noutra máquina.
-- **Para retomar:** (1) F4/T-002 dogfood humano ao vivo em IDE; (2) merge do PR #120, que conflita com os PRs #118 e #119 em `CHANGELOG.md` e `tests/install.test.js`; (3) F5 só a pedido.
+- **Fonte de verdade:** branch `main`; plano `docs/plans/2026-12-18-workstream-operator-control.md`, design `docs/design/delegate-workstream-operator.md`, esta memória e `reference-workstream-operator-control-2026-12-18.md`. Cartões, outputs e `runs.jsonl` do delegate são **locais** (`~/.atomic-skills/delegate/`) e não viajam no git — não dependa deles noutra máquina.
+- **Para retomar:** só falta o F4/T-002 (dogfood humano ao vivo em IDE). PRs #119, #120 e #118 mesclados em 27/12/2026; F5 implementada em `feat/workstream-operator-f5`.
 - **Ambiente de verificação:** usar o binário real do Node no início do PATH (não shim `yerd`, que falha com `HOME` sobrescrito), `PYTHONDONTWRITEBYTECODE=1`, e suíte com `--test-concurrency=4` para evitar a corrida de `tests/progress-collector.test.js`. Worktree novo do delegate precisa de `node_modules/` e `qa/.venv/` ignorados (diretórios de symlinks para o checkout principal). `agy` só executa `command(git)`: docs gerados e gates rodam no host.
 
 ## Correções após a análise do PR #120 (27/12/2026)
@@ -43,3 +43,11 @@ Nenhum defeito bloqueante no laço operador ↔ orquestrador; os fluxos sem hook
 - Atrito 1 e medium `F03` resolvidos. Atrito 4 descartado: a mensagem "already answered" está correta.
 - **Mantido de propósito:** `init` recusa para sempre o `home` e o branch de um workstream fechado (vínculo imutável do plano).
 - **Revisão:** por decisão do operador, Claude implementou e o `agy` revisaria. O `agy` terminou `permission_denied` (tentou rodar os testes que o cartão pedia; no modo headless ele só tem comandos git de leitura), então um Claude em contexto limpo revisou. Cartão para `agy` não deve pedir execução de testes.
+
+## F5 entregue (27/12/2026)
+
+- Comandos novos: `policy set`, `edit`, `overview [--json]` e `init --create-home [--home-branch]` (`ws_owner.py`, `ws_home.py`); fluxos `edit`, `policy` e `wait-ci` em `skills/core/workstream.md`.
+- Decisões tomadas pelo agente: `policy set` exige `--message` single-use; `edit` só muda decisão aberta, e mensagem dita antes da mudança não responde mais a ela; `overview` mostra só workstreams abertos e casas ilegíveis; o branch padrão da casa criada é `workstream/<id>`.
+- `ws_cli.py` está perto do teto de 800 linhas: comando novo vai em módulo próprio.
+- O teste "stops on SIGINT during a fetch" do progress falhou no macOS do CI porque esperava só o primeiro dos dois arquivos de pid; agora espera o segundo.
+- Um gate pesado por sessão: gates de várias sessões ao mesmo tempo esgotaram a memória do Mac e derrubaram o app.

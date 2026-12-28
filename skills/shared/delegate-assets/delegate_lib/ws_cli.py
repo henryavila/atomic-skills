@@ -153,7 +153,7 @@ def _check_init_conflicts(slug, home, branch):
                         % (branch, existing_id))
 
 
-def _init_home(a):
+def _init_home(a, slug):
     """The worktree that keeps the folder: the one named, the current one, or a new one."""
     if a.home_branch and not a.create_home:
         usage_error("--home-branch needs --create-home")
@@ -161,7 +161,8 @@ def _init_home(a):
         return _resolve_home(a)
     if a.home:
         usage_error("--home names an existing worktree and --create-home makes one: pass one of them")
-    return create_home(os.getcwd(), a.id, a.home_branch, a.integration_ref)
+    return create_home(os.getcwd(), a.id, a.home_branch, a.integration_ref,
+                       lambda home, branch: _check_init_conflicts(slug, home, branch))
 
 
 def cmd_init(a):
@@ -172,7 +173,7 @@ def cmd_init(a):
         usage_error("--max-parallel must be an integer of at least 1")
     if registry_dir(slug, a.id).exists():
         usage_error('workstream "%s" already exists' % a.id)
-    home = _init_home(a)
+    home = _init_home(a, slug)
     if workstream_folder(home, a.id).exists():
         usage_error('workstream "%s" already exists' % a.id)
     branch = _init_branch(home)

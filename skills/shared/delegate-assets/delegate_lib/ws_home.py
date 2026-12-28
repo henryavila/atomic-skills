@@ -4,6 +4,7 @@ from pathlib import Path
 
 from delegate_lib.core import common_dir_path, git, usage_error
 from delegate_lib.ws_state import branch_exists
+from delegate_lib.ws_store import workstream_rel
 
 
 def _primary_tree(cwd):
@@ -24,10 +25,11 @@ def _check_branch(tree, branch):
                     "or --home with its worktree" % branch)
 
 
-def create_home(cwd, ws_id, branch, integration_ref):
+def create_home(cwd, ws_id, branch, integration_ref, check_free):
     """Create `<repo>-delegate/<id>` on a new branch cut from the integration ref.
 
-    Everything is checked before git runs, so a refusal leaves nothing behind.
+    Everything is checked before git runs, so a refusal leaves nothing behind;
+    `check_free(home, branch)` refuses a pair another workstream registered.
     """
     tree = _primary_tree(cwd)
     home = tree.parent / (tree.name + "-delegate") / ws_id
@@ -38,6 +40,9 @@ def create_home(cwd, ws_id, branch, integration_ref):
     if not git(str(tree), "rev-parse", "--verify", "--quiet", integration_ref + "^{commit}"):
         usage_error('the integration ref "%s" names no commit here; fetch it or pass '
                     "--integration-ref" % integration_ref)
+    if git(str(tree), "ls-tree", integration_ref, "--", str(workstream_rel(ws_id))):
+        usage_error('workstream "%s" already exists in %s' % (ws_id, integration_ref))
+    check_free(home.resolve(), branch)
     made = subprocess.run(["git", "-C", str(tree), "worktree", "add", "--no-track", "-b", branch,
                            str(home), integration_ref], capture_output=True, text=True)
     if made.returncode:
