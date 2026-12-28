@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The ground-truth detector runs from a path with a space.** `find-plans-missing-ground-truth.js` decided whether it was the entrypoint by comparing its URL with `file://` plus the raw path, so from a package root such as `/Users/me/My Projects/atomic-skills` (or on Windows) it printed nothing and exited 0. `review-plan` then read a missing ground-truth receipt as present. The scripts now share one entrypoint check that encodes the path.
+- **`generate-readme.js` exits 2 on a YAML parse error, as documented.** It looked for the word "parse" in the message, which the YAML parser's error does not contain, and exited 1.
+
 ## [2.9.0] - 2026-12-17
 
 ### Added

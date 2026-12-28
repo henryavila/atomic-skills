@@ -24,16 +24,15 @@ import {
   rmSync,
   copyFileSync,
 } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { dirname, join, relative, sep, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { createHash } from 'node:crypto';
 import { buildSiteFiles } from './lib/render-site.js';
+import { isDirectExecution } from '../src/runtime-paths.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = join(__dirname, '..');
-const CATALOG_YAML = join(PROJECT_ROOT, 'meta', 'catalog.yaml');
-const PACKAGE_JSON = join(PROJECT_ROOT, 'package.json');
 const DS_CSS_SRC = join(PROJECT_ROOT, 'site', 'assets', 'ds.css');
 const DIST_DIR = join(PROJECT_ROOT, 'site', 'dist');
 
@@ -254,51 +253,42 @@ export function writeDist(expected, opts = {}) {
   copyDsCss(distDir, dsCssSrc);
 }
 
-function main() {
-  const checkMode = new Set(process.argv.slice(2)).has('--check');
+function reportDrift(drift, out) {
+  if (drift.length === 0) return 0;
+  out.error(
+    '✖ site/dist is out of sync with meta/catalog.yaml + meta/product/* + site/assets/ds.css'
+  );
+  for (const line of drift) {
+    out.error(`  ${line}`);
+  }
+  out.error('  Run `npm run generate-site` to update.');
+  return 1;
+}
+
+/** Build site/dist under `projectRoot`, or check it with --check; returns the exit code. */
+export function main({ args = process.argv.slice(2), projectRoot = PROJECT_ROOT, out = console } = {}) {
+  const distDir = join(projectRoot, 'site', 'dist');
 
   let expected;
   try {
-    expected = buildExpectedDist();
+    expected = buildExpectedDist({ projectRoot });
   } catch (err) {
-    console.error(`ERROR: ${err.message}`);
-    process.exit(err.code === 'ENOENT' ? 2 : 1);
+    out.error(`ERROR: ${err.message}`);
+    return err.code === 'ENOENT' ? 2 : 1;
   }
 
-  if (checkMode) {
-    const drift = findDistDrift(expected);
-    if (drift.length === 0) {
-      process.exit(0);
-    }
-    console.error(
-      '✖ site/dist is out of sync with meta/catalog.yaml + meta/product/* + site/assets/ds.css'
-    );
-    for (const line of drift) {
-      console.error(`  ${line}`);
-    }
-    console.error('  Run `npm run generate-site` to update.');
-    process.exit(1);
-  }
+  if (args.includes('--check')) return reportDrift(findDistDrift(expected, distDir), out);
 
   try {
-    writeDist(expected);
+    writeDist(expected, { distDir, dsCssSrc: join(projectRoot, 'site', 'assets', 'ds.css') });
   } catch (err) {
-    console.error(`ERROR: failed to write dist: ${err.message}`);
-    process.exit(2);
+    out.error(`ERROR: failed to write dist: ${err.message}`);
+    return 2;
   }
 
   const pageCount = [...expected.keys()].filter((p) => p.endsWith('.html')).length;
-  console.log(
-    `✓ site/dist generated (${pageCount} HTML pages + assets/ds.css)`
-  );
-  process.exit(0);
+  out.log(`✓ site/dist generated (${pageCount} HTML pages + assets/ds.css)`);
+  return 0;
 }
 
-// Only run CLI when executed directly (not when imported by tests).
-const isDirect =
-  Boolean(process.argv[1]) &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
-
-if (isDirect) {
-  main();
-}
+if (isDirectExecution(import.meta.url)) process.exitCode = main();

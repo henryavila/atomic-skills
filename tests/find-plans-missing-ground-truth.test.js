@@ -7,7 +7,9 @@ import { stringify as stringifyYaml } from 'yaml';
 import {
   findPlansMissingGroundTruth,
   assessGroundTruthPlanFile,
+  main,
 } from '../scripts/find-plans-missing-ground-truth.js';
+import { captureOutput } from './helpers/cli-project.js';
 
 function writePlan(path, fm, body = '') {
   writeFileSync(path, `---\n${stringifyYaml(fm).trimEnd()}\n---\n${body}`);
@@ -183,6 +185,108 @@ test('findPlansMissingGroundTruth: scoped plan file', () => {
     );
     nestedPlanWithGt(root, 'mesh', 'p2');
     const report = findPlansMissingGroundTruth(join(planDir, 'plan.md'));
+    assert.equal(report.length, 1);
+    assert.equal(report[0].planSlug, 'p1');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('CLI: exits 0 when every plan carries a ground-truth receipt', () => {
+  const root = mkdtempSync(join(tmpdir(), 'as-gt-cli-ok-'));
+  try {
+    nestedPlanWithGt(root, 'proj', 'ready');
+    const output = captureOutput();
+
+    const code = main({ args: [root], out: output.out });
+
+    assert.equal(code, 0);
+    assert.equal(
+      output.stdout(),
+      'find-plans-missing-ground-truth: every plan carries a ground-truth review receipt ✓',
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('CLI: exits 1 and names each plan without a receipt', () => {
+  const root = mkdtempSync(join(tmpdir(), 'as-gt-cli-gap-'));
+  try {
+    const planDir = join(root, '.atomic-skills', 'projects', 'mesh', 'p1');
+    mkdirSync(planDir, { recursive: true });
+    writePlan(
+      join(planDir, 'plan.md'),
+      { schemaVersion: '0.1', slug: 'p1', title: 'p1', status: 'active' },
+      INTERNAL_ONLY,
+    );
+    const output = captureOutput();
+
+    const code = main({ args: [root], out: output.out });
+
+    assert.equal(code, 1);
+    const printed = output.stdout();
+    assert.match(printed, /^find-plans-missing-ground-truth: 1 plan\(s\) lack a ground-truth review receipt:$/m);
+    assert.match(printed, /^ {2}mesh\/p1\/plan\.md: `## Reviews` present but no `- ground-truth:` line/m);
+    assert.match(printed, /review-plan --mode=ground-truth/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('findPlansMissingGroundTruth: a flat plan is reported as (flat), by tree scan and by path', () => {
+  const root = mkdtempSync(join(tmpdir(), 'as-gt-flat-'));
+  try {
+    const flatDir = join(root, '.atomic-skills', 'plans');
+    mkdirSync(flatDir, { recursive: true });
+    writePlan(join(flatDir, 'x.md'), { schemaVersion: '0.1', slug: 'x', title: 'x', status: 'active' }, INTERNAL_ONLY);
+
+    const byScan = findPlansMissingGroundTruth(root);
+    const byPath = findPlansMissingGroundTruth(join(flatDir, 'x.md'));
+
+    for (const report of [byScan, byPath]) {
+      assert.equal(report.length, 1);
+      assert.equal(report[0].projectId, '(flat)');
+      assert.equal(report[0].planSlug, 'plans');
+      assert.equal(report[0].planFile, 'x.md');
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('findPlansMissingGroundTruth: only visible .md phase files count toward the fingerprint', () => {
+  const root = mkdtempSync(join(tmpdir(), 'as-gt-phases-'));
+  try {
+    const dir = nestedPlanWithGt(root, 'proj', 'phased');
+    mkdirSync(join(dir, 'phases', 'nested.md'), { recursive: true });
+    writeFileSync(join(dir, 'phases', '.hidden.md'), '# Hidden phase\n');
+    writeFileSync(join(dir, 'phases', 'notes.txt'), 'not a phase\n');
+    const ignoredOnly = findPlansMissingGroundTruth(root);
+    writeFileSync(join(dir, 'phases', 'f1.md'), '# Phase one\n\nNew substance.\n');
+
+    const withPhase = findPlansMissingGroundTruth(root);
+
+    assert.deepEqual(ignoredOnly, []);
+    assert.equal(withPhase.length, 1);
+    assert.equal(withPhase[0].reason, 'stale-ground-truth-receipt');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('findPlansMissingGroundTruth: a directory target reports only its own plan.md', () => {
+  const root = mkdtempSync(join(tmpdir(), 'as-gt-dir-'));
+  try {
+    const planDir = join(root, '.atomic-skills', 'projects', 'mesh', 'p1');
+    mkdirSync(planDir, { recursive: true });
+    writePlan(join(planDir, 'plan.md'), { schemaVersion: '0.1', slug: 'p1', title: 'p1', status: 'active' }, INTERNAL_ONLY);
+    const otherDir = join(root, '.atomic-skills', 'projects', 'mesh', 'p2');
+    mkdirSync(otherDir, { recursive: true });
+    writePlan(join(otherDir, 'plan.md'), { schemaVersion: '0.1', slug: 'p2', title: 'p2', status: 'active' }, INTERNAL_ONLY);
+
+    const report = findPlansMissingGroundTruth(planDir);
+
     assert.equal(report.length, 1);
     assert.equal(report[0].planSlug, 'p1');
   } finally {

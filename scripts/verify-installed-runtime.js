@@ -24,6 +24,7 @@ import {
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDirectExecution } from '../src/runtime-paths.js';
 
 import { hashContent } from '../src/hash.js';
 import { readManifest, writeManifest } from '../src/manifest.js';
@@ -304,76 +305,82 @@ export function discoverInstallBases(cwd = process.cwd(), opts = {}) {
   return bases;
 }
 
-const isMain = process.argv[1]
-  && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const USAGE = 'Usage: node scripts/verify-installed-runtime.js [--check|--repair] [--base PATH] [--scope project|user]';
 
-if (isMain) {
+function resolveTargets(args, cwd) {
+  if (args.base) {
+    return [{ base: args.base, scope: args.scope || (args.base === homedir() ? 'user' : 'project') }];
+  }
+  return discoverInstallBases(cwd, { includeUser: args.includeUser });
+}
+
+/** Repair one target and re-verify it; returns true when it is clean afterwards. */
+function repairTarget(target, report, args, out) {
+  const result = repairInstalledRuntime(report, { forceModified: args.forceModified });
+  out.log(
+    `Repaired ${result.repaired.length} path(s) at ${target.base}`
+    + (result.skipped.length ? `; skipped ${result.skipped.length}` : ''),
+  );
+  for (const s of result.skipped) {
+    out.log(`  skip ${s.path} (${s.state}): ${s.reason}`);
+  }
+  const after = verifyInstalledRuntime(target.base, { scope: target.scope });
+  if (!after.ok) out.error(`Still drifted after repair: ${JSON.stringify(after.counts)}`);
+  return after.ok;
+}
+
+/** Print one target's verification; returns true when it has no drift. */
+function reportTarget(target, report, out) {
+  const summary = Object.entries(report.counts)
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => `${k}=${n}`)
+    .join(', ');
+  out.log(`[${target.scope}] ${target.base}: ${report.ok ? 'OK' : 'DRIFT'} (${summary})`);
+  for (const f of report.files.filter((x) => x.state !== 'unchanged' && x.state !== 'updated')) {
+    out.error(`  ${f.state.padEnd(10)} ${f.path}`);
+  }
+  return report.ok;
+}
+
+/** Verify (or repair) the installs found from `cwd` or --base; returns the exit code. */
+export function main({ args = process.argv.slice(2), cwd = process.cwd(), out = console } = {}) {
   try {
-    const args = parseArgs(process.argv.slice(2));
-    if (args.help) {
-      console.log(`Usage: node scripts/verify-installed-runtime.js [--check|--repair] [--base PATH] [--scope project|user]`);
-      process.exit(0);
+    const options = parseArgs(args);
+    if (options.help) {
+      out.log(USAGE);
+      return 0;
     }
 
-    const targets = args.base
-      ? [{ base: args.base, scope: args.scope || (args.base === homedir() ? 'user' : 'project') }]
-      : discoverInstallBases(process.cwd(), { includeUser: args.includeUser });
-
+    const targets = resolveTargets(options, cwd);
     if (targets.length === 0) {
       // No project install in cwd — OK for --check in CI/source checkout.
       // User-scope $HOME is opt-in via --include-user (see discoverInstallBases).
-      console.log(
-        args.includeUser
+      out.log(
+        options.includeUser
           ? 'No installed runtime found under cwd or $HOME — nothing to verify.'
           : 'No project-scope install under cwd — nothing to verify (pass --include-user for $HOME).',
       );
-      process.exit(0);
+      return 0;
     }
 
     let failed = false;
-    for (const t of targets) {
-      const report = verifyInstalledRuntime(t.base, { scope: t.scope });
+    for (const target of targets) {
+      const report = verifyInstalledRuntime(target.base, { scope: target.scope });
       if (report.error) {
-        console.error(`${t.base}: ${report.error}`);
+        out.error(`${target.base}: ${report.error}`);
         failed = true;
         continue;
       }
-
-      const summary = Object.entries(report.counts)
-        .filter(([, n]) => n > 0)
-        .map(([k, n]) => `${k}=${n}`)
-        .join(', ');
-
-      if (args.repair) {
-        const result = repairInstalledRuntime(report, {
-          forceModified: args.forceModified,
-        });
-        console.log(
-          `Repaired ${result.repaired.length} path(s) at ${t.base}`
-          + (result.skipped.length ? `; skipped ${result.skipped.length}` : ''),
-        );
-        for (const s of result.skipped) {
-          console.log(`  skip ${s.path} (${s.state}): ${s.reason}`);
-        }
-        const after = verifyInstalledRuntime(t.base, { scope: t.scope });
-        if (!after.ok) {
-          console.error(`Still drifted after repair: ${JSON.stringify(after.counts)}`);
-          failed = true;
-        }
-      } else {
-        console.log(`[${t.scope}] ${t.base}: ${report.ok ? 'OK' : 'DRIFT'} (${summary})`);
-        if (!report.ok) {
-          failed = true;
-          for (const f of report.files.filter((x) => x.state !== 'unchanged' && x.state !== 'updated')) {
-            console.error(`  ${f.state.padEnd(10)} ${f.path}`);
-          }
-        }
-      }
+      const clean = options.repair
+        ? repairTarget(target, report, options, out)
+        : reportTarget(target, report, out);
+      if (!clean) failed = true;
     }
-
-    process.exit(failed ? 1 : 0);
+    return failed ? 1 : 0;
   } catch (err) {
-    console.error(err.message || err);
-    process.exit(2);
+    out.error(err.message || err);
+    return 2;
   }
 }
+
+if (isDirectExecution(import.meta.url)) process.exitCode = main();

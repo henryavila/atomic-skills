@@ -144,6 +144,29 @@ describe('verify-upstream-receipt CLI error table', () => {
       stdout: '',
       stderr: `verify-upstream-receipt: task ${TASK} resultSha ${'1'.repeat(40)} not in worktree\n`,
     },
+    {
+      name: 'worktree branch differs from the receipt',
+      setup: () => receipt({ branch: 'release' }),
+      status: 1,
+      stdout: '',
+      stderr: 'verify-upstream-receipt: worktree branch main !== receipt.branch release\n',
+    },
+    {
+      name: 'worktree origin differs from the receipt',
+      setup: () => receipt({ origin: 'git@example.com:other/repo.git' }),
+      status: 1,
+      stdout: '',
+      stderr: 'verify-upstream-receipt: worktree origin git@example.com:test/repo.git'
+        + ' !== receipt.origin git@example.com:other/repo.git\n',
+    },
+    {
+      name: '--require-remote without remotePublished',
+      setup: () => receipt(),
+      args: () => [...worktreeArgs(), '--require-remote'],
+      status: 1,
+      stdout: '',
+      stderr: 'verify-upstream-receipt: --require-remote set but receipt.remotePublished is not true\n',
+    },
   ];
 
   for (const testCase of CASES) {

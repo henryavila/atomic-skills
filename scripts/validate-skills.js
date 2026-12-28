@@ -16,37 +16,65 @@ import { parse } from 'yaml';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { validateCatalog, validateReadmeMentions, collectSkills } from './lib/validate-skills-core.js';
+import { isDirectExecution } from '../src/runtime-paths.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const DEFAULT_PATH = join(__dirname, '..', 'meta', 'catalog.yaml');
-const DEFAULT_SKILLS_DIR = join(__dirname, '..', 'skills');
-const DEFAULT_README_PATH = join(__dirname, '..', 'README.md');
+const PROJECT_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-function main() {
-  const filePath = process.argv[2] || DEFAULT_PATH;
-
+/** Parse the catalog, or print why it cannot be read and return null. */
+function readCatalog(filePath, out) {
   if (!existsSync(filePath)) {
-    console.error(`ERROR: file not found: ${filePath}`);
-    process.exit(2);
+    out.error(`ERROR: file not found: ${filePath}`);
+    return null;
   }
-
-  let raw;
   let data;
   try {
-    raw = readFileSync(filePath, 'utf8');
-    data = parse(raw);
+    data = parse(readFileSync(filePath, 'utf8'));
   } catch (err) {
-    console.error(`ERROR: failed to parse YAML: ${err.message}`);
-    process.exit(2);
+    out.error(`ERROR: failed to parse YAML: ${err.message}`);
+    return null;
   }
-
   if (data == null || typeof data !== 'object') {
-    console.error('ERROR: catalog.yaml root is not an object');
-    process.exit(2);
+    out.error('ERROR: catalog.yaml root is not an object');
+    return null;
   }
+  return data;
+}
+
+// Cross-cutting README lint: catches `atomic-skills:<name>` mentions in
+// static prose that don't resolve to any catalog entry.
+function addReadmeIssues(report, data, readmePath) {
+  if (!existsSync(readmePath)) return;
+  const knownNames = new Set(collectSkills(data).map((s) => s.key));
+  const readmeIssues = validateReadmeMentions(readFileSync(readmePath, 'utf8'), knownNames);
+  if (readmeIssues.length === 0) return;
+  report.failures.push({ location: '__readme__', issues: readmeIssues });
+  report.failedSkills += 1;
+  report.totalIssues += readmeIssues.length;
+}
+
+function printFailures(report, out) {
+  for (const { location, issues } of report.failures) {
+    out.error(`\n✖ ${location}`);
+    for (const issue of issues) {
+      out.error(`    - ${issue}`);
+    }
+  }
+  out.error(
+    `\n✖ ${report.totalIssues} issue(s) across ${report.failedSkills} skill(s) ` +
+      `(of ${report.totalSkills} total)`
+  );
+}
+
+/** Validate a catalog (default: meta/catalog.yaml under `projectRoot`); returns the exit code. */
+export function main({ args = process.argv.slice(2), projectRoot = PROJECT_ROOT, out = console } = {}) {
+  const defaultPath = join(projectRoot, 'meta', 'catalog.yaml');
+  const filePath = args[0] || defaultPath;
+
+  const data = readCatalog(filePath, out);
+  if (data === null) return 2;
 
   const report = validateCatalog(data, {
-    skillsDir: DEFAULT_SKILLS_DIR,
+    skillsDir: join(projectRoot, 'skills'),
     requireIronLaw: true,
 
     requireCatalogVersion: true,
@@ -58,44 +86,24 @@ function main() {
   });
 
   if (report.parseError) {
-    console.error(`ERROR: ${report.parseError}`);
-    process.exit(2);
+    out.error(`ERROR: ${report.parseError}`);
+    return 2;
   }
 
-  // Cross-cutting README lint: catches `atomic-skills:<name>` mentions in
-  // static prose that don't resolve to any catalog entry. Only runs when
-  // the default catalog path is used (so external invocations stay scoped).
-  if (filePath === DEFAULT_PATH && existsSync(DEFAULT_README_PATH)) {
-    const knownNames = new Set(collectSkills(data).map((s) => s.key));
-    const readmeText = readFileSync(DEFAULT_README_PATH, 'utf8');
-    const readmeIssues = validateReadmeMentions(readmeText, knownNames);
-    if (readmeIssues.length > 0) {
-      report.failures.push({ location: '__readme__', issues: readmeIssues });
-      report.failedSkills += 1;
-      report.totalIssues += readmeIssues.length;
-    }
+  // Only the default catalog is checked against the README, so an external
+  // catalog path stays scoped to that file.
+  if (filePath === defaultPath) addReadmeIssues(report, data, join(projectRoot, 'README.md'));
+
+  if (report.totalIssues > 0) {
+    printFailures(report, out);
+    return 1;
   }
 
-  if (report.totalIssues === 0) {
-    const versionNote = report.versionsSeen.size === 1
-      ? `schema_version ${[...report.versionsSeen][0]}`
-      : `schema_versions ${[...report.versionsSeen].sort().join(', ')}`;
-    console.log(`✓ All ${report.totalSkills} skills valid (${versionNote})`);
-    process.exit(0);
-  }
-
-  for (const { location, issues } of report.failures) {
-    console.error(`\n✖ ${location}`);
-    for (const issue of issues) {
-      console.error(`    - ${issue}`);
-    }
-  }
-
-  console.error(
-    `\n✖ ${report.totalIssues} issue(s) across ${report.failedSkills} skill(s) ` +
-      `(of ${report.totalSkills} total)`
-  );
-  process.exit(1);
+  const versionNote = report.versionsSeen.size === 1
+    ? `schema_version ${[...report.versionsSeen][0]}`
+    : `schema_versions ${[...report.versionsSeen].sort().join(', ')}`;
+  out.log(`✓ All ${report.totalSkills} skills valid (${versionNote})`);
+  return 0;
 }
 
-main();
+if (isDirectExecution(import.meta.url)) process.exitCode = main();

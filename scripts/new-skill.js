@@ -28,12 +28,9 @@ import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
 import { planScaffold } from './lib/scaffold-skill.js';
 import { validateCatalog } from './lib/validate-skills-core.js';
+import { isDirectExecution } from '../src/runtime-paths.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const PROJECT_ROOT = join(__dirname, '..');
-const CATALOG_PATH = join(PROJECT_ROOT, 'meta', 'catalog.yaml');
-const SKILLS_DIR = join(PROJECT_ROOT, 'skills');
-const PKG_PATH = join(PROJECT_ROOT, 'package.json');
+const PROJECT_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const FLAG_TO_FIELD = {
   '--title': 'title',
@@ -71,65 +68,77 @@ function parseArgs(argv) {
   return { name, overrides, dryRun };
 }
 
-function main() {
-  let parsed;
-  try {
-    parsed = parseArgs(process.argv.slice(2));
-  } catch (err) {
-    console.error(`✖ ${err.message}`);
-    process.exit(2);
-  }
-
-  const { name, overrides, dryRun } = parsed;
-  const catalogText = readFileSync(CATALOG_PATH, 'utf8');
-  const pkgVersion = JSON.parse(readFileSync(PKG_PATH, 'utf8')).version;
-  const bodyPath = join(SKILLS_DIR, 'core', `${name}.md`);
-
-  if (existsSync(bodyPath)) {
-    console.error(`✖ body already exists: ${bodyPath}`);
-    process.exit(1);
-  }
-
-  let plan;
-  try {
-    plan = planScaffold({ catalogText, name, pkgVersion, overrides });
-  } catch (err) {
-    console.error(`✖ ${err.message}`);
-    process.exit(1);
-  }
-
-  if (dryRun) {
-    console.log(`[dry-run] would write skills/${plan.bodyRelPath}`);
-    console.log(`[dry-run] would add core.${name} to meta/catalog.yaml\n`);
-    console.log(plan.bodyText);
-    process.exit(0);
-  }
-
-  writeFileSync(bodyPath, plan.bodyText, 'utf8');
-  writeFileSync(CATALOG_PATH, plan.catalogText, 'utf8');
-
-  // Re-validate the written state, same options as `npm run validate-skills`.
-  const data = parse(readFileSync(CATALOG_PATH, 'utf8'));
+/** Re-validate the written catalog with the options `npm run validate-skills` uses. */
+function reportValidation(catalogPath, skillsDir, out) {
+  const data = parse(readFileSync(catalogPath, 'utf8'));
   const report = validateCatalog(data, {
-    skillsDir: SKILLS_DIR,
+    skillsDir,
     requireIronLaw: true,
 
     requireCatalogVersion: true,
   });
-
-  if (report.totalIssues > 0) {
-    console.error('✖ scaffold written but validation failed:');
-    for (const { location, issues } of report.failures) {
-      console.error(`  ${location}`);
-      for (const issue of issues) console.error(`    - ${issue}`);
-    }
-    process.exit(1);
+  if (report.totalIssues === 0) return true;
+  out.error('✖ scaffold written but validation failed:');
+  for (const { location, issues } of report.failures) {
+    out.error(`  ${location}`);
+    for (const issue of issues) out.error(`    - ${issue}`);
   }
-
-  console.log(`✓ scaffolded core skill "${name}"`);
-  console.log(`  - skills/${plan.bodyRelPath}`);
-  console.log(`  - meta/catalog.yaml (core.${name})`);
-  console.log('\nNext: replace the TODO placeholders, run `npm run generate-docs`, then commit.');
+  return false;
 }
 
-main();
+function printDryRun(name, plan, out) {
+  out.log(`[dry-run] would write skills/${plan.bodyRelPath}`);
+  out.log(`[dry-run] would add core.${name} to meta/catalog.yaml\n`);
+  out.log(plan.bodyText);
+}
+
+/** Scaffold a core skill under `projectRoot`; returns the exit code. */
+export function main({ args = process.argv.slice(2), projectRoot = PROJECT_ROOT, out = console } = {}) {
+  let parsed;
+  try {
+    parsed = parseArgs(args);
+  } catch (err) {
+    out.error(`✖ ${err.message}`);
+    return 2;
+  }
+
+  const { name, overrides, dryRun } = parsed;
+  const catalogPath = join(projectRoot, 'meta', 'catalog.yaml');
+  const skillsDir = join(projectRoot, 'skills');
+  const bodyPath = join(skillsDir, 'core', `${name}.md`);
+
+  if (existsSync(bodyPath)) {
+    out.error(`✖ body already exists: ${bodyPath}`);
+    return 1;
+  }
+
+  let plan;
+  try {
+    plan = planScaffold({
+      catalogText: readFileSync(catalogPath, 'utf8'),
+      name,
+      pkgVersion: JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8')).version,
+      overrides,
+    });
+  } catch (err) {
+    out.error(`✖ ${err.message}`);
+    return 1;
+  }
+
+  if (dryRun) {
+    printDryRun(name, plan, out);
+    return 0;
+  }
+
+  writeFileSync(bodyPath, plan.bodyText, 'utf8');
+  writeFileSync(catalogPath, plan.catalogText, 'utf8');
+  if (!reportValidation(catalogPath, skillsDir, out)) return 1;
+
+  out.log(`✓ scaffolded core skill "${name}"`);
+  out.log(`  - skills/${plan.bodyRelPath}`);
+  out.log(`  - meta/catalog.yaml (core.${name})`);
+  out.log('\nNext: replace the TODO placeholders, run `npm run generate-docs`, then commit.');
+  return 0;
+}
+
+if (isDirectExecution(import.meta.url)) process.exitCode = main();
