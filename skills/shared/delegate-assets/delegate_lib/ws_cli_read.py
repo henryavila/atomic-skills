@@ -6,7 +6,9 @@ from typing import Any, Dict
 
 from delegate_lib.core import usage_error
 from delegate_lib.ws_batch import batch_value
-from delegate_lib.ws_cli import load_workstream, require_slug, resolve_workstream
+from delegate_lib.ws_cli import (
+    load_workstream, require_slug, resolve_workstream, writes_open_workstream,
+)
 from delegate_lib.ws_inbox import capture_line, capture_message
 from delegate_lib.ws_items import fold_events
 from delegate_lib.ws_state import triaged_ids
@@ -151,17 +153,21 @@ def cmd_inbox(a):
 
 
 def cmd_say(a):
+    """Capture the operator's words; the text is checked before the workstream is looked up."""
     if not isinstance(a.text, str) or not a.text.strip():
         # Executor choice: refuse empty or whitespace-only --text with exit 2.
         usage_error("--text must not be empty")
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
+    _capture_say(a)
+
+
+@writes_open_workstream
+def _capture_say(a, slug, ws_id, home):
     session = a.session or os.environ.get("ATOMIC_SKILLS_SESSION") or None
     message = capture_message(slug, ws_id, session, a.text, "cli")
     if a.json:
         print(json.dumps(message, ensure_ascii=False))
         return
-    print(capture_line(slug, ws_id, Path(home), message["id"]))
+    print(capture_line(slug, ws_id, home, message["id"]))
 
 
 def add_read_parsers(commands):

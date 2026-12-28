@@ -36,6 +36,8 @@ Workstream resolution is read-only and follows this fixed order:
 
 If nothing matches and multiple workstreams are open, the runner exits 2 and lists the open workstream ids. Show that refusal directly without guessing; to target another workstream, run from its worktree/branch/session or pass `--workstream <id>` explicitly on that command. Never use `workstream bind` to select or switch workstreams.
 
+Steps 3 and 4 also match a closed workstream, so it can still be read. Every write to it (`say`, `add`, `triage`, `decide`, `done`, `drop`) exits 2 with `workstream "<id>" is closed`: show the refusal and ask which open workstream the operator means, then pass `--workstream <id>`.
+
 To discover all registered workstreams (open and closed) locally without calling `gh` or mutating state, use {{BASH_TOOL}}:
 
 ```bash
@@ -99,7 +101,7 @@ Run the panel reads above and display the panel plus the operator queue. Do not 
 
 ### `add`
 
-Add an operator-level demand (`inbox`, `decision`, `operator_task`, or `wait`); writing execution cards and attaching card files belong to the orchestrator.
+Add an operator-level demand (`inbox`, `decision`, `operator_task`, or `wait`); writing execution cards and attaching card files belong to the orchestrator. `--id` and `--title` are required on every `add`: choose a short id that no item of the workstream uses yet.
 
 1. Check `workstream status --json` first to see whether a leva is open (`batch.open === true`).
 2. **When a leva is open, pass `--next` by default** and tell the operator the item is queued for the next leva / backlog (placed under `outside` so it does not block `batch close`):

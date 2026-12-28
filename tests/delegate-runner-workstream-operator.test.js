@@ -532,6 +532,8 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
       const aMsg = sayCapture('approved for c1', ['--session', 'op-1']);
       ok(['approve', '--message', aMsg.id, '--route', 'flash',
         '--review-route', 'codex-review']);
+      assert.deepEqual(readInbox('WS').map((row) => [row.id, row.session]),
+        [[dMsg.id, 'op-1'], [aMsg.id, 'op-1']]);
       const next = JSON.parse(ok(['next', '--json']).stdout);
       assert.equal(next.action.kind, 'pipeline');
       assert.equal(next.action.item, 'C1');
@@ -656,6 +658,49 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
       initWs('WS2', wt2);
       assert.equal(ws(['say', '--text', 'ambiguous'], {}, repoDir).status, 2);
       assert.equal(readInbox('WS1').length, 2);
+    });
+
+    it('refuses every write to a closed workstream and still reads it', () => {
+      const wt1 = makeWorktree('wt1', 'feat/one');
+      const wt2 = makeWorktree('wt2', 'feat/two');
+      const card = join(root, 'late-card.md');
+      writeFileSync(card, '# late\n');
+      initWs('WS1', wt1);
+      initWs('WS2', wt2);
+      ok(['add', 'decision', '--id', 'D1', '--title', 'q', '--option', 'a',
+        '--option', 'b', '--recommendation', 'a'], {}, wt1);
+      const used = sayCapture('drop it', [], {}, wt1);
+      ok(['triage', used.id, '--no-demand'], {}, wt1);
+      ok(['drop', 'D1', '--reason', 'gone'], {}, wt1);
+      ok(['close'], {}, wt1);
+
+      const headBefore = git(wt1, 'rev-parse', 'HEAD');
+      const eventsBefore = eventCount(wt1, 'WS1');
+      const inboxBefore = readInbox('WS1');
+      for (const args of [
+        ['say', '--text', 'late'],
+        ['add', 'inbox', '--id', 'LATE', '--title', 't', '--text', 'x'],
+        ['add', 'operator_task', '--id', 'LATE', '--title', 't', '--next'],
+        ['card', 'D1', '--card', card],
+        ['triage', used.id, '--no-demand'],
+        ['decide', 'D1', '--answer', 'a', '--message', used.id],
+        ['approve', '--message', used.id, '--route', 'flash', '--review-route', 'codex-review'],
+        ['done', 'D1', '--note', 'n'],
+        ['drop', 'D1', '--reason', 'r'],
+      ]) {
+        const res = ws(args, {}, wt1);
+        assert.equal(res.status, 2, `${args.join(' ')}\n${res.stderr}`);
+        assert.match(res.stderr, /workstream "WS1" is closed/, args.join(' '));
+      }
+      assert.equal(eventCount(wt1, 'WS1'), eventsBefore);
+      assert.equal(git(wt1, 'rev-parse', 'HEAD'), headBefore);
+      assert.equal(git(wt1, 'status', '--porcelain'), '');
+      assert.deepEqual(readInbox('WS1'), inboxBefore);
+
+      // Reads keep working, and an explicit id reaches the open workstream from here.
+      assert.equal(JSON.parse(ok(['status', '--json'], {}, wt1).stdout).id, 'WS1');
+      sayCapture('for the open one', ['--workstream', 'WS2'], {}, wt1);
+      assert.equal(readInbox('WS2').length, 1);
     });
 
     it('stores message text in decided/approved events only when store_messages is true', () => {

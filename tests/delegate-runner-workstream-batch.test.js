@@ -668,4 +668,44 @@ describe('delegate.py workstream batch (leva)', () => {
     assert.match(closed.stdout, /open items: LATE/);
     assert.equal(events('WS').filter((event) => event.type === 'workstream_closed').length, 0);
   });
+
+  function sayId(text) {
+    return JSON.parse(ok(['say', '--text', text, '--json']).stdout).id;
+  }
+
+  function addDecision(id) {
+    return ok(['add', 'decision', '--id', id, '--title', id, '--option', 'a',
+      '--option', 'b', '--recommendation', 'a']);
+  }
+
+  it('one message answers once: a decide waiting for the lock refuses a consumed id', async () => {
+    init('WS');
+    for (const id of ['D1', 'D2']) addDecision(id);
+    const first = sayId('pick a');
+    const decided = await pausedAtLock(['decide', 'D1', '--answer', 'a', '--message', first],
+      () => ok(['decide', 'D2', '--answer', 'a', '--message', first]));
+    assert.equal(decided.status, 2, JSON.stringify(decided));
+    assert.match(decided.stderr, /was already used/);
+    assert.equal(events('WS').filter((event) => event.type === 'decided').length, 1);
+  });
+
+  it('an approve waiting for the lock refuses a message a decide consumed meanwhile', async () => {
+    init('WS');
+    addDecision('D1');
+    const message = sayId('yes');
+    const approved = await pausedAtLock(
+      ['approve', '--message', message, '--route', 'flash', '--review-route', 'codex-review'],
+      () => ok(['decide', 'D1', '--answer', 'a', '--message', message]));
+    assert.equal(approved.status, 2, JSON.stringify(approved));
+    assert.match(approved.stderr, /was already used/);
+    assert.equal(events('WS').filter((event) => event.type === 'approved').length, 0);
+  });
+
+  it('a say waiting for the lock while the workstream closes is refused and not captured', async () => {
+    init('WS');
+    const said = await pausedAtLock(['say', '--text', 'late words'], () => ok(['close']));
+    assert.equal(said.status, 2, JSON.stringify(said));
+    assert.match(said.stderr, /workstream "WS" is closed/);
+    assert.deepEqual(JSON.parse(ok(['inbox', '--all', '--json']).stdout).messages, []);
+  });
 });

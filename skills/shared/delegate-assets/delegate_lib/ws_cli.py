@@ -1,4 +1,5 @@
 """`delegate.py workstream` — the command surface of the versioned workstream store."""
+import functools
 import json
 import os
 import shutil
@@ -36,9 +37,18 @@ def require_slug():
     return slug
 
 
+def _has_close(events):
+    return any(event.get("type") == "workstream_closed" for event in events)
+
+
 def _is_closed(home, ws_id):
     events, _ = read_events(home, ws_id)
-    return any(event.get("type") == "workstream_closed" for event in events)
+    return _has_close(events)
+
+
+def refuse_closed(events, ws_id):
+    if _has_close(events):
+        usage_error('workstream "%s" is closed' % ws_id)
 
 
 def open_candidates(slug):
@@ -79,6 +89,24 @@ def resolve_workstream(slug, explicit):
     if not candidates:
         usage_error("no open workstream for this repository; run workstream init")
     usage_error("several workstreams are open: %s; pass --workstream" % ", ".join(candidates))
+
+
+def writes_open_workstream(command):
+    """Run `command(a, slug, ws_id, home)` under the event lock of an open workstream.
+
+    The fixed binding also resolves a closed workstream, so its state can be
+    read. A write there would be lost, so it is refused. What the command
+    checks (a message not used yet, an item still open) holds when it writes.
+    """
+    @functools.wraps(command)
+    def run(a):
+        slug = require_slug()
+        ws_id, raw_home = resolve_workstream(slug, a.workstream)
+        home = Path(raw_home)
+        with workstream_lock(home, ws_id):
+            refuse_closed(read_events(home, ws_id)[0], ws_id)
+            command(a, slug, ws_id, home)
+    return run
 
 
 def _resolve_home(a):
@@ -155,16 +183,9 @@ def _copy_cards(home, ws_id, a):
         shutil.copyfile(raw, cards / ("%s%s" % (a.id, suffix)))
 
 
-def cmd_add(a):
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
-    home = Path(home)
+@writes_open_workstream
+def cmd_add(a, _slug, ws_id, home):
     # Under the lock: the open batch read here is still open when the item is written.
-    with workstream_lock(home, ws_id):
-        _add_item(a, home, ws_id)
-
-
-def _add_item(a, home, ws_id):
     events, _ = read_events(home, ws_id)
     definition, items = fold_events(events)
     problems = item_problems(a, a.item_type, items)
@@ -286,10 +307,8 @@ def _triage_ids(raw_ids, messages, inbox_states, triaged, loose_keys):
     return ids
 
 
-def cmd_triage(a):
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
-    home = Path(home)
+@writes_open_workstream
+def cmd_triage(a, slug, ws_id, home):
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
     messages = {str(message["id"]) for message in read_inbox(slug, ws_id)
                 if message.get("id")}
@@ -322,10 +341,8 @@ def _consume_message(slug, ws_id, events, message_id):
     return message
 
 
-def cmd_decide(a):
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
-    home = Path(home)
+@writes_open_workstream
+def cmd_decide(a, slug, ws_id, home):
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
     item = _require_item(items, a.decision)
     if item.get("type") != "decision":
@@ -352,10 +369,8 @@ def cmd_decide(a):
     print("decision %s answered" % a.decision)
 
 
-def cmd_approve(a):
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
-    home = Path(home)
+@writes_open_workstream
+def cmd_approve(a, slug, ws_id, home):
     events, _, definition, _, _ = load_workstream(slug, home, ws_id)
     message = _consume_message(slug, ws_id, events, a.message)
     route = approval_profiles(a.route)
@@ -385,10 +400,8 @@ def cmd_approve(a):
     print("route approved with %s" % ", ".join(route + review_route))
 
 
-def cmd_done(a):
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
-    home = Path(home)
+@writes_open_workstream
+def cmd_done(a, slug, ws_id, home):
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
     item = _require_item(items, a.item)
     if item.get("type") not in ("wait", "operator_task"):
@@ -400,10 +413,8 @@ def cmd_done(a):
     print("item %s closed" % a.item)
 
 
-def cmd_drop(a):
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
-    home = Path(home)
+@writes_open_workstream
+def cmd_drop(a, slug, ws_id, home):
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
     _require_item(items, a.item)
     if (states.get(a.item) or {}).get("state") in CLOSED_STATES:
@@ -424,7 +435,7 @@ def cmd_close(a):
 def _close(slug, ws_id, home):
     """Check and record the close under the lock, so no event lands in between."""
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
-    if any(event.get("type") == "workstream_closed" for event in events):
+    if _has_close(events):
         usage_error('workstream "%s" is already closed' % ws_id)
     open_items = [item.get("id") for item in items
                   if (states.get(item.get("id")) or {}).get("state") not in CLOSED_STATES]
@@ -442,10 +453,8 @@ def _close(slug, ws_id, home):
     print("workstream %s closed" % ws_id)
 
 
-def cmd_card(a):
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
-    home = Path(home)
+@writes_open_workstream
+def cmd_card(a, slug, ws_id, home):
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
     item = _require_item(items, a.item)
     if item.get("type") != "card":

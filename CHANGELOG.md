@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Operator workstream control (`/atomic-skills:workstream`).** A new `/atomic-skills:workstream` operator skill reads workstream state and runs operator verbs (`list`, `inbox`, `say`, `decide`, `triage`, `add`, `done`, `drop`, `close`), handing off explicitly to `/atomic-skills:batch` to open, approve, and close batches. `delegate.py workstream` adds `workstream list`, `inbox`, `say` (hook-free local capture to `inbox.jsonl`), and `add --next` (backlog items kept outside an open batch until adopted), records fixed `home` + `branch` binding on `init` with read-only resolution, and enforces single-use `--message` ids across `decide`, `approve`, and `triage`.
 
+### Fixed
+
+- **A closed workstream takes no more writes.** `workstream add`, `card`, `triage`, `decide`, `approve`, `done`, `drop` and `say` exit 2 on a closed workstream instead of recording a demand nobody would read.
+
 ## [2.9.0] - 2026-12-17
 
 ### Added
