@@ -11,10 +11,13 @@ from typing import Dict
 from delegate_lib.config import LOG
 from delegate_lib.core import repo_identity
 from delegate_lib.review_routes import pending_files
+from delegate_lib.review_summary import review_finding_id
 from delegate_lib.ws_state import triaged_ids
 from delegate_lib.ws_store import read_jsonl
 
 CLOSING_KINDS = ("verdict", "pipeline")
+# A `review` that ended without anyone reading the work.
+UNFINISHED_REVIEWS = ("review_pending", "no_reviewer")
 
 
 def _parse_time(raw):
@@ -62,9 +65,20 @@ def _last_closers(records):
     return found
 
 
+def _last_reviews(records, outcomes):
+    """The index of the last `review` record of each id that ended in `outcomes`."""
+    return {str(record["id"]): index for index, record in enumerate(records)
+            if record.get("kind") == "review" and record.get("id")
+            and record.get("outcome") in outcomes}
+
+
 def _run_ends(records, identity, created, closed):
-    """`run` records of this repository that no verdict or pipeline record follows."""
+    """`run` records of this repository that no verdict or pipeline record follows.
+
+    A `review` record accounts for the reviewer runs of its id only: the run
+    that wrote the code still needs its verdict."""
     closers = _last_closers(records)
+    reviews = _last_reviews(records, ("reviewed", *UNFINISHED_REVIEWS))
     found = []
     for index, record in enumerate(records):
         if record.get("kind") != "run" or record.get("repo") != identity:
@@ -75,19 +89,58 @@ def _run_ends(records, identity, created, closed):
         key = "run:%s:%s" % (run_id, record.get("started"))
         if key in closed or closers.get(str(run_id), -1) > index:
             continue
+        if record.get("role") == "review" and reviews.get(str(run_id), -1) > index:
+            continue
         found.append({"key": key, "kind": "run",
                       "text": "run %s started %s has no verdict" % (run_id, record.get("started"))})
     return found
 
 
-def _finding_ends(records, identity, created, closed):
-    """Findings a pipeline of this repository left, one loose end each."""
+def _unfinished_review_ends(records, identity, created, closed):
+    """The last review of each id when nobody read the work, one loose end each."""
+    done = _last_reviews(records, ("reviewed",))
     found = []
-    for record in records:
-        record_id = record.get("id")
-        if record.get("kind") != "pipeline" or record.get("repo") != identity or not record_id:
+    for review_id, index in _last_reviews(records, UNFINISHED_REVIEWS).items():
+        record = records[index]
+        if record.get("repo") != identity or done.get(review_id, -1) > index:
             continue
-        written = _parse_time(record.get("at"))
+        completed = record.get("completed")
+        key = "review:%s:%s" % (review_id, completed)
+        if key in closed or not _not_before(_parse_time(completed), created):
+            continue
+        found.append({"key": key, "kind": "review",
+                      "text": "review %s ended %s: %s" % (
+                          review_id, record["outcome"], str(record.get("error") or "")[:120])})
+    return found
+
+
+def _records_with_findings(records, identity):
+    """Every pipeline and finished review of this repository, with the rounds of
+    reviews its id already had when it was written (0 for a pipeline, whose
+    findings carry their own round)."""
+    rounds: Dict[str, int] = {}
+    for record in records:
+        record_id, kind = record.get("id"), record.get("kind")
+        if record.get("repo") != identity or not record_id:
+            continue
+        before = rounds.get(str(record_id), 0)
+        if kind == "pipeline":
+            rounds[str(record_id)] = before + (record.get("review_rounds") or 0)
+            yield record, 0
+        elif kind == "review" and record.get("outcome") == "reviewed":
+            rounds[str(record_id)] = before + 1
+            yield record, before
+
+
+def _finding_ends(records, identity, created, closed):
+    """Findings a pipeline or a review of this repository left, one loose end each.
+
+    A later review under an id already used numbers its findings from F01 again,
+    so its keys carry the round: triage of the first review never hides them."""
+    found = []
+    for record, before in _records_with_findings(records, identity):
+        record_id = record["id"]
+        written = _parse_time(record.get("at") or record.get("completed"))
         if not _not_before(written, created):
             continue
         for finding in record.get("findings_left") or []:
@@ -97,7 +150,7 @@ def _finding_ends(records, identity, created, closed):
             finding_id = finding.get("id")
             if not finding_id:
                 continue
-            key = "finding:%s:%s" % (record_id, finding_id)
+            key = "finding:%s:%s" % (record_id, review_finding_id(before, finding_id))
             if key in closed:
                 continue
             text = "%s %s:%s" % (finding.get("severity"), finding.get("file") or "",
@@ -136,6 +189,7 @@ def loose_ends(events, identity):
     records = read_jsonl(LOG)
     created = _created_at(events)
     found = (_run_ends(records, identity, created, closed)
+             + _unfinished_review_ends(records, identity, created, closed)
              + _finding_ends(records, identity, created, closed)
              + pending_loose_ends(identity, closed))
     unique: Dict[str, dict] = {}

@@ -15,14 +15,16 @@ import tempfile
 
 from delegate_lib.availability import availability, no_sandbox, order_route, usable
 from delegate_lib.config import CLAUDE_REVIEWS, FAMILIES, HOME, MODELS
-from delegate_lib.core import append, git, now, tree_snapshot, usage_error
+from delegate_lib.core import (
+    ATTRIBUTION, append, git, now, set_attribution, tree_snapshot, usage_error,
+)
 from delegate_lib.failures import attempt_failure, check_claude_login
 from delegate_lib.local_run import execute_run
 from delegate_lib.model_policy import check_claude_review, check_one_cheap_reviewer, claude_last
 from delegate_lib.pipeline import cooling_until, not_offered_entries
 from delegate_lib.prompts import diff_exclude_arg, read_severity_rubric
 from delegate_lib.review_routes import canonical_review_route
-from delegate_lib.review_summary import merge_reviews, review_findings
+from delegate_lib.review_summary import merge_reviews, review_findings, review_left
 from delegate_lib.review_walk import exhausted_outcome, walk_review_route
 from delegate_lib.slots import SlotTimeoutError
 from delegate_lib import route_config
@@ -246,18 +248,19 @@ def write_review_file(st):
 
 
 def result(st):
-    counts = review_findings(st.review_file)["counts"] if st.review_file else None
+    review = review_findings(st.review_file) if st.review_file else None
     return {
         "kind": "review", "id": st.a.id, "review_kind": st.a.kind, "outcome": st.outcome,
         "completed": now().isoformat(timespec="seconds"), "project": st.project,
-        "author_family": st.a.author_family, "route": st.route,
+        "repo": ATTRIBUTION.get("repo"), "author_family": st.a.author_family, "route": st.route,
         "reviewers": [rec["profile"] for rec in st.reviews],
         "attempts": [{"profile": rec["profile"], "failure": rec["failure"]} for rec in st.attempts],
         "skipped_family": st.skipped_family, "skipped_cooling": st.skipped_cooling,
         "skipped_not_offered": [entry["profile"] for entry in st.skipped_not_offered],
         "skipped_no_sandbox": st.skipped_no_sandbox,
         "review_file": str(st.review_file) if st.review_file else None,
-        "counts": counts, "error": st.error,
+        "counts": review["counts"] if review else None,
+        "findings_left": review_left(review) if review else [], "error": st.error,
     }
 
 
@@ -280,6 +283,7 @@ def cmd_review(a):
     if a.show_route:
         show_route(st)
         return
+    set_attribution(st.cwd, None)
     prepare_outputs(st)
     if a.kind == "code" and empty_diff(st):
         st.outcome, st.error = "empty_diff", f"{a.diff_range} has no change to review"

@@ -157,6 +157,15 @@ def left_findings(reviews, open_majors):
     return left, findings_left
 
 
+def review_left(review):
+    """The `findings_left` entries of a review no fix round follows: every major
+    it found is still open."""
+    majors = [{**found, "line": line}
+              for found, line in zip(review["findings"], review["summary_lines"])
+              if found["severity"] == "major"]
+    return left_findings([review], majors)[1]
+
+
 def conclude(outcome, first, fix):
     """What a pipeline leaves for the operator: its outcome after the fix round,
     the final state (clean, reviewed_without_execution, delivered_with_findings,
