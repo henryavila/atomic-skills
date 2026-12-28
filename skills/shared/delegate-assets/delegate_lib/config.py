@@ -452,8 +452,11 @@ REVIEWER_SENTENCE = ("You are the reviewer of this card: do the review yourself,
 # reviewer of the route takes the review. `error` is here too: a reviewer whose
 # CLI exited non-zero (a model the provider removed, a crash) says nothing about
 # the work, and stopping the route there cost a 49-minute gate on 2026-12-12.
+# `sandbox_unavailable`: Claude Code refused to start because its sandbox's
+# programs are missing (claude_sandbox.py); the reviewer read nothing.
 REVIEW_RETRY = ("provider_limit", "slot_timeout", "empty_output", "permission_denied",
-                "incomplete_review", "cli_incompatible", "error", OVER_MODEL_CAP)
+                "incomplete_review", "cli_incompatible", "sandbox_unavailable", "error",
+                OVER_MODEL_CAP)
 
 
 # A follow-up review answers each major of the first review on one line:

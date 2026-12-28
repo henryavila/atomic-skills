@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-from delegate_lib.availability import availability, order_route, usable
+from delegate_lib.availability import availability, no_sandbox, order_route, usable
 from delegate_lib.config import CLAUDE_REVIEWS, FAMILIES, HOME, MODELS
 from delegate_lib.core import append, git, now, tree_snapshot, usage_error
 from delegate_lib.failures import attempt_failure, check_claude_login
@@ -50,6 +50,7 @@ class SkillReview:
     skipped_family: list = dataclasses.field(default_factory=list)
     skipped_cooling: list = dataclasses.field(default_factory=list)
     skipped_not_offered: list = dataclasses.field(default_factory=list)
+    skipped_no_sandbox: list = dataclasses.field(default_factory=list)
     outcome: object = None
     error: str = ""
     review_file: object = None
@@ -165,6 +166,12 @@ def sort_out_route(st):
     candidates = [p for p in st.route if p not in st.skipped_family]
     st.skipped_not_offered = not_offered_entries(candidates)
     gone = {entry["profile"] for entry in st.skipped_not_offered}
+    # Claude Code would refuse to start: such a reviewer is treated as a missing CLI.
+    avail = availability()
+    st.skipped_no_sandbox = [
+        {"profile": p, "sandbox": avail[p]["sandbox"]["state"], "fix": avail[p]["sandbox"]["fix"]}
+        for p in no_sandbox(candidates, avail) if p not in gone]
+    gone |= {entry["profile"] for entry in st.skipped_no_sandbox}
     for profile in candidates:
         until = None if profile in gone else cooling_until(profile)
         if until:
@@ -213,6 +220,11 @@ def exhausted_error(st, tried):
             f"{entry['profile']} until {entry['until']}" for entry in st.skipped_cooling))
     if st.skipped_not_offered:
         parts.append("not offered: " + ", ".join(entry["profile"] for entry in st.skipped_not_offered))
+    if st.skipped_no_sandbox:
+        parts.append("without sandbox: " + ", ".join(
+            f"{entry['profile']} ({entry['sandbox']}"
+            + (f"; fix: {entry['fix']}" if entry["fix"] else "") + ")"
+            for entry in st.skipped_no_sandbox))
     return "no reviewer could run (" + "; ".join(parts or ["empty route"]) + ")"
 
 
@@ -240,6 +252,7 @@ def result(st):
         "attempts": [{"profile": rec["profile"], "failure": rec["failure"]} for rec in st.attempts],
         "skipped_family": st.skipped_family, "skipped_cooling": st.skipped_cooling,
         "skipped_not_offered": [entry["profile"] for entry in st.skipped_not_offered],
+        "skipped_no_sandbox": st.skipped_no_sandbox,
         "review_file": str(st.review_file) if st.review_file else None,
         "counts": counts, "error": st.error,
     }
@@ -255,6 +268,7 @@ def show_route(st):
                    "usable": usable(p, avail)} for p in runnable],
         "skipped_family": st.skipped_family, "skipped_cooling": st.skipped_cooling,
         "skipped_not_offered": [entry["profile"] for entry in st.skipped_not_offered],
+        "skipped_no_sandbox": st.skipped_no_sandbox,
     }, ensure_ascii=False, indent=1))
 
 

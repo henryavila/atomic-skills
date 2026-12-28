@@ -572,11 +572,11 @@ print(json.dumps(d.child_environment("claude", env, {"CLAUDE_CODE_TMPDIR": "/scr
     assert.match(haiku.warnings[0], /the cheap reviewer claude-haiku-review can review with the operator's yes/);
     assert.equal(haiku.profiles['claude-haiku-review'].login, 'claude.ai (max)');
     const profiles = runDelegate(['profiles'], env());
-    assert.match(profiles.stdout, /^claude-review \| claude \| claude-sonnet-5-5 \| anthropic \| found \| login=claude\.ai \(max\) \| cheap reviewer: only when every default reviewer is out of quota$/m);
-    assert.match(profiles.stdout, /^claude-haiku-review \| claude \| claude-haiku-5-5 \| anthropic \| found \| login=claude\.ai \(max\) \| cheap reviewer: only when every default reviewer is out of quota$/m);
+    assert.match(profiles.stdout, /^claude-review \| claude \| claude-sonnet-5-5 \| anthropic \| found \| login=claude\.ai \(max\) \| sandbox=ok \| cheap reviewer: only when every default reviewer is out of quota$/m);
+    assert.match(profiles.stdout, /^claude-haiku-review \| claude \| claude-haiku-5-5 \| anthropic \| found \| login=claude\.ai \(max\) \| sandbox=ok \| cheap reviewer: only when every default reviewer is out of quota$/m);
     const noLogin = runDelegate(['profiles'], env({ FAKE_AUTH_STATUS: '{"loggedIn": false}' }));
     assert.equal(noLogin.status, 0);
-    assert.match(noLogin.stdout, /^claude-review \| .* \| found \| login=missing \| cheap reviewer/m);
+    assert.match(noLogin.stdout, /^claude-review \| .* \| found \| login=missing \| sandbox=ok \| cheap reviewer/m);
     assertLoginHelp(noLogin.stderr);
     assert.equal(out.profiles['claude-review'].login, 'claude.ai (max)');
     assert.doesNotMatch(profiles.stdout.split('claude-review |')[1], /implement/);

@@ -16,6 +16,7 @@ from delegate_lib.core import (
 from delegate_lib.findings import (
     parse_review,
 )
+from delegate_lib.claude_sandbox import claude_sandbox, sandbox_help, sandbox_unavailable
 
 
 def has_provider_limit(stdout, stderr):
@@ -152,6 +153,15 @@ def check_claude_login():
         usage_error(claude_login_help(reason))
 
 
+def check_claude_sandbox(profile):
+    """Refuse a Claude review before anything runs when Claude Code's sandbox cannot start."""
+    if not find_optional("claude"):
+        return
+    sandbox = claude_sandbox()
+    if not sandbox["ok"]:
+        usage_error(sandbox_help(profile, sandbox))
+
+
 def claude_limit(stdout):
     """Claude Code reports a session limit on stdout with exit code 0, and an
     exhausted balance on stdout with exit code 1."""
@@ -242,6 +252,11 @@ def attempt_failure(rec):
 def classify_failure(input):
     if input.timed_out:
         return "timeout"
+    # Claude Code refuses to start without its sandbox (sandbox.failIfUnavailable):
+    # the reviewer never read the work, and the next reviewer of the route takes it.
+    if (input.executor == "claude" and input.code != 0
+            and sandbox_unavailable(input.stderr, input.stdout)):
+        return "sandbox_unavailable"
     if input.code != 0 and has_provider_limit(input.stdout, input.stderr):
         return "provider_limit"
     if input.executor == "claude" and claude_limit(input.stdout):
