@@ -703,6 +703,33 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
       assert.equal(readInbox('WS2').length, 1);
     });
 
+    it('refuses writes when the home no longer shows the workstream events', () => {
+      const wt1 = makeWorktree('wt1', 'feat/one');
+      const wt2 = makeWorktree('wt2', 'feat/two');
+      initWs('WS1', wt1);
+      initWs('WS2', wt2);
+      ok(['close'], {}, wt1);
+      git(wt1, 'checkout', '-q', '-b', 'feat/unrelated', 'main');
+      const headBefore = git(wt1, 'rev-parse', 'HEAD');
+      git(repoDir, 'worktree', 'remove', '--force', wt2);
+
+      for (const [id, home] of [['WS1', wt1], ['WS2', wt2]]) {
+        for (const args of [
+          ['say', '--text', 'late'],
+          ['add', 'inbox', '--id', 'LATE', '--title', 't', '--text', 'x'],
+        ]) {
+          const res = ws([...args, '--workstream', id]);
+          assert.equal(res.status, 2, `${id} ${args.join(' ')}\n${res.stderr}`);
+          assert.ok(res.stderr.includes(`workstream "${id}" has no readable events in ${home}`),
+            res.stderr);
+        }
+        assert.equal(readInbox(id).length, 0);
+      }
+      assert.equal(git(wt1, 'rev-parse', 'HEAD'), headBefore);
+      assert.equal(git(wt1, 'status', '--porcelain'), '');
+      assert.equal(existsSync(wt2), false);
+    });
+
     it('stores message text in decided/approved events only when store_messages is true', () => {
       const wt1 = makeWorktree('wt1', 'feat/one');
       const wt2 = makeWorktree('wt2', 'feat/two');

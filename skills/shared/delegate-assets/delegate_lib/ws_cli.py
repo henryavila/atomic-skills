@@ -104,7 +104,11 @@ def writes_open_workstream(command):
         ws_id, raw_home = resolve_workstream(slug, a.workstream)
         home = Path(raw_home)
         with workstream_lock(home, ws_id):
-            refuse_closed(read_events(home, ws_id)[0], ws_id)
+            events, _ = read_events(home, ws_id)
+            if not events:
+                usage_error('workstream "%s" has no readable events in %s: the worktree was '
+                            "removed or is on another branch" % (ws_id, home))
+            refuse_closed(events, ws_id)
             command(a, slug, ws_id, home)
     return run
 
