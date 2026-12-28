@@ -660,6 +660,25 @@ describe('delegate.py workstream batch (leva)', () => {
     assert.equal(events('WS').filter((event) => event.type === 'batch_opened').length, 0);
   });
 
+  it('a batch close that waits for the lock while the workstream closes refuses it', async () => {
+    init('WS');
+    open('1');
+    const closed = await pausedAtLock(['batch', 'close', '--weekly-pct', '41'], () => ok(['close']));
+    assert.equal(closed.status, 2, JSON.stringify(closed));
+    assert.match(closed.stderr, /workstream "WS" is closed/);
+    assert.equal(events('WS').filter((event) => event.type === 'batch_closed').length, 0);
+  });
+
+  it('a batch usage that waits for the lock while the batch closes refuses it', async () => {
+    init('WS');
+    open('1');
+    const used = await pausedAtLock(['batch', 'usage', '--weekly-pct', '41'],
+      () => ok(['batch', 'close', '--weekly-pct', '41']));
+    assert.equal(used.status, 2, JSON.stringify(used));
+    assert.match(used.stderr, /no open batch/);
+    assert.equal(events('WS').filter((event) => event.type === 'batch_usage').length, 0);
+  });
+
   it('workstream close checks under the lock: an item added while it waits keeps it open', async () => {
     init('WS');
     const closed = await pausedAtLock(['close'],

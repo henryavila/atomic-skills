@@ -15,13 +15,13 @@ from delegate_lib.ws_batch import (
     refresh_pr_fact,
 )
 from delegate_lib.ws_cli import (
-    load_workstream, refuse_closed, require_slug, resolve_workstream, valid_id,
+    load_workstream, open_events, require_slug, resolve_workstream, valid_id,
 )
 from delegate_lib.ws_items import fold_events
 from delegate_lib.ws_render import write_status_file
 from delegate_lib.ws_state import untriaged_messages
 from delegate_lib.ws_store import (
-    read_events, read_inbox, read_runs, workstream_folder, workstream_lock, write_event,
+    read_inbox, read_runs, workstream_folder, workstream_lock, write_event,
 )
 
 
@@ -56,9 +56,7 @@ def _target(a):
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)
     home = Path(home)
-    events, _ = read_events(home, ws_id)
-    refuse_closed(events, ws_id)
-    return slug, ws_id, home, events
+    return slug, ws_id, home, open_events(home, ws_id)
 
 
 def _adopted(events, items, extra):
@@ -78,8 +76,7 @@ def _opening(a, home, ws_id, fixed):
 
     `fixed` holds the `start` point and the `budget`, checked before the lock.
     """
-    events, _ = read_events(home, ws_id)
-    refuse_closed(events, ws_id)
+    events = open_events(home, ws_id)
     current = open_batch(events)
     if current:
         usage_error('batch "%s" is still open; close it first' % current["id"])
@@ -121,10 +118,11 @@ def _open_or_refuse(events, named):
 
 
 def cmd_batch_usage(a):
-    slug, ws_id, home, events = _target(a)
-    batch = _open_or_refuse(events, a.batch)
+    _, ws_id, home, _ = _target(a)
     point = _point_values(a)
-    write_event(home, ws_id, "batch_usage", dict(point, batch=batch["id"]), write_status_file)
+    with workstream_lock(home, ws_id):
+        batch = _open_or_refuse(open_events(home, ws_id), a.batch)
+        write_event(home, ws_id, "batch_usage", dict(point, batch=batch["id"]), write_status_file)
     print("recorded usage of batch %s" % batch["id"])
 
 
@@ -135,6 +133,7 @@ def _closing(a, target, batch_id, pr_fact):
     neither checked nor carried.
     """
     slug, ws_id, home = target
+    open_events(home, ws_id)
     events, skipped, _, items, states = load_workstream(slug, home, ws_id)
     batch = _open_or_refuse(events, batch_id)
     loaded = (items, events, read_runs(slug, ws_id), workstream_folder(home, ws_id))

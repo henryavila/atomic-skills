@@ -49,9 +49,19 @@ def _is_closed(home, ws_id):
     return _has_close(events)
 
 
-def refuse_closed(events, ws_id):
+def refuse_missing(events, ws_id, home):
+    if not events:
+        usage_error('workstream "%s" has no readable events in %s: the worktree was '
+                    "removed or is on another branch" % (ws_id, home))
+
+
+def open_events(home, ws_id):
+    """The events of a workstream that takes writes; exit 2 when it does not."""
+    events, _ = read_events(home, ws_id)
+    refuse_missing(events, ws_id, home)
     if _has_close(events):
         usage_error('workstream "%s" is closed' % ws_id)
+    return events
 
 
 def open_candidates(slug):
@@ -107,11 +117,7 @@ def writes_open_workstream(command):
         ws_id, raw_home = resolve_workstream(slug, a.workstream)
         home = Path(raw_home)
         with workstream_lock(home, ws_id):
-            events, _ = read_events(home, ws_id)
-            if not events:
-                usage_error('workstream "%s" has no readable events in %s: the worktree was '
-                            "removed or is on another branch" % (ws_id, home))
-            refuse_closed(events, ws_id)
+            open_events(home, ws_id)
             command(a, slug, ws_id, home)
     return run
 
@@ -463,6 +469,7 @@ def cmd_close(a):
 def _close(slug, ws_id, home):
     """Check and record the close under the lock, so no event lands in between."""
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
+    refuse_missing(events, ws_id, home)
     if _has_close(events):
         usage_error('workstream "%s" is already closed' % ws_id)
     open_items = [item.get("id") for item in items
