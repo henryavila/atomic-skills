@@ -12,7 +12,7 @@ Os handoffs e notas abaixo que falam de automate, project flow ou dashboard são
 
 ## Arquivos de memória
 
-- [handoff-workstream-operator-dogfood-2026-12-27.md](handoff-workstream-operator-dogfood-2026-12-27.md) — **Entrada atual.** Dogfood F4/T-002 em repos de rascunho: sem hooks (`say`) e com hooks (payloads), handoff `/batch`, single-use e adoção `--next` passaram; 5 atritos não bloqueantes como follow-up; dogfood humano ao vivo em IDE permanece pendente.
+- [handoff-workstream-operator-dogfood-2026-12-27.md](handoff-workstream-operator-dogfood-2026-12-27.md) — **Entrada atual.** Dogfood F4/T-002 em repos de rascunho: sem hooks (`say`) e com hooks (payloads), handoff `/batch`, single-use e adoção `--next` passaram; PR #120 aberto, com as correções de workstream fechado e de consentimento sob o lock; dogfood humano ao vivo em IDE permanece pendente.
 - [reference-workstream-operator-control-2026-12-18.md](reference-workstream-operator-control-2026-12-18.md) — MVP entregue. MVP **entregue em 26/12/2026** (F0–F4 em `feat/workstream-operator-control`, `89519c33`, 23 commits à frente de origin, sem push/PR): skill `/atomic-skills:workstream` (`2.10.0`), `list`/`inbox`/`say`/`add --next`, vínculo fixo `home`+`branch`, `decide`/`approve` single-use, docs gerados, teste de integração e changelog; rota `agy` + `flash-review`, todos os majors corrigidos e gates verdes; pendem dogfood humano F4/T-002 e F5
 
 - [handoff-delegate-orquestracao-2026-11-18.md](handoff-delegate-orquestracao-2026-11-18.md) — Delegate consolidado em `main` (PR #54) e instalado nos seis agentes em 18/11/2026; regras de modelo, armadilhas e o que falta (T2)

@@ -33,5 +33,13 @@ Nenhum defeito bloqueante no laço operador ↔ orquestrador; os fluxos sem hook
 ## Continuação em outro computador / outro agente (27/12/2026)
 
 - **Fonte de verdade:** branch `feat/workstream-operator-control`, validada em `main`; plano `docs/plans/2026-12-18-workstream-operator-control.md`, design `docs/design/delegate-workstream-operator.md`, esta memória e `reference-workstream-operator-control-2026-12-18.md`. Cartões, outputs e `runs.jsonl` do delegate são **locais** (`~/.atomic-skills/delegate/`) e não viajam no git — não dependa deles noutra máquina.
-- **Para retomar:** (1) F4/T-002 dogfood humano ao vivo em IDE; (2) atritos 1/4 do dogfood (frase de `--id` obrigatório em `workstream.md`; mensagem de recusa de reuso após `decide`); (3) F5 só a pedido; (4) revisão/merge do PR.
+- **Para retomar:** (1) F4/T-002 dogfood humano ao vivo em IDE; (2) merge do PR #120, que conflita com os PRs #118 e #119 em `CHANGELOG.md` e `tests/install.test.js`; (3) F5 só a pedido.
 - **Ambiente de verificação:** usar o binário real do Node no início do PATH (não shim `yerd`, que falha com `HOME` sobrescrito), `PYTHONDONTWRITEBYTECODE=1`, e suíte com `--test-concurrency=4` para evitar a corrida de `tests/progress-collector.test.js`. Worktree novo do delegate precisa de `node_modules/` e `qa/.venv/` ignorados (diretórios de symlinks para o checkout principal). `agy` só executa `command(git)`: docs gerados e gates rodam no host.
+
+## Correções após a análise do PR #120 (27/12/2026)
+
+- **Gravação em workstream fechado.** O vínculo fixo casa também com workstream fechado, e `say`/`add` gravavam nele com exit 0. Agora `writes_open_workstream` (`ws_cli.py`) recusa com exit 2 todo comando de escrita em workstream fechado, ou cuja casa não mostra mais os eventos (worktree removido ou em outro branch). Leituras continuam.
+- **Consentimento single-use sob o lock.** `decide`/`approve` checavam o id antes do lock; dois comandos simultâneos consumiam a mesma mensagem (reproduzido em teste). A checagem e a escrita agora ocorrem sob o mesmo lock.
+- Atrito 1 e medium `F03` resolvidos. Atrito 4 descartado: a mensagem "already answered" está correta.
+- **Mantido de propósito:** `init` recusa para sempre o `home` e o branch de um workstream fechado (vínculo imutável do plano).
+- **Revisão:** por decisão do operador, Claude implementou e o `agy` revisaria. O `agy` terminou `permission_denied` (tentou rodar os testes que o cartão pedia; no modo headless ele só tem comandos git de leitura), então um Claude em contexto limpo revisou. Cartão para `agy` não deve pedir execução de testes.
