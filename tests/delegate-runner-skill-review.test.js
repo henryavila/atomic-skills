@@ -388,4 +388,44 @@ describe('delegate.py review (review-code and review-plan through the delegate)'
     assert.doesNotMatch(sent, /commit-intent-marker/);
     assert.equal(existsSync(join(repoDir, 'stray.txt')), false);
   });
+
+  it('sends the source documents of a plan after it, and names each one to the reviewer', () => {
+    // Prepare
+    const prd = join(root, 'prd.md');
+    const spec = join(repoDir, 'spec.md');
+    writeFileSync(prd, 'prd-marker-line\n');
+    writeFileSync(spec, 'spec-marker-line\n');
+
+    // Execute
+    const res = runDelegate(planArgs(['--review-route', 'agy-review', '--source', prd, '--source', spec]),
+      steps([ok(FINDING_A.replace('feature.txt', 'plan.md'))]));
+
+    // Validate
+    assert.equal(res.status, 0, res.stderr);
+    const sent = prompt(0);
+    const places = [PLAN_MARKER, 'prd-marker-line', 'spec-marker-line'].map((text) => sent.indexOf(text));
+    assert.ok(places.every((place) => place > 0), String(places));
+    assert.deepEqual([...places].sort((a, b) => a - b), places);
+    assert.ok(sent.includes(`1. ${prd}`) && sent.includes(`2. ${spec}`), 'the card lists the sources in order');
+    assert.deepEqual(reviewRecord().sources, [prd, spec]);
+  });
+
+  it('tells the reviewer of no source when none is attached', () => {
+    const res = runDelegate(planArgs(['--review-route', 'agy-review']),
+      steps([ok(FINDING_A.replace('feature.txt', 'plan.md'))]));
+    assert.equal(res.status, 0, res.stderr);
+    assert.doesNotMatch(prompt(0), /Source documents attached after the plan/);
+    assert.deepEqual(reviewRecord().sources, []);
+  });
+
+  it('refuses a source that cannot be read, and any source of a code review', () => {
+    const env = steps([ok(FINDING_A)]);
+    const missing = runDelegate(planArgs(['--review-route', 'codex-review', '--source', join(root, 'no.md')]), env);
+    assert.equal(missing.status, 2, missing.stdout);
+    assert.match(missing.stderr, /no\.md/);
+    const code = runDelegate(codeArgs(['--source', planPath]), env);
+    assert.equal(code.status, 2, code.stdout);
+    assert.match(code.stderr, /--source/);
+    assert.equal(reviewRuns().length, 0);
+  });
 });

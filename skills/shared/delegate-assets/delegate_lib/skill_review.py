@@ -22,7 +22,7 @@ from delegate_lib.failures import attempt_failure, check_claude_login
 from delegate_lib.local_run import execute_run
 from delegate_lib.model_policy import check_claude_review, check_one_cheap_reviewer, claude_last
 from delegate_lib.pipeline import cooling_until, not_offered_entries
-from delegate_lib.prompts import diff_exclude_arg, read_severity_rubric
+from delegate_lib.prompts import diff_exclude_arg, read_attachment, read_severity_rubric
 from delegate_lib.review_checkout import ISOLATED_NOTE, ReviewCheckout, checkout_at, resolve_range
 from delegate_lib.review_consent import Consent, workstream_consent
 from delegate_lib.review_routes import canonical_review_route
@@ -37,6 +37,14 @@ ASSETS_DIR = Path(__file__).resolve().parent.parent
 CARDS = {"code": "review-code-card.md", "plan": "review-plan-card.md"}
 # A plan this short is a stub or a wrong path, not something to review.
 MIN_PLAN_LINES = 10
+SOURCES_NOTE = """
+
+## Source documents attached after the plan
+
+{listed}
+
+The first attached file is the plan; the ones above follow it in this order. Apply the section "When source documents are attached".
+"""
 
 
 @dataclasses.dataclass
@@ -65,12 +73,23 @@ class SkillReview:
     review_file: object = None
 
 
+def check_sources(a):
+    """Every source must be readable now, not after a reviewer was picked."""
+    if a.source and a.kind != "plan":
+        usage_error("--source needs --kind plan: it is a document the plan is checked against")
+    for source in a.source:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in source):
+            usage_error(f"source path contains control characters: {source!r}")
+        read_attachment(source)
+
+
 def check_input(a):
     """Refuse a review whose material is missing before anything runs."""
     if not (a.confirmed or a.show_route or a.workstream):
         usage_error("--confirmed required: show the reviewer table and get the operator's yes first")
     if a.reviewers < 1:
         usage_error("--reviewers must be 1 or more")
+    check_sources(a)
     if a.kind == "code":
         # Committed work goes by its range; uncommitted work (the wip and all
         # scopes of review-code) by the diff the skill captured, as a file.
@@ -143,8 +162,12 @@ def prepare_outputs(st):
     st.attempt_root = Path(tempfile.mkdtemp(prefix=f"{st.a.id}-review-", dir=out))
     # The card names what is reviewed; a captured diff has no range to name.
     st.card = st.attempt_root / "review-card.md"
-    st.card.write_text((ASSETS_DIR / CARDS[st.a.kind]).read_text(encoding="utf-8").replace(
-        "{{DIFF_RANGE}}", st.diff_range or "the attached diff"), encoding="utf-8")
+    text = (ASSETS_DIR / CARDS[st.a.kind]).read_text(encoding="utf-8").replace(
+        "{{DIFF_RANGE}}", st.diff_range or "the attached diff")
+    if st.a.source:
+        text += SOURCES_NOTE.format(listed="\n".join(
+            f"{number}. {source}" for number, source in enumerate(st.a.source, 1)))
+    st.card.write_text(text, encoding="utf-8")
 
 
 def empty_diff(st):
@@ -170,7 +193,7 @@ def run_step(st, profile):
             task_id=a.id, task=f"{a.kind} review", role="review", profile=profile, cwd=st.checkout.cwd,
             card=str(st.card), out=str(st.attempt_root / f"{step}-review-{profile}"),
             project=st.project, timeout=a.timeout, wait_s=a.wait, confirmed=True, attempt=1,
-            diff_range=st.diff_range, attachments=[a.artifact] if a.artifact else [],
+            diff_range=st.diff_range, attachments=[*([a.artifact] if a.artifact else []), *a.source],
             allow_claude_review=a.allow_claude_review,
             allow_muse=st.consent.allow_muse, author_family=a.author_family,
             diff_exclude=a.diff_exclude or None))
@@ -273,6 +296,7 @@ def result(st):
         "completed": now().isoformat(timespec="seconds"), "project": st.project,
         "repo": ATTRIBUTION.get("repo"), "author_family": st.a.author_family, "route": st.route,
         "reviewed_commit": st.tip, "isolated": st.checkout.isolated,
+        "sources": list(st.a.source),
         "reviewers": [rec["profile"] for rec in st.reviews],
         "attempts": [{"profile": rec["profile"], "failure": rec["failure"]} for rec in st.attempts],
         "skipped_family": st.skipped_family, "skipped_cooling": st.skipped_cooling,
@@ -333,6 +357,9 @@ def add_review_parser(sub, duration_arg, default_timeout_s):
     r.add_argument("--diff-exclude", action="append", default=[], type=diff_exclude_arg, metavar="PATHSPEC",
                    help="leave this git pathspec out of the review diff (repeatable)")
     r.add_argument("--artifact", help="the plan file to review (--kind plan)")
+    r.add_argument("--source", action="append", default=[], metavar="FILE",
+                   help="a document the plan is checked against, such as a PRD or a spec "
+                        "(--kind plan, repeatable)")
     r.add_argument("--author-family", required=True, choices=FAMILIES,
                    help="family of the model that wrote the code or the plan; its reviewers are skipped")
     r.add_argument("--review-route",
