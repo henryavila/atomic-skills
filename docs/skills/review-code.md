@@ -34,7 +34,7 @@ Adversarially review code changes — a git ref (branch, commit, range), a scope
 | `--reviewers` | option | optional | Number of delegated reviewers, each of a different model family (default 1). |
 | `--review-route` | option | optional | Delegate review route to use instead of the configured one (comma-separated profiles). |
 | `--workstream` | option | optional | Take the yes to the reviewers from the route this workstream approved. |
-| `--allow-dirty` | flag | optional | Include working-tree changes in the review of a branch or ref. |
+| `--allow-dirty` | flag | optional | Include working-tree changes in the review of the ref that is checked out; refused for any other ref. |
 
 **Examples:**
 - `/atomic-skills:review-code` — No argument — picks the scope (wip/branch/all)

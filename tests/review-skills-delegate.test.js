@@ -96,6 +96,15 @@ describe('review skills run their reviewers through the delegate', () => {
     assert.ok(DELEGATE_ONLY['review-code'].every((rel) => !read(rel).includes('{{REPLACE_TOOL}}')));
   });
 
+  it('review-code takes --allow-dirty only for the ref that is checked out', () => {
+    // The working tree belongs to HEAD: diffing it for another ref would review HEAD instead.
+    const policy = read('skills/shared/local-review-assets/diff-capture.md')
+      .split('4. **Dirty-tree policy**')[1].split('5. **Pick the right diff command')[0];
+    assert.match(policy, /git rev-parse "<tip>\^\{commit\}"/);
+    assert.match(policy, /is not the commit of `HEAD`[^.]*refuse/);
+    assert.doesNotMatch(policy, /as scope `all` does/);
+  });
+
   it('review-plan names no skill, script or receipt that is gone', () => {
     const text = DELEGATE_ONLY['review-plan'].map(read).join('\n');
     assert.doesNotMatch(text, /project-status|project-plan|find-unreviewed-plans|same-family remap|Sealed envelope/);

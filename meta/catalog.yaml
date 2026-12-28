@@ -322,7 +322,7 @@ core:
       - name: '--allow-dirty'
         kind: flag
         required: false
-        description: 'Include working-tree changes in the review of a branch or ref.'
+        description: 'Include working-tree changes in the review of the ref that is checked out; refused for any other ref.'
     output_artifacts:
       - '.atomic-skills/reviews/YYYY-MM-DD-HHMM-<slug>.md'
     dependencies: [git, python3]

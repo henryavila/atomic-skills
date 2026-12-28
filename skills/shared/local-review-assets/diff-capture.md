@@ -24,7 +24,7 @@ it and never becomes `git_ref`:
 | `--reviewers=N` | Delegated review by N reviewers of different families (default 1). |
 | `--review-route=<profiles>` | Delegated review with this review route instead of the configured one. |
 | `--workstream=<id>` | The operator's yes is the route this workstream approved. |
-| `--allow-dirty` | Include working-tree changes in the review of a branch or ref. |
+| `--allow-dirty` | Include working-tree changes in the review of the ref that is checked out; refused for any other ref. |
 
 `--mode=local`, `--mode=both` (and the older `codex`, `grok`, `claude`, `agy`, `both-*`, `external-both`) are refused, never mapped: say "review-code only delegates now; drop `--mode` (add `--reviewers 2` for two families)" and stop.
 `--max-iterations` is refused too: say "there is one review and at most one fix; drop `--max-iterations`" and stop.
@@ -112,8 +112,13 @@ scope-aware) and steps 6-8 unchanged.
      and ask nothing. The runner reads the tip of the range in a temporary
      checkout, so the edits neither reach the reviewer nor shift its `file:line`.
      Tell the user in one line that the uncommitted changes are not reviewed.
-   - With `--allow-dirty`: the working tree is part of the subject; capture
-     `git diff <base>` as scope `all` does.
+   - With `--allow-dirty`: the working tree is part of the subject, and it belongs
+     to `HEAD`. Let `<tip>` be the commit, the branch, or the right side of the
+     range (`HEAD` for `branch`). When `git rev-parse "<tip>^{commit}"` is not the commit of `HEAD`,
+     refuse: say "`--allow-dirty` reviews the working tree, which belongs to
+     HEAD, not to `<git_ref>`; check it out or drop the flag" and stop. Otherwise capture
+     `git diff <start>`, where `<start>` is the left side of the `DIFF_RANGE` of
+     step 6 (for a `...` range, `git merge-base` of its two sides).
 
 5. **Pick the right diff command per shape** (`git diff <ref>` is NOT uniform):
    - **SINGLE COMMIT:** `git show --format= --patch <git_ref>` (equivalent: `git diff <git_ref>^!`) — patch of THAT commit alone.
@@ -129,7 +134,7 @@ scope-aware) and steps 6-8 unchanged.
      commit, `<merge-base>..<git_ref>` for a branch, `<git_ref>` for a range. The
      runner reads the diff itself.
    - Uncommitted work (`wip`, `all`, `--allow-dirty`) → leave `DIFF_RANGE` empty
-     and write the output of the scope-table command to
+     and write the output of the scope-table command (of step 4 for `--allow-dirty`) to
      `DIFF_FILE="$(mktemp "$TMPDIR/review-code.XXXXXX")"` (plain `mktemp` when
      `TMPDIR` is unset). Delete the file when the review ends.
 
