@@ -13,13 +13,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Workstream owner commands.** `workstream policy set` changes the policy with the operator's captured yes, `workstream edit` rewords a decision nobody answered yet (an earlier message can no longer answer it), `workstream overview` shows what waits for you in every open workstream, and `workstream init --create-home` cuts the home worktree. `/atomic-skills:workstream` gains the `edit`, `policy` and `wait-ci` flows.
 
+- **Reviews inside a workstream.** `delegate.py review --workstream <id>` uses the reviewers the workstream already approved, asks nothing more, and refuses any other. What a review finds, and a review that did not finish, appear among the loose ends of the workstream until someone closes them.
+
 ### Changed
 
-- **review-code and review-plan use the delegate to pick their reviewers.** Their own envelope (mode picker `codex|grok|claude|agy|both-*|external-both`, model picker, two-pass envelope and provider leaves) is gone. The modes are now `local` (a clean-context agent of the host), `delegate` and `both` (default); review-plan keeps `ground-truth`. The delegated leg runs `delegate.py review --kind code|plan`, which walks the delegate's review route with the same loop as a pipeline review: a reviewer of the author's family is never launched, cooling or not-offered reviewers are skipped, a provider limit moves to the next one, and the severity rubric decides the severity. `--reviewers N` asks for N families (default 1) and merges their answers; `--show-route` prints the reviewers for the user's yes without launching. A plan reaches Antigravity and Claude reviewers as an attachment in the prompt. Grok is no longer a reviewer, since the delegate has no Grok profile.
+- **`review-code` and `review-plan` only delegate now.** A reviewer of another model family reads the diff or the plan through the delegate's review route, and you verify what it found. The modes `local` and `both`, the reviewers `codex|grok|claude|agy` and `--max-iterations` are gone and are refused with a line that says what to use. `review-plan` keeps `--mode=ground-truth`. `--reviewers N` asks for N different families; `--show-route` shows the reviewers before you say yes.
+- **A review ends in at most one fix.** Confirmed majors go into one fix card, with one follow-up review of the fix; mediums and minors are recorded. A reviewed plan is edited once, with the findings you accept.
+- **A plan review reads the source documents.** `review-plan --cross-ref=<files>` now sends the PRD or spec to the reviewer (`delegate.py review --source`), together with the full task detail of each initiative.
+- **A review reads the commit it is about.** When your checkout is on another branch or has edits, the reviewer works in a temporary checkout of the reviewed commit and your files are not touched.
 - **Delegate: one review loop.** `pipeline` and `review-pending` share `delegate_lib/review_walk.py` with `review`; the loop that existed twice is gone.
 
 ### Removed
 
+- `audit-delivery --cross` and the cross-model tier of the `brainstorm` critic: no command ever ran them. Use `review-plan` or `review-code` for a reviewer of another family.
 - `skills/shared/codex-bridge-assets/`, `src/cross-model-host-default.js`, `src/external-both-merge.js`, `scripts/merge-external-both.js`, `src/resolve-review-model.js`, `src/review-model-catalog.js`, `scripts/list-review-models.js`, `src/provider-limit-failure.js`, `scripts/classify-provider-limit.js`, `src/review-provider-field.js` and their tests.
 
 ### Fixed

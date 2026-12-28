@@ -63,7 +63,7 @@ A non-zero exit means a required section is missing or empty — fix the doc, do
 
 ### B4 — Validate (the critic gate)
 
-Invoke the critic per `skills/shared/debate-assets/critic.md` — a **fresh, independent** reviewer (NOT a debate persona, NOT carrying this session's context), tiered by provider (same-provider-fresh where the host isolates it, codex critic where it does not, solo-advisory only as honest degradation). The critic reads `design.md` against the evidence and emits the codex-shaped verdict block; the gate reads its binary collapse:
+Invoke the critic per `skills/shared/debate-assets/critic.md` — a **fresh, independent** reviewer (NOT a debate persona, NOT carrying this session's context), a fresh subagent where the host isolates it, otherwise an advisory in-context pass. The critic reads `design.md` against the evidence and emits the codex-shaped verdict block; the gate reads its binary collapse:
 
 - **Approved** (`approve`/`approve_with_nits`, zero blocker/critical) → proceed to B5.
 - **Issues-Found** (`needs_changes`/`reject`, or any blocker/critical) → address the findings, rewrite `design.md`, re-run the critic. **Ceiling: 3 critic rounds.** If still Issues-Found after the 3rd, STOP and escalate to the user — never iterate a 4th time, never silently advance on an un-Approved design.

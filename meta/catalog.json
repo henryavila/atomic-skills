@@ -731,12 +731,6 @@
         "description": "Force read-only even if mode would fix."
       },
       {
-        "name": "--cross",
-        "kind": "option",
-        "required": false,
-        "description": "Optional cross-model residual/critic/reaudit (off|residual|critic|reaudit). Default off. External brief = Spec Package / ledger claims only + anti-success-framing — never seal intent out of Spec Package."
-      },
-      {
         "name": "--out",
         "kind": "option",
         "required": false,

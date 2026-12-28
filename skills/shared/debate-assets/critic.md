@@ -11,10 +11,11 @@ The critic MUST be a fresh reviewer with **constructed, not inherited** context:
 ## Provider — tiered (pick the first that the host can guarantee)
 
 1. **Same-provider fresh subagent** via {{INVESTIGATOR_TOOL}}, where the host guarantees an isolated, no-actor-context spawn (Claude Code, Antigravity). This meets the freshness contract and is the cheapest tier.
-2. **Cross-model critic** via the cross-model bridge (Codex, Grok, Claude, Antigravity), where same-provider isolation cannot be guaranteed, OR when a high-stakes one-way-door decision warrants cross-model adjudication on its merits. The bridge is portable by construction.
-3. **`--solo` honest degradation** — when neither tier is available, role-play the critic in-context and **mark the verdict advisory, NOT a gate-pass**. An advisory verdict cannot satisfy the brainstorm Iron Law; surface that the gate ran degraded and require explicit user judgment to proceed.
+2. **`--solo` honest degradation** — when the host cannot isolate a subagent, role-play the critic in-context and **mark the verdict advisory, NOT a gate-pass**. An advisory verdict cannot satisfy the brainstorm Iron Law; surface that the gate ran degraded and require explicit user judgment to proceed.
 
-Announce which tier ran. Because all three tiers emit the **same verdict block** (below), a same-provider critic and a codex critic produce byte-identical output, so the gate wiring is provider-agnostic.
+Announce which tier ran. Both emit the **same verdict block** (below), so the gate parses one shape.
+
+A reviewer of another model family is not a tier: the delegate's runner computes severities itself and its reviewers do not write the verdict block. For a high-stakes one-way-door decision, run `atomic-skills:review-plan <design.md>` as well; its findings go to the user and to the actor, and the critic's verdict stays the gate.
 
 ## Verify-before-fix (defends against critic hallucination)
 
@@ -34,7 +35,7 @@ Approve unless there are **serious gaps**. The critic is adversarial about subst
 
 ## Required output — the verdict block
 
-Respond in this exact structure, so the gate parses one shape regardless of provider. No prose before the frontmatter.
+Respond in this exact structure, so the gate parses one shape. No prose before the frontmatter.
 
 ````markdown
 ---
@@ -83,7 +84,7 @@ Severity enum: `blocker | critical | major | minor | nit`. Confidence enum: `hig
 
 ## Binary collapse (how the gate reads the verdict)
 
-The gate is binary; the verdict block is 4-valued so it stays byte-identical to a codex review. Collapse:
+The gate is binary; the verdict block is 4-valued so a reader sees how far from approval the design is. Collapse:
 
 - **Approved** ⟺ `verdict ∈ {approve, approve_with_nits}` **AND** `counts.blocker == 0` **AND** `counts.critical == 0`.
 - **Issues-Found** — otherwise (`needs_changes`/`reject`, or any blocker/critical regardless of verdict word).

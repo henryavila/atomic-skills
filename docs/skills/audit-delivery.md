@@ -39,7 +39,6 @@ Prove product intent was delivered end-to-end across code and ops surfaces, with
 | `--depth` | option | optional | full (default) product+residual agents; light = matrix + residual protocol (parent greps OK). light still forbids CLOSED on CRITICAL / residual opt-out / load-bearing NO. |
 | `--max-fix-rounds` | option | optional | Max fix→reaudit loops in audit-and-fix (default 2). |
 | `--no-fix` | flag | optional | Force read-only even if mode would fix. |
-| `--cross` | option | optional | Optional cross-model residual/critic/reaudit (off|residual|critic|reaudit). Default off. External brief = Spec Package / ledger claims only + anti-success-framing — never seal intent out of Spec Package. |
 | `--out` | option | optional | Report path under .atomic-skills/reviews/ (default auto slug). Required for --mode=reaudit. |
 
 **Examples:**

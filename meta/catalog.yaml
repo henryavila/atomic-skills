@@ -851,7 +851,7 @@ core:
     one_liner: 'Intent-vs-delivered system audit with residual hunt and reaudit gate'
     emoji: '📦'
     version_added: '2.0.0'
-    argument_hint: '[intent-source] [--mode=…] [--axes=…] [--depth=…] [--cross=off|residual|critic|reaudit] [--out=path]'
+    argument_hint: '[intent-source] [--mode=…] [--axes=…] [--depth=…] [--out=path]'
     args:
       - name: intent-source
         kind: positional
@@ -877,10 +877,6 @@ core:
         kind: flag
         required: false
         description: 'Force read-only even if mode would fix.'
-      - name: '--cross'
-        kind: option
-        required: false
-        description: 'Optional cross-model residual/critic/reaudit (off|residual|critic|reaudit). Default off. External brief = Spec Package / ledger claims only + anti-success-framing — never seal intent out of Spec Package.'
       - name: '--out'
         kind: option
         required: false
