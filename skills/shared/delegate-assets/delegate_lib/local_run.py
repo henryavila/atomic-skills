@@ -34,6 +34,7 @@ from delegate_lib.process import (
     ParentGone, ProgressWatch, Stalled, stop_process, terminate_process,
     wait_for_exit,
 )
+from delegate_lib.prompts import check_diff_range
 from delegate_lib.review_checkout import ISOLATED_NOTE, checkout_at, resolve_range
 from delegate_lib.run_setup import (
     LocalOutcome, RunOptions, _dispatch_remote, _prepare_local_run, _prepare_prompt,
@@ -399,6 +400,7 @@ def _standalone_review(a, launch):
     """
     if a.role != "review" or not a.diff_range or a.host:
         return launch(a.cwd, a.card, a.diff_range, None)
+    check_diff_range(a.diff_range)
     cwd = str(Path(a.cwd).resolve())
     diff_range, tip = resolve_range(cwd, a.diff_range)
     a.project = a.project or Path(git(cwd, "rev-parse", "--show-toplevel") or cwd).name

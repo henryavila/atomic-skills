@@ -11,7 +11,7 @@ from pathlib import Path
 
 from delegate_lib.core import git, set_attribution, tree_snapshot, usage_error
 from delegate_lib.fix_round import own_fix_round
-from delegate_lib.fix_state import close_fix, load_fix
+from delegate_lib.fix_state import claimed_fix, close_fix, load_fix
 from delegate_lib.pending_review import (
     PendingReview, finish_review, pending_fix_request, pending_review_folder, pending_run_step,
 )
@@ -98,7 +98,13 @@ def _run_fix(ctx, reviewed):
 def cmd_fix_done(a):
     _check_options(a)
     read_severity_rubric()
-    path, p = load_fix(a.id, a.project)
+    path, _ = load_fix(a.id, a.project)
+    with claimed_fix(path) as p:
+        _review_fix(a, path, p)
+
+
+def _review_fix(a, path, p):
+    """The gate and the follow-up review of the open fix `p`, held by this command."""
     _check_item(p["ws"])
     head = _fix_head(p)
     a.allow_claude_review, a.allow_muse = p["allow_claude_review"], p["allow_muse"]

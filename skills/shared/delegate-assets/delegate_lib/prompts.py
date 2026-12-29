@@ -42,6 +42,12 @@ def diff_exclude_arg(text):
     return text
 
 
+def check_diff_range(diff_range):
+    """Refuse a range git could read as an option, or that is not one."""
+    if not re.fullmatch(r"[^.\s-][^\s]*\.{2,3}[^.\s-][^\s]*", diff_range) or diff_range.startswith("-"):
+        usage_error("--diff-range must be <base>...<head> or <base>..<head>")
+
+
 def compose_prompt(card, attachments, diff, cwd, before_diff=""):
     content = Path(card).read_text(encoding="utf-8")
     diff_range, diff_exclude = diff.range, diff.exclude
@@ -65,8 +71,7 @@ def compose_prompt(card, attachments, diff, cwd, before_diff=""):
     diff_decoded_replaced = False
     failure = None
     if diff_range:
-        if not re.fullmatch(r"[^.\s-][^\s]*\.{2,3}[^.\s-][^\s]*", diff_range) or diff_range.startswith("-"):
-            usage_error("--diff-range must be <base>...<head> or <base>..<head>")
+        check_diff_range(diff_range)
         # The whole tree (":/"), less each excluded pathspec, read from cwd.
         pathspecs = [":/", *(f":(exclude){p}" for p in diff_exclude)] if diff_exclude else []
         result = subprocess.run(["git", "-C", cwd, "diff", "--no-ext-diff", diff_range, "--", *pathspecs],

@@ -162,15 +162,17 @@ spec.loader.exec_module(d)
       const [rec] = readLogRecords(atomicHome);
       const prompt = readFileSync(rec.prompt, 'utf8');
       const diff = execFileSync('git', ['-C', repoDir, 'diff', range], { encoding: 'utf8' });
+      // The review runs in a copy of the tip, so the names became commit ids.
+      const ids = range.split('..').map((name) => git(repoDir, 'rev-parse', name)).join('..');
       assert.equal(rec.diff_bytes, Buffer.byteLength(diff));
       assert.deepEqual(rec.attached, ['card.md', 'extra.md']);
       assert.equal(readFileSync(reviewCardPath, 'utf8'), original);
-      assert.ok(prompt.startsWith(original.replaceAll('{{DIFF_RANGE}}', range)));
+      assert.ok(prompt.startsWith(original.replaceAll('{{DIFF_RANGE}}', ids)));
       assert.match(prompt, /## Attached: card\.md\n/);
       assert.ok(prompt.indexOf('## Attached: extra.md') > prompt.indexOf('## Attached: card.md'));
-      assert.ok(prompt.indexOf(`## Diff ${range}`) > prompt.indexOf('## Attached: extra.md'));
+      assert.ok(prompt.indexOf(`## Diff ${ids}`) > prompt.indexOf('## Attached: extra.md'));
       assert.ok(prompt.includes(diff));
-      const diffBlock = prompt.slice(prompt.indexOf(`## Diff ${range}`)).split('\n');
+      const diffBlock = prompt.slice(prompt.indexOf(`## Diff ${ids}`)).split('\n');
       assert.ok(diffBlock.some(line => /^`{7,}(diff)?$/.test(line)), 'diff fence must exceed six backticks');
       assert.match(prompt, /`{8,}\nextra card/);
       const argv = JSON.parse(readFileSync(argvFile, 'utf8'));
@@ -306,7 +308,7 @@ spec.loader.exec_module(d)
     it(`run ${label} launches an OpenCode review with the Flash model`, () => {
       const res = runDelegate([
         'run', '--id', 'T-FLASH-REVIEW', '--task', label,
-        ...args,
+        ...args, '--author-family', 'anthropic',
         '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
       ], baseEnv);
       assert.equal(res.status, 0, res.stderr);
@@ -370,7 +372,7 @@ spec.loader.exec_module(d)
     it(`run ${label} launches OpenCode with the Muse Spark model`, () => {
       const res = runDelegate([
         'run', '--id', 'T-MUSE', '--task', label,
-        ...args,
+        ...args, '--author-family', 'anthropic',
         '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
       ], baseEnv);
       assert.equal(res.status, 0, res.stderr);
@@ -392,7 +394,7 @@ spec.loader.exec_module(d)
     it(`DELEGATE_OPENCODE_MODEL cannot point ${profile} at Muse Spark`, () => {
       const res = runDelegate([
         'run', '--id', 'T-ENV-MUSE', '--task', 'environment model override',
-        '--role', profile === 'flash' ? 'implement' : 'review', '--profile', profile,
+        '--role', profile === 'flash' ? 'implement' : 'review', '--author-family', 'anthropic', '--profile', profile,
         '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
       ], { ...baseEnv, DELEGATE_OPENCODE_MODEL: 'opencode-go/muse-spark-1.3-contributor' });
       assert.equal(res.status, 2, res.stderr);

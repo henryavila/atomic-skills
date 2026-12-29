@@ -239,6 +239,25 @@ describe('delegate.py route orchestrator', () => {
       assert.equal(records('run').length, 2);
     });
 
+    it('runs once when it is called twice at the same time, and records the commit it reviewed', async () => {
+      run(pipelineArgs(work()), says(WITH_MAJOR));
+      const fixed = commit(tree, 'fix.txt');
+      const [ready, go] = [join(root, 'ready'), join(root, 'go')];
+      const first = runDelegateAsync(['pipeline', '--fix-done', '--id', 'C1'], { ...baseEnv, ...says(FIXED),
+        FAKE_READY_FILE: ready, FAKE_WAIT_FILE: go, FAKE_WAIT_TIMEOUT: '60' }, repoDir);
+      while (!existsSync(ready) && first.child.exitCode === null) await tick(20);
+      const second = fixDone(says(FIXED));
+      commit(tree, 'next.txt');
+      writeFileSync(go, '');
+      const res = await first.done;
+      assert.equal(second.status, 2, second.stdout);
+      assert.match(second.stderr, /--fix-done of C1 is already running/);
+      assert.equal(res.status, 0, res.stderr);
+      assert.deepEqual(records('pipeline').map((r) => r.outcome), ['fix_needed', 'fixed']);
+      assert.equal(records('pipeline').at(-1).head, fixed);
+      assert.equal(records('verdict').length, 1);
+    });
+
     it('ends open_majors when the review says the major is still there', () => {
       run(pipelineArgs(work()), says(WITH_MAJOR));
       commit(tree, 'fix.txt');

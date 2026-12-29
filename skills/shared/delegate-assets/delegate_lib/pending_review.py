@@ -387,7 +387,8 @@ def pending_record(ctx, c, summary_file):
         "auto_committed": ctx.p["auto_committed"], "findings": findings, "findings_left": c["findings_left"],
         "review_rounds": c["rounds"],
         "duration_s": round(time.monotonic() - ctx.t0), "base": ctx.base,
-        "head": git(ctx.cwd, "rev-parse", "HEAD") or ctx.head,
+        # An executor's fix moved HEAD; the orchestrator may be on its next work.
+        "head": (None if ctx.by_orchestrator else git(ctx.cwd, "rev-parse", "HEAD")) or ctx.head,
         "failed_step": failed_step,
         "error": ctx.error, "attempts": ctx.attempts, "summary": str(summary_file),
         "review_class": ctx.p.get("review_class", "logic"),

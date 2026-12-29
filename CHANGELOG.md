@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Every standalone review names who wrote the code.** `run --role review` needs `--author-family`, locally and with `--host`, and refuses a reviewer of that family.
+- **The quality gate checks the machine first.** `scripts/qa.sh` stops before measuring anything when Node, npm, Python, `node_modules`, `qa/.venv` or disk space is not ready, and prints the command that fixes it.
 - **You can keep committing during a review.** `run --role review --diff-range` reads a temporary checkout of the reviewed commit.
 - **You are asked in one place.** `/atomic-skills:workstream start` shows the batch table, and one yes opens the leva and approves its route; `/atomic-skills:batch` and `/atomic-skills:delegate` then run without asking again, and send you to `start` when nothing was approved. Outside a workstream, `delegate` still shows its own table.
 - **A message goes to the workstream of the folder you typed it in.** With several workstreams open, the hook uses the folder before the session, and says so when it captured nothing.
