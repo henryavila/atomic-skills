@@ -5,6 +5,9 @@ import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync } from 'node:f
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { useRunningNode } from './helpers/real-node.js';
+
+useRunningNode();
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const CLI = join(__dirname, '..', 'bin', 'cli.js');
