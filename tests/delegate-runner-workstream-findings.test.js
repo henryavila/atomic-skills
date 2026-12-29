@@ -129,6 +129,24 @@ describe('delegate.py workstream findings left by a pipeline', () => {
       { FAKE_STDOUT: reviewText, FAKE_LAST_MESSAGE: reviewText }]), repoDir);
   }
 
+  const LIMIT = { FAKE_EXIT: '1', FAKE_STDERR: 'ERROR: usage limit reached. Resets in 2h0m0s.\n' };
+
+  // A review outside a pipeline, as review-code and review-plan ask for it.
+  let commits = 0;
+  function review(id, configs, extra = []) {
+    commits += 1;
+    writeFileSync(join(repoDir, 'feature.txt'), `one\ntwo\nthree ${commits}\n`);
+    execFileSync('git', ['-C', repoDir, 'add', 'feature.txt']);
+    execFileSync('git', ['-C', repoDir, 'commit', '-qm', `work ${id}`],
+      { env: { ...process.env, ...baseEnv } });
+    return runDelegate(['review', '--kind', 'code', '--id', id, '--cwd', repoDir,
+      '--diff-range', 'HEAD~1...HEAD', '--author-family', 'anthropic',
+      '--review-route', 'codex-review', '--out', join(outDir, id), '--confirmed', ...extra],
+    steps(configs), repoDir);
+  }
+  const answers = (text) => [{ FAKE_STDOUT: text, FAKE_LAST_MESSAGE: text }];
+  const looseKeys = () => statusJson().loose_ends.map((loose) => loose.key);
+
   function pipelineRecord(id) {
     const records = readLogRecords(atomicHome).filter(
       (record) => record.kind === 'pipeline' && record.id === id);
@@ -338,5 +356,153 @@ describe('delegate.py workstream findings left by a pipeline', () => {
     const withoutRepo = readLogRecords(atomicHome).at(-1);
     assert.equal(withoutRepo.id, 'Y');
     assert.ok(!Object.hasOwn(withoutRepo, 'repo'), JSON.stringify(withoutRepo));
+  });
+
+  it('keeps the major of a delegated review as a loose end that stops close until its triage', () => {
+    init();
+    const res = review('RV1', answers(MAJOR));
+    assert.equal(res.status, 0, res.stderr);
+
+    const records = readLogRecords(atomicHome);
+    const repo = identity(repoDir);
+    const run = records.find((record) => record.kind === 'run' && record.id === 'RV1');
+    assert.equal(run.repo, repo);
+    const record = records.find((entry) => entry.kind === 'review' && entry.id === 'RV1');
+    assert.equal(record.repo, repo);
+    assert.deepEqual(record.findings_left, [{
+      id: 'F01', severity: 'major', file: 'feature.txt', line: 1, text: 'the flag is ignored',
+    }]);
+
+    assert.deepEqual(looseKeys(), ['finding:RV1:F01']);
+    const refused = runDelegate(['workstream', 'close', '--workstream', 'WS'], baseEnv, repoDir);
+    assert.equal(refused.status, 1, refused.stderr || refused.stdout);
+    assert.match(refused.stderr + refused.stdout, /finding:RV1:F01/);
+
+    ok(['triage', 'finding:RV1:F01', '--no-demand']);
+    ok(['close', '--workstream', 'WS']);
+  });
+
+  it('keeps medium and unclassified findings of a review, and nothing for a clean or minor one', () => {
+    init();
+    assert.equal(review('RV-clean', answers(CLEAN)).status, 0);
+    assert.equal(review('RV-minor', answers(MINOR)).status, 0);
+    assert.deepEqual(looseKeys(), []);
+
+    assert.equal(review('RV-medium', answers(MEDIUM)).status, 0);
+    assert.equal(review('RV-odd', answers(UNCLASSIFIED)).status, 0);
+    assert.deepEqual(looseKeys(), ['finding:RV-medium:F02', 'finding:RV-odd:R01']);
+  });
+
+  it('does not hide a finding of a second review behind the triage of the first with the same id', () => {
+    init();
+    assert.equal(review('RV1', answers(MAJOR)).status, 0);
+    ok(['triage', 'finding:RV1:F01', '--no-demand']);
+    assert.deepEqual(looseKeys(), []);
+
+    assert.equal(review('RV1', answers(MAJOR)).status, 0);
+    assert.deepEqual(looseKeys(), ['finding:RV1:R2-F01']);
+  });
+
+  it('leaves one loose end for a review nobody finished, closed by a later review of its id', () => {
+    init();
+    const pending = review('RV1', [LIMIT]);
+    assert.equal(pending.status, 1, pending.stderr);
+    const loose = statusJson().loose_ends;
+    assert.equal(loose.length, 1, JSON.stringify(loose));
+    assert.match(loose[0].key, /^review:RV1:/);
+    assert.match(loose[0].text, /review_pending/);
+
+    const later = { DELEGATE_NOW: new Date(Date.now() + 86400000).toISOString() };
+    baseEnv = { ...baseEnv, ...later };
+    const done = review('RV1', answers(CLEAN));
+    assert.equal(done.status, 0, done.stderr);
+    assert.deepEqual(looseKeys(), []);
+  });
+
+  it('lists a review with no reviewer once and drops reviews of another repository or before the workstream', () => {
+    init();
+    const none = review('RV-none', [], ['--author-family', 'openai']);
+    assert.equal(none.status, 1, none.stderr);
+    assert.equal(statusJson().loose_ends.length, 1);
+    assert.match(looseKeys()[0], /^review:RV-none:/);
+
+    const repo = identity(repoDir);
+    const at = '2099-01-01T00:00:00+00:00';
+    const finding = { id: 'F01', severity: 'major', file: 'a', line: 1, text: 'x' };
+    const base = { kind: 'review', outcome: 'reviewed', findings_left: [finding] };
+    appendLog([
+      { ...base, id: 'OLD', repo, completed: '2000-01-01T00:00:00+00:00' },
+      { ...base, id: 'OTHER', repo: 'other/repo', completed: at },
+      { ...base, id: 'NOREPO', completed: at },
+      { kind: 'review', outcome: 'empty_diff', id: 'EMPTY', repo, completed: at },
+      { ...base, id: 'NEW', repo, completed: at },
+    ]);
+    assert.deepEqual(looseKeys(), ['finding:NEW:F01']);
+  });
+
+  it('keeps the loose end of an implementation run that only a review followed', () => {
+    init();
+    const repo = identity(repoDir);
+    const started = '2099-01-01T00:00:00+00:00';
+    appendLog([
+      { kind: 'run', role: 'implement', id: 'C1', repo, started },
+      { kind: 'run', role: 'review', id: 'C1', repo, started: '2099-01-01T00:01:00+00:00' },
+      { kind: 'review', id: 'C1', repo, outcome: 'reviewed', findings_left: [],
+        completed: '2099-01-01T00:02:00+00:00' },
+    ]);
+    assert.deepEqual(looseKeys(), [`run:C1:${started}`]);
+  });
+
+  it('is not closed by a review of another repository, or of none, under the same id', () => {
+    init();
+    const repo = identity(repoDir);
+    const started = '2099-01-01T00:00:00+00:00';
+    const pending = '2099-01-01T00:01:00+00:00';
+    const mine = [
+      { kind: 'review', id: 'RV1', repo, outcome: 'review_pending', completed: pending },
+      { kind: 'run', role: 'review', id: 'RV2', repo, started },
+    ];
+    const elsewhere = { kind: 'review', outcome: 'reviewed', findings_left: [], completed: '2099-01-01T00:02:00+00:00' };
+    for (const other of [{ repo: 'other/repo' }, {}]) {
+      appendLog([...mine, { ...elsewhere, ...other, id: 'RV1' }, { ...elsewhere, ...other, id: 'RV2' }]);
+      assert.deepEqual(looseKeys(), [`review:RV1:${pending}`, `run:RV2:${started}`]);
+    }
+  });
+
+  it('keeps the findings of a pipeline apart from those of an earlier review of its id', () => {
+    init();
+    const repo = identity(repoDir);
+    const left = (id, file) => ({ id, severity: 'major', file, line: 1, text: 'x' });
+    const review1 = { kind: 'review', id: 'C1', repo, outcome: 'reviewed',
+      completed: '2099-01-01T00:00:00+00:00', findings_left: [left('F01', 'a')] };
+    const piped = { kind: 'pipeline', id: 'C1', repo, review_rounds: 2, at: '2099-01-01T00:01:00+00:00',
+      findings_left: [left('F01', 'b'), left('R2-F01', 'c')] };
+    appendLog([review1, piped, { ...review1, findings_left: [left('F01', 'd')] }]);
+    const found = statusJson().loose_ends.map((loose) => `${loose.key} ${loose.text.split(' ')[1]}`);
+    assert.deepEqual(found, ['finding:C1:F01 a:1', 'finding:C1:R2-F01 b:1',
+      'finding:C1:R3-F01 c:1', 'finding:C1:R4-F01 d:1']);
+
+    // With no review before it, a pipeline keeps the ids its summary shows.
+    appendLog([piped]);
+    assert.deepEqual(looseKeys(), ['finding:C1:F01', 'finding:C1:R2-F01']);
+  });
+
+  it('is neither closed nor renumbered by a review asked for in another workstream', () => {
+    init();
+    const base = { kind: 'review', repo: identity(repoDir) };
+    const finding = { id: 'F01', severity: 'major', file: 'a', line: 1, text: 'x' };
+    const at = (minute) => `2099-01-01T00:0${minute}:00+00:00`;
+    const pending = { ...base, id: 'RV1', outcome: 'review_pending' };
+    appendLog([
+      { ...pending, workstream: 'WS', completed: at(1) },
+      { ...pending, workstream: 'OTHER', completed: at(2) },
+      { ...base, id: 'RV1', workstream: 'OTHER', outcome: 'reviewed', findings_left: [finding], completed: at(3) },
+      { ...base, id: 'RV2', workstream: 'OTHER', outcome: 'reviewed', findings_left: [finding], completed: at(4) },
+      { ...base, id: 'RV2', workstream: 'WS', outcome: 'reviewed', findings_left: [finding], completed: at(5) },
+      // Asked for outside a workstream: any later review of its id closes it.
+      { ...pending, id: 'RV3', completed: at(6) },
+      { ...base, id: 'RV3', workstream: 'OTHER', outcome: 'reviewed', findings_left: [], completed: at(7) },
+    ]);
+    assert.deepEqual(looseKeys(), ['finding:RV2:F01', `review:RV1:${at(1)}`]);
   });
 });

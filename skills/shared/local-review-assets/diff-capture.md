@@ -1,17 +1,15 @@
 # Argument & diff capture — review-code (lazy asset)
 
-review-code reads this BEFORE Step 0 (the mode picker) in every mode. Execute it
-to produce the captured material the downstream phases consume, then return to
-the skill's Step 0. The diff shape algorithm below is authoritative — do not
+review-code reads this first (its Step 1). Execute it to find what is reviewed,
+then return to the skill. The diff shape algorithm below is authoritative — do not
 paraphrase or shortcut it.
 
-**Outputs (consumed by Step 0, the Local review agent, and the Delegated review):**
-- `CAPTURED_DIFF` — the byte-identical diff materialized ONCE; both reviewers consume it (never re-run `git diff`).
+**Outputs:**
+- `DIFF_RANGE` — the committed range under review, or empty for uncommitted work.
+- `DIFF_FILE` — only when `DIFF_RANGE` is empty: the file that holds the diff of the uncommitted work, captured once.
 - `CAPTURED_FILES` — the modified-file list.
 - `SCOPE` — set when {{ARG_VAR}} was a scope keyword (`wip` | `branch` | `all`) or empty.
-- `{{GIT_REF}}` — the neutral label for the briefing placeholder.
-- `DIFF_RANGE` — the committed range of `CAPTURED_DIFF`, or empty for working-tree changes.
-- `DESTRUCTIVE` — the deterministic destructive-diff signal that Step 0's warning reads.
+- `DESTRUCTIVE` — the deterministic destructive-diff signal of the skill's Step 3.
 
 ## Argument & diff capture contract
 
@@ -22,13 +20,14 @@ it and never becomes `git_ref`:
 
 | Flag | Effect |
 |---|---|
-| `--mode=local` | Skip Step 0 mode picker; local clean-context agent only. |
-| `--mode=delegate` | Skip Step 0 mode picker; delegated review only (`delegate.py review`). |
-| `--mode=both` | Skip Step 0 mode picker; local, then delegated review. |
+| `--mode=delegate` | Accepted, no effect: it is the only mode. |
 | `--reviewers=N` | Delegated review by N reviewers of different families (default 1). |
 | `--review-route=<profiles>` | Delegated review with this review route instead of the configured one. |
-| `--allow-dirty` | Include working-tree changes in the captured diff; suppress the dirty-tree abort. |
-| `--max-iterations=N` | Max verification-loop iterations (default 3). Convergence rule (plateau detection) may stop earlier. |
+| `--workstream=<id>` | The operator's yes is the route this workstream approved. |
+| `--allow-dirty` | Include working-tree changes in the review of the ref that is checked out; refused for any other ref. |
+
+`--mode=local`, `--mode=both` (and the older `codex`, `grok`, `claude`, `agy`, `both-*`, `external-both`) are refused, never mapped: say "review-code only delegates now; drop `--mode` (add `--reviewers 2` for two families)" and stop.
+`--max-iterations` is refused too: say "there is one review and at most one fix; drop `--max-iterations`" and stop.
 
 `git_ref` is every remaining non-flag token. It may be a git ref, a scope
 keyword (`wip` | `branch` | `all`), or empty — keyword and empty forms are
@@ -37,10 +36,10 @@ handled by **Scope resolution** below, never by guessing a ref.
 **Non-interactive abort.** Without a TTY, every interactive prompt in
 this skill is unavailable — do NOT invoke {{ASK_USER_QUESTION_TOOL}} in
 background. Abort instead when, non-interactively:
-- no explicit `--mode=` flag: "review-code invoked without TTY and
-  without `--mode=`; pass `--mode=local|delegate|both` explicitly."
 - `git_ref` is empty: "review-code invoked without TTY and without a
   ref/scope; pass a git ref or `wip`|`branch`|`all` explicitly."
+- no `--workstream`: the reviewers need the operator's yes; print the
+  `--show-route` table and stop.
 
 ### Scope resolution (run before ref validation)
 
@@ -77,11 +76,7 @@ With `SCOPE` resolved: skip ref-validation steps 1-3 and 5 (the capture
 command comes from the table above); apply step 4 (dirty-tree policy —
 scope-aware) and steps 6-8 unchanged.
 
-For the briefing placeholder `{{GIT_REF}}`, use a neutral label:
-`wip` → `uncommitted working-tree changes`; `branch` → `<merge-base>..HEAD`;
-`all` → `<merge-base>..HEAD + working tree`. No intent, no narrative.
-
-### Ref validation (run before Step 0 mode picker)
+### Ref validation
 
 1. **Detect ref shape (test in order, triple-dot FIRST):**
    - If `git_ref` contains `...` (triple-dot): RANGE; separator = `...`.
@@ -111,20 +106,19 @@ For the briefing placeholder `{{GIT_REF}}`, use a neutral label:
    - Else abort: "Cannot classify `<git_ref>` as branch or commit; refusing to guess."
    - **Ambiguity rule:** if `git_ref` matches BOTH a local branch and a commit SHA (rare), prefer BRANCH and warn the user. Surface in the ask-the-user-for-base prompt (step 5).
 
-4. **Dirty-tree policy** (applies to all modes; scope-aware):
-   - {{BASH_TOOL}}: `git status --porcelain`. Tree clean: proceed.
-   - `SCOPE ∈ {wip, all}`: the working tree IS the review subject — do
-     NOT abort. Treat `--allow-dirty` as implicitly set.
-   - Committed-only subject (`branch`, explicit ref/range) + dirty tree:
-     - With `--allow-dirty`: warning + include working-tree changes in `CAPTURED_DIFF`.
-     - Interactive: use {{ASK_USER_QUESTION_TOOL}} — "Working tree has
-       uncommitted changes outside the reviewed ref. The review agent
-       reads worktree files, so `file:line` citations may not match the
-       diff." Options: `Review ref only` / `Include working-tree changes`
-       / `Abort`.
-     - Non-interactive without `--allow-dirty`: abort with "Reviewers read
-       worktree files, so a dirty tree makes `file:line` citations miss the
-       diff. Either commit/stash changes, or re-invoke with `--allow-dirty`."
+4. **Dirty-tree policy** (scope-aware):
+   - `SCOPE ∈ {wip, all}`: the working tree IS the review subject.
+   - Committed subject (`branch`, explicit ref/range) with a dirty tree: go on
+     and ask nothing. The runner reads the tip of the range in a temporary
+     checkout, so the edits neither reach the reviewer nor shift its `file:line`.
+     Tell the user in one line that the uncommitted changes are not reviewed.
+   - With `--allow-dirty`: the working tree is part of the subject, and it belongs
+     to `HEAD`. Let `<tip>` be the commit, the branch, or the right side of the
+     range (`HEAD` for `branch`). When `git rev-parse "<tip>^{commit}"` is not the commit of `HEAD`,
+     refuse: say "`--allow-dirty` reviews the working tree, which belongs to
+     HEAD, not to `<git_ref>`; check it out or drop the flag" and stop. Otherwise capture
+     `git diff <start>`, where `<start>` is the left side of the `DIFF_RANGE` of
+     step 6 (for a `...` range, `git merge-base` of its two sides).
 
 5. **Pick the right diff command per shape** (`git diff <ref>` is NOT uniform):
    - **SINGLE COMMIT:** `git show --format= --patch <git_ref>` (equivalent: `git diff <git_ref>^!`) — patch of THAT commit alone.
@@ -135,33 +129,30 @@ For the briefing placeholder `{{GIT_REF}}`, use a neutral label:
      review. The one sanctioned use is scope `all`, where the worktree IS
      the review subject (see Scope resolution).
 
-6. **Materialize `CAPTURED_DIFF` ONCE.** Run the shape-specific command
-   from step 5 (or the scope-table command when `SCOPE` is set) and store
-   the output as `CAPTURED_DIFF`. Both phases
-   (local agent briefing + delegated review) MUST consume `CAPTURED_DIFF`, never
-   re-execute `git diff`. This guarantees both reviewers see byte-identical
-   material. Also set `DIFF_RANGE`, the committed range `CAPTURED_DIFF` is:
-   `<git_ref>^..<git_ref>` for a single commit, `<merge-base>..<git_ref>` for a
-   branch, `<git_ref>` for a range. Leave `DIFF_RANGE` empty when `CAPTURED_DIFF`
-   holds working-tree changes (`wip`, `all`, or a dirty tree included): the
-   delegated review then reads `CAPTURED_DIFF` from a file.
+6. **Set the input of the review, once.**
+   - Committed subject → `DIFF_RANGE`: `<git_ref>^..<git_ref>` for a single
+     commit, `<merge-base>..<git_ref>` for a branch, `<git_ref>` for a range. The
+     runner reads the diff itself.
+   - Uncommitted work (`wip`, `all`, `--allow-dirty`) → leave `DIFF_RANGE` empty
+     and write the output of the scope-table command (of step 4 for `--allow-dirty`) to
+     `DIFF_FILE="$(mktemp "$TMPDIR/review-code.XXXXXX")"` (plain `mktemp` when
+     `TMPDIR` is unset). Delete the file when the review ends.
 
 7. {{BASH_TOOL}}: `git diff --name-only` using the same shape-specific
    (or scope) command → list of modified files (`CAPTURED_FILES`); for
    `wip`/`all`, append untracked file names from `git status --porcelain`.
    If empty: abort with "No changes in ref".
 
-8. {{BASH_TOOL}}: pipe `CAPTURED_DIFF` to `wc -c`. If > 50000 bytes: use
+8. {{BASH_TOOL}}: pipe the diff (`git diff "$DIFF_RANGE"`, or `DIFF_FILE`) to `wc -c`. If > 50000 bytes: use
    {{ASK_USER_QUESTION_TOOL}} to ask **"Diff is N bytes (large). Continue
    review or abort?"** with options `Continue` / `Abort`.
 
-## Destructive-diff signal (compute before Step 0)
+## Destructive-diff signal
 
 A predominantly **destructive** diff — a delete/drop/mass-delete — is the
-diff class where a same-model local pass most often false-greens (the cost
-of a missed regression is high, and the bug is an *absence* the author's
-model already rationalized away). Compute this signal from `CAPTURED_DIFF`
-before picking a mode; it is deterministic, not a judgement call:
+diff class where a review most often false-greens: the cost of a missed
+regression is high, and the bug is an *absence*. Compute this signal from the same
+diff; it is deterministic, not a judgement call:
 
 `DESTRUCTIVE` is true when **any** of these holds over the captured range:
 - a whole source/class/model file is **deleted** (`git diff --diff-filter=D

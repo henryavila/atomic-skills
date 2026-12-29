@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>🔬 Review Code — Adversarial (Local + Delegate) · Atomic Skills</title>
-<meta name="description" content="Adversarial code review with local/delegate/both mode picker">
+<title>🔬 Review Code — Adversarial, by Another Model Family · Atomic Skills</title>
+<meta name="description" content="Adversarial code review by another model family">
 <link rel="stylesheet" href="../../assets/ds.css">
 <script>(function(){var K="as-color-scheme";function read(){try{var v=localStorage.getItem(K);return v==='light'||v==='dark'?v:'system'}catch(e){return'system'}}function apply(mode){var r=document.documentElement;if(mode==='light'||mode==='dark')r.setAttribute('data-theme',mode);else r.removeAttribute('data-theme');document.querySelectorAll('[data-theme-set]').forEach(function(b){b.setAttribute('aria-checked',String(b.getAttribute('data-theme-set')===mode))})}apply(read());document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-theme-set]');if(!b)return;var mode=b.getAttribute('data-theme-set');try{localStorage.setItem(K,mode)}catch(err){}apply(mode)});document.addEventListener('DOMContentLoaded',function(){apply(read())})})();</script>
 </head>
@@ -32,14 +32,14 @@
         <span class="eyebrow">review-code</span>
         <span class="badge badge-module">core</span>
       </div>
-      <h1>🔬 Review Code — Adversarial (Local + Delegate)</h1>
-      <p class="lede">Adversarial code review with local/delegate/both mode picker</p>
+      <h1>🔬 Review Code — Adversarial, by Another Model Family</h1>
+      <p class="lede">Adversarial code review by another model family</p>
       <div class="iron-law">NO APPROVAL WITHOUT EVIDENCE.</div>
     </section>
 
     <section class="section card prose">
       <h2>Why it exists</h2>
-      <p>Reviewing your own diff in the same context that wrote it inherits every blind spot and rationalization. `review-code` captures the diff once and hands it to a reviewer with clean context — locally, a reviewer of another model family through the delegate runner, or both — stripped of commit messages and intent so framing can&#39;t suppress findings. Every finding cites file:line; no evidence, no approval.</p>
+      <p>Reviewing your own diff in the same context that wrote it inherits every blind spot and rationalization. `review-code` hands the diff to a reviewer of another model family, through the delegate runner, stripped of commit messages and intent so framing can&#39;t suppress findings. Every finding cites file:line and gets a computed severity; no evidence, no approval.</p>
     </section>
 
     <section class="section">
@@ -47,9 +47,8 @@
       <ul class="plain">
 <li>You finished a coherent code change</li>
 <li>You just implemented something and it is still uncommitted (wip scope)</li>
-<li>Significant change about to merge (both mode recommended)</li>
-<li>Critical path (auth, payments, data integrity) — both mode</li>
-<li>Cheap pre-merge sanity check (local mode)</li>
+<li>Significant change about to merge</li>
+<li>Critical path (auth, payments, data integrity) — add --reviewers=2</li>
 </ul>
     </section>
 
@@ -58,7 +57,7 @@
       <ul class="plain">
 <li>Nothing to review (clean tree, no commits ahead of base)</li>
 <li>Trivial change already heavily reviewed</li>
-<li>No delegate reviewer of another family can run (use --mode=local)</li>
+<li>No delegate reviewer of another family can run</li>
 <li>You need intent-vs-delivered / half-migration proof (use audit-delivery — hard on phase-done; not a substitute for deliveryAuditGate)</li>
 </ul>
     </section>
@@ -66,10 +65,10 @@
     <section class="section">
       <h2>Examples</h2>
       <ul class="list-stack">
-<li><div class="cmd">/atomic-skills:review-code</div><div class="desc">No argument — picks scope (wip/branch/all) then mode</div></li>
-<li><div class="cmd">/atomic-skills:review-code wip --mode=local</div><div class="desc">Review uncommitted work, local-only self-loop</div></li>
-<li><div class="cmd">/atomic-skills:review-code feat/new-feature --mode=local</div><div class="desc">Force local-only self-loop</div></li>
-<li><div class="cmd">/atomic-skills:review-code main..HEAD --mode=both</div><div class="desc">Local then a reviewer of another family through the delegate</div></li>
+<li><div class="cmd">/atomic-skills:review-code</div><div class="desc">No argument — picks the scope (wip/branch/all)</div></li>
+<li><div class="cmd">/atomic-skills:review-code wip</div><div class="desc">Review uncommitted work</div></li>
+<li><div class="cmd">/atomic-skills:review-code main..HEAD --reviewers=2</div><div class="desc">Two reviewers of different model families</div></li>
+<li><div class="cmd">/atomic-skills:review-code branch --workstream=SHOP</div><div class="desc">Use the reviewers the workstream already approved</div></li>
 </ul>
     </section>
   </main>

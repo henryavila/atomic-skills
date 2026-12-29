@@ -14,6 +14,7 @@ import {
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
+  approveWorkstreamRoute,
   captureWorkstreamMessage,
   git,
   initGitRepo,
@@ -344,5 +345,115 @@ describe('delegate.py workstream approve and the route it covers', () => {
     assert.equal(res.status, 2, res.stderr);
     assert.match(res.stderr, /claude-review needs --allow-claude-review/);
     assert.equal(existsSync(logFile()), false);
+  });
+
+  function review(extra = [], env = {}) {
+    return runDelegate(['review', '--kind', 'code', '--id', 'RV1', '--cwd', repoDir,
+      '--diff-range', 'HEAD~1...HEAD', '--author-family', 'anthropic',
+      '--out', join(root, 'out'), ...extra], { ...baseEnv, ...env }, repoDir);
+  }
+  const reviewRuns = () => (existsSync(join(atomicHome, 'delegate', 'runs.jsonl'))
+    ? readLogRecords(atomicHome).filter((rec) => rec.kind === 'run') : []);
+  const approveReviews = (reviewRoute, options = {}, id = 'WS') => {
+    const res = approveWorkstreamRoute({ ...baseEnv, ATOMIC_SKILLS_WORKSTREAM: id }, repoDir,
+      capture('yes'), { reviewRoute, workstream: id, ...options });
+    assert.equal(res.status, 0, res.stderr);
+  };
+
+  it('reviews inside a workstream with the yes already given, on the approved route', () => {
+    init();
+    approveReviews(['codex-review']);
+    const res = review(['--workstream', 'WS']);
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout);
+    assert.deepEqual(out.route, ['codex-review']);
+    assert.equal(out.workstream, 'WS');
+    assert.equal(readLogRecords(atomicHome).at(-1).workstream, 'WS');
+  });
+
+  it('refuses a reviewer outside the approval before launching anything, even with --confirmed', () => {
+    init();
+    approveReviews(['codex-review']);
+    for (const extra of [[], ['--confirmed']]) {
+      const res = review(['--workstream', 'WS', '--review-route', 'codex-review,agy-review', ...extra]);
+      assert.equal(res.status, 2, res.stdout);
+      assert.match(res.stderr, /agy-review/);
+    }
+    // A reviewer of the author family never runs, so it needs no approval.
+    const family = review(['--workstream', 'WS', '--review-route', 'agy-sonnet-review,codex-review']);
+    assert.equal(family.status, 0, family.stderr);
+    assert.deepEqual(reviewRuns().map((rec) => rec.executor), ['codex']);
+  });
+
+  it('follows the latest approval when it is narrower than the first', () => {
+    init();
+    approveReviews(['codex-review', 'agy-review']);
+    approveReviews(['agy-review']);
+    const res = review(['--workstream', 'WS', '--review-route', 'codex-review']);
+    assert.equal(res.status, 2, res.stdout);
+    assert.match(res.stderr, /codex-review/);
+    assert.equal(reviewRuns().length, 0);
+  });
+
+  it('refuses a workstream that is unknown, closed or has no approval', () => {
+    init();
+    const none = review(['--workstream', 'WS', '--review-route', 'codex-review']);
+    assert.equal(none.status, 2, none.stdout);
+    assert.match(none.stderr, /no approved route/);
+    const unknown = review(['--workstream', 'NOPE', '--review-route', 'codex-review']);
+    assert.equal(unknown.status, 2, unknown.stdout);
+    approveReviews(['codex-review']);
+    ok(['close', '--workstream', 'WS']);
+    const closed = review(['--workstream', 'WS']);
+    assert.equal(closed.status, 2, closed.stdout);
+    assert.match(closed.stderr, /closed/);
+    assert.equal(reviewRuns().length, 0);
+  });
+
+  it('takes the yes to the cheap reviewer from the approval only', () => {
+    init();
+    approveReviews(['codex-review']);
+    const flag = review(['--workstream', 'WS', '--allow-claude-review']);
+    assert.equal(flag.status, 2, flag.stdout);
+    assert.match(flag.stderr, /--allow-claude-review/);
+    const grant = runDelegate(['cheap-review', 'allow', '--scope', 's1', '--reason', 'yes'], baseEnv, repoDir);
+    assert.equal(grant.status, 0, grant.stderr);
+    const granted = review(['--workstream', 'WS', '--cheap-review-grant', 's1']);
+    assert.equal(granted.status, 2, granted.stdout);
+    assert.match(granted.stderr, /--cheap-review-grant cannot be given with --workstream/);
+    approveReviews(['claude-review'], { allowClaudeReview: true });
+    const res = review(['--workstream', 'WS', '--author-family', 'openai']);
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(JSON.parse(res.stdout).reviewers, ['claude-review']);
+  });
+
+  it('shows with --show-route whether the approval covers the route', () => {
+    init();
+    approveReviews(['codex-review']);
+    const covered = JSON.parse(review(['--workstream', 'WS', '--show-route']).stdout);
+    assert.deepEqual(covered.approval, { workstream: 'WS', covered: true, reason: '' });
+    const res = review(['--workstream', 'WS', '--review-route', 'agy-review', '--show-route']);
+    assert.equal(res.status, 0, res.stderr);
+    const outside = JSON.parse(res.stdout).approval;
+    assert.equal(outside.covered, false);
+    assert.match(outside.reason, /agy-review/);
+    assert.equal(reviewRuns().length, 0);
+  });
+
+  it('lists the findings of a review only in the workstream it was asked for', () => {
+    const other = join(root, 'other');
+    git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/other', other);
+    init();
+    approveReviews(['codex-review']);
+    ok(['init', 'WS2', '--goal', 'other', '--done-when', 'x', '--home', other,
+      '--integration-ref', 'main'], {}, other);
+    const found = 'F01 | README.md:1 | origin=diff | dup=none | card=none | kind=behaviour '
+      + '| reach=normal | proof=shown | broken | ran it\nRAN | x | exit 1\nFINDINGS 1\n';
+    const res = review(['--workstream', 'WS'], { FAKE_STDOUT: found, FAKE_LAST_MESSAGE: found });
+    assert.equal(res.status, 0, res.stderr);
+    const keys = (id) => JSON.parse(ok(['status', '--workstream', id, '--json']).stdout)
+      .loose_ends.map((loose) => loose.key);
+    assert.deepEqual(keys('WS'), ['finding:RV1:F01']);
+    assert.deepEqual(keys('WS2'), []);
   });
 });

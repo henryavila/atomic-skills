@@ -15,14 +15,18 @@ import tempfile
 
 from delegate_lib.availability import availability, no_sandbox, order_route, usable
 from delegate_lib.config import CLAUDE_REVIEWS, FAMILIES, HOME, MODELS
-from delegate_lib.core import append, git, now, tree_snapshot, usage_error
+from delegate_lib.core import (
+    ATTRIBUTION, append, git, now, set_attribution, tree_snapshot, usage_error,
+)
 from delegate_lib.failures import attempt_failure, check_claude_login
 from delegate_lib.local_run import execute_run
 from delegate_lib.model_policy import check_claude_review, check_one_cheap_reviewer, claude_last
 from delegate_lib.pipeline import cooling_until, not_offered_entries
-from delegate_lib.prompts import diff_exclude_arg, read_severity_rubric
+from delegate_lib.prompts import diff_exclude_arg, read_attachment, read_severity_rubric
+from delegate_lib.review_checkout import ISOLATED_NOTE, ReviewCheckout, checkout_at, resolve_range
+from delegate_lib.review_consent import Consent, workstream_consent
 from delegate_lib.review_routes import canonical_review_route
-from delegate_lib.review_summary import merge_reviews, review_findings
+from delegate_lib.review_summary import merge_reviews, review_findings, review_left
 from delegate_lib.review_walk import exhausted_outcome, walk_review_route
 from delegate_lib.slots import SlotTimeoutError
 from delegate_lib import route_config
@@ -33,6 +37,14 @@ ASSETS_DIR = Path(__file__).resolve().parent.parent
 CARDS = {"code": "review-code-card.md", "plan": "review-plan-card.md"}
 # A plan this short is a stub or a wrong path, not something to review.
 MIN_PLAN_LINES = 10
+SOURCES_NOTE = """
+
+## Source documents attached after the plan
+
+{listed}
+
+The first attached file is the plan; the ones above follow it in this order. Apply the section "When source documents are attached".
+"""
 
 
 @dataclasses.dataclass
@@ -42,8 +54,13 @@ class SkillReview:
     cwd: str
     project: str
     route: list
+    consent: Consent = dataclasses.field(default_factory=Consent)
     attempt_root: object = None
     card: object = None
+    diff_range: object = None
+    tip: object = None
+    # Where the reviewers read: `cwd`, or a temporary copy at the tip.
+    checkout: object = None
     snapshot: object = None
     attempts: list = dataclasses.field(default_factory=list)
     reviews: list = dataclasses.field(default_factory=list)
@@ -56,12 +73,23 @@ class SkillReview:
     review_file: object = None
 
 
+def check_sources(a):
+    """Every source must be readable now, not after a reviewer was picked."""
+    if a.source and a.kind != "plan":
+        usage_error("--source needs --kind plan: it is a document the plan is checked against")
+    for source in a.source:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in source):
+            usage_error(f"source path contains control characters: {source!r}")
+        read_attachment(source)
+
+
 def check_input(a):
     """Refuse a review whose material is missing before anything runs."""
-    if not a.confirmed and not a.show_route:
+    if not (a.confirmed or a.show_route or a.workstream):
         usage_error("--confirmed required: show the reviewer table and get the operator's yes first")
     if a.reviewers < 1:
         usage_error("--reviewers must be 1 or more")
+    check_sources(a)
     if a.kind == "code":
         # Committed work goes by its range; uncommitted work (the wip and all
         # scopes of review-code) by the diff the skill captured, as a file.
@@ -82,9 +110,10 @@ def check_input(a):
         usage_error(f"the plan {a.artifact} has fewer than {MIN_PLAN_LINES} lines")
 
 
-def review_route(a, cwd):
-    """The review route: --review-route, else the layered config for the author family."""
-    raw = a.review_route
+def review_route(a, cwd, consent):
+    """The review route: --review-route, else the one the workstream approved,
+    else the layered config for the author family."""
+    raw = a.review_route or list(consent.review_route) or None
     if raw is None:
         try:
             raw = route_config.load(cwd).review_route(a.author_family)
@@ -95,6 +124,11 @@ def review_route(a, cwd):
     except ValueError as exc:
         usage_error(str(exc))
     check_one_cheap_reviewer(route)
+    refusal = consent.refusal(route, a.author_family) if consent.workstream else ""
+    if refusal and not a.show_route:
+        usage_error(refusal)
+    if refusal:  # shown, not run: the login and the yes of a reviewer do not matter
+        return route
     # Only a reviewer that may run is checked: one of the author family is
     # skipped anyway, and its own refusal would stop the whole route.
     others = [p for p in route if MODELS[p][2] != a.author_family]
@@ -112,9 +146,13 @@ def build_state(a):
     check_input(a)
     cwd = str(Path(a.cwd).resolve())
     top = git(cwd, "rev-parse", "--show-toplevel") or cwd
-    route = review_route(a, cwd)
+    consent = workstream_consent(a, cwd) if a.workstream else Consent()
+    a.allow_claude_review = a.allow_claude_review or consent.allow_claude_review
+    route = review_route(a, cwd, consent)
     read_severity_rubric()
-    return SkillReview(a=a, cwd=cwd, project=Path(top).name, route=route)
+    diff_range, tip = resolve_range(cwd, a.diff_range) if a.diff_range else (None, None)
+    return SkillReview(a=a, cwd=cwd, project=Path(top).name, route=route, consent=consent,
+                       diff_range=diff_range, tip=tip, checkout=ReviewCheckout(cwd, tip))
 
 
 def prepare_outputs(st):
@@ -124,8 +162,12 @@ def prepare_outputs(st):
     st.attempt_root = Path(tempfile.mkdtemp(prefix=f"{st.a.id}-review-", dir=out))
     # The card names what is reviewed; a captured diff has no range to name.
     st.card = st.attempt_root / "review-card.md"
-    st.card.write_text((ASSETS_DIR / CARDS[st.a.kind]).read_text(encoding="utf-8").replace(
-        "{{DIFF_RANGE}}", st.a.diff_range or "the attached diff"), encoding="utf-8")
+    text = (ASSETS_DIR / CARDS[st.a.kind]).read_text(encoding="utf-8").replace(
+        "{{DIFF_RANGE}}", st.diff_range or "the attached diff")
+    if st.a.source:
+        text += SOURCES_NOTE.format(listed="\n".join(
+            f"{number}. {source}" for number, source in enumerate(st.a.source, 1)))
+    st.card.write_text(text, encoding="utf-8")
 
 
 def empty_diff(st):
@@ -133,7 +175,7 @@ def empty_diff(st):
     if st.a.artifact:
         return not Path(st.a.artifact).read_text(encoding="utf-8", errors="replace").strip()
     result = subprocess.run(
-        ["git", "-C", st.cwd, "diff", "--no-ext-diff", st.a.diff_range, "--", ":/",
+        ["git", "-C", st.cwd, "diff", "--no-ext-diff", st.diff_range, "--", ":/",
          *(f":(exclude){p}" for p in st.a.diff_exclude)], capture_output=True)
     if result.returncode:
         usage_error("cannot read --diff-range: " + result.stderr.decode("utf-8", errors="replace").strip())
@@ -148,11 +190,12 @@ def run_step(st, profile):
     a = st.a
     try:
         rec.update(execute_run(
-            task_id=a.id, task=f"{a.kind} review", role="review", profile=profile, cwd=st.cwd,
+            task_id=a.id, task=f"{a.kind} review", role="review", profile=profile, cwd=st.checkout.cwd,
             card=str(st.card), out=str(st.attempt_root / f"{step}-review-{profile}"),
             project=st.project, timeout=a.timeout, wait_s=a.wait, confirmed=True, attempt=1,
-            diff_range=a.diff_range, attachments=[a.artifact] if a.artifact else [],
-            allow_claude_review=a.allow_claude_review, author_family=a.author_family,
+            diff_range=st.diff_range, attachments=[*([a.artifact] if a.artifact else []), *a.source],
+            allow_claude_review=a.allow_claude_review,
+            allow_muse=st.consent.allow_muse, author_family=a.author_family,
             diff_exclude=a.diff_exclude or None))
     except SlotTimeoutError as exc:
         rec.update(exc.record)
@@ -185,10 +228,10 @@ def sort_out_route(st):
 
 def run_reviews(st):
     """Walk the route until --reviewers reviewers of different families read the work."""
-    st.snapshot = tree_snapshot(st.cwd)
+    st.snapshot = tree_snapshot(st.checkout.cwd)
     remaining, families_done = sort_out_route(st), set()
     while len(st.reviews) < st.a.reviewers:
-        walk = walk_review_route(remaining, lambda p: run_step(st, p), st.cwd, st.snapshot,
+        walk = walk_review_route(remaining, lambda p: run_step(st, p), st.checkout.cwd, st.snapshot,
                                  lambda p: MODELS[p][2] in families_done)
         if walk.outcome != "reviewed":
             if walk.outcome is not None:
@@ -246,18 +289,22 @@ def write_review_file(st):
 
 
 def result(st):
-    counts = review_findings(st.review_file)["counts"] if st.review_file else None
+    review = review_findings(st.review_file) if st.review_file else None
     return {
+        **({"workstream": st.consent.workstream} if st.consent.workstream else {}),
         "kind": "review", "id": st.a.id, "review_kind": st.a.kind, "outcome": st.outcome,
         "completed": now().isoformat(timespec="seconds"), "project": st.project,
-        "author_family": st.a.author_family, "route": st.route,
+        "repo": ATTRIBUTION.get("repo"), "author_family": st.a.author_family, "route": st.route,
+        "reviewed_commit": st.tip, "isolated": st.checkout.isolated,
+        "sources": list(st.a.source),
         "reviewers": [rec["profile"] for rec in st.reviews],
         "attempts": [{"profile": rec["profile"], "failure": rec["failure"]} for rec in st.attempts],
         "skipped_family": st.skipped_family, "skipped_cooling": st.skipped_cooling,
         "skipped_not_offered": [entry["profile"] for entry in st.skipped_not_offered],
         "skipped_no_sandbox": st.skipped_no_sandbox,
         "review_file": str(st.review_file) if st.review_file else None,
-        "counts": counts, "error": st.error,
+        "counts": review["counts"] if review else None,
+        "findings_left": review_left(review) if review else [], "error": st.error,
     }
 
 
@@ -265,7 +312,10 @@ def show_route(st):
     """The reviewers the operator approves: who would run, in order, and who is left out."""
     runnable = sort_out_route(st)
     avail = availability()
+    refusal = st.consent.refusal(st.route, st.a.author_family)
     print(json.dumps({
+        **({"approval": {"workstream": st.consent.workstream, "covered": not refusal, "reason": refusal}}
+           if st.consent.workstream else {}),
         "review_kind": st.a.kind, "author_family": st.a.author_family, "reviewers": st.a.reviewers,
         "route": [{"profile": p, "family": MODELS[p][2], "model": MODELS[p][1],
                    "usable": usable(p, avail)} for p in runnable],
@@ -280,11 +330,16 @@ def cmd_review(a):
     if a.show_route:
         show_route(st)
         return
+    set_attribution(st.cwd, None)
     prepare_outputs(st)
     if a.kind == "code" and empty_diff(st):
         st.outcome, st.error = "empty_diff", f"{a.diff_range} has no change to review"
     else:
-        run_reviews(st)
+        with checkout_at(st.cwd, st.tip) as st.checkout:
+            if st.checkout.isolated:
+                with st.card.open("a", encoding="utf-8") as card:
+                    card.write(ISOLATED_NOTE)
+            run_reviews(st)
         if st.outcome == "reviewed":
             write_review_file(st)
     rec = result(st)
@@ -302,6 +357,9 @@ def add_review_parser(sub, duration_arg, default_timeout_s):
     r.add_argument("--diff-exclude", action="append", default=[], type=diff_exclude_arg, metavar="PATHSPEC",
                    help="leave this git pathspec out of the review diff (repeatable)")
     r.add_argument("--artifact", help="the plan file to review (--kind plan)")
+    r.add_argument("--source", action="append", default=[], metavar="FILE",
+                   help="a document the plan is checked against, such as a PRD or a spec "
+                        "(--kind plan, repeatable)")
     r.add_argument("--author-family", required=True, choices=FAMILIES,
                    help="family of the model that wrote the code or the plan; its reviewers are skipped")
     r.add_argument("--review-route",
@@ -317,6 +375,8 @@ def add_review_parser(sub, duration_arg, default_timeout_s):
                    help="print the reviewers that would run and the ones left out, launch nothing")
     r.add_argument("--confirmed", action="store_true",
                    help="the operator approved the reviewers shown in the table")
+    r.add_argument("--workstream", metavar="ID",
+                   help="take the operator's yes from the route this workstream approved, instead of --confirmed")
     r.add_argument("--allow-claude-review", action="store_true",
                    help="the operator said yes to the cheap reviewer for this review")
     r.add_argument("--cheap-review-grant", metavar="SCOPE",

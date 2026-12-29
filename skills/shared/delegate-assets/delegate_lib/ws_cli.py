@@ -261,9 +261,9 @@ def load_workstream(slug, home, ws_id, with_pr=False):
     return events, skipped, definition, items, states
 
 
-def current_loose_ends(events):
+def current_loose_ends(events, ws_id):
     """The open loose ends of the repository this command runs in."""
-    return loose_ends(events, repo_identity(os.getcwd()))
+    return loose_ends(events, repo_identity(os.getcwd()), ws_id)
 
 
 def next_payload(target, loaded, states, refresh=False):
@@ -276,7 +276,7 @@ def next_payload(target, loaded, states, refresh=False):
     slug, ws_id, _ = target
     events, skipped, definition, items = loaded
     ctx = {"ws_id": ws_id, "events": events, "inbox": read_inbox(slug, ws_id),
-           "loose_ends": current_loose_ends(events), "scope": None}
+           "loose_ends": current_loose_ends(events, ws_id), "scope": None}
     batch = open_batch(events)
     if batch is not None:
         ctx["scope"] = [item.get("id") for item in members(batch, items)]
@@ -343,7 +343,7 @@ def cmd_triage(a, slug, ws_id, home):
                     for item in items
                     if item.get("type") == "inbox" and item.get("id")}
     triaged = triaged_ids(events)
-    loose_keys = {entry["key"] for entry in current_loose_ends(events)}
+    loose_keys = {entry["key"] for entry in current_loose_ends(events, ws_id)}
     ids = _triage_ids(a.ids, messages, inbox_states, triaged, loose_keys)
     write_event(home, ws_id, "triaged",
                 {"ids": ids, "to": _triage_destination(a, items)}, write_status_file)
@@ -475,7 +475,7 @@ def _close(slug, ws_id, home):
     open_items = [item.get("id") for item in items
                   if (states.get(item.get("id")) or {}).get("state") not in CLOSED_STATES]
     untriaged = untriaged_messages(read_inbox(slug, ws_id), events)
-    loose = current_loose_ends(events)
+    loose = current_loose_ends(events, ws_id)
     if open_items or untriaged or loose:
         if open_items:
             print("open items: " + ", ".join(open_items))
@@ -556,7 +556,7 @@ def cmd_status(a):
         "skipped_events": skipped,
         "unpushed": unpushed_count(home, ws_id),
         "untriaged_messages": [str(message["id"]) for message in untriaged],
-        "loose_ends": current_loose_ends(events),
+        "loose_ends": current_loose_ends(events, ws_id),
     })
     batch = batch_value((slug, ws_id, home), (events, skipped), items, refresh=True)
     if batch:

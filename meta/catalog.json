@@ -120,7 +120,7 @@
   {
     "id": "/atomic-skills:review-plan",
     "icon": "🔍",
-    "oneLiner": "Adversarial plan review with local/ground-truth/delegate/both modes",
+    "oneLiner": "Adversarial plan review by another model family, plus a ground-truth mode",
     "facets": [
       "review",
       "planning",
@@ -128,24 +128,23 @@
       "cross-model",
       "ground-truth"
     ],
-    "summary": "Adversarially review an implementation plan before it runs — locally (fast, cheap), through the delegate runner by a reviewer of another model family, or both (default: local first, then the delegated review of the cleaned plan) — hunting for gaps, missing edge cases, and optimistic assumptions, and approving only on cited evidence. Optionally cross-references the plan against its source PRD/spec.",
+    "summary": "Adversarially review an implementation plan before it runs, through the delegate runner, by a reviewer of another model family — hunting for gaps, missing edge cases, and optimistic assumptions, and approving only on cited evidence. Optionally checks the plan against its source PRD/spec. The ground-truth mode checks its premises against the code.",
     "pros": [
       "You finished writing a plan and want a structural review",
-      "Significant plan about to enter execution (both mode recommended)",
-      "Cross-model bug hunt against self-preference bias (delegate or both)",
+      "Significant plan about to enter execution",
+      "Cross-model bug hunt against self-preference bias",
       "Plan was derived from a PRD/spec and you want coverage verification"
     ],
     "cons": [
       "Plan is still brainstorming (not structured yet)",
       "Trivial plan (skip review entirely)",
-      "No delegate reviewer of another family can run (use --mode=local)",
+      "No delegate reviewer of another family can run (`--mode=ground-truth` needs none)",
       "Post-ship residual / intent-vs-delivered system audit (use audit-delivery — hard on phase-done)"
     ],
     "examples": [
       "/atomic-skills:review-plan docs/plans/migration.md",
-      "/atomic-skills:review-plan docs/plans/migration.md --mode=local",
-      "/atomic-skills:review-plan docs/plans/migration.md --mode=ground-truth",
-      "/atomic-skills:review-plan docs/plans/migration.md --mode=both"
+      "/atomic-skills:review-plan docs/plans/migration.md --cross-ref=docs/prd.md --reviewers=2",
+      "/atomic-skills:review-plan docs/plans/migration.md --mode=ground-truth"
     ],
     "fields": [
       {
@@ -158,7 +157,7 @@
         "name": "--mode",
         "kind": "option",
         "required": false,
-        "description": "Force a review mode (local, ground-truth/gt, delegate, both, or the v2.x alias internal). Skips the Step 0a picker. ground-truth is specialized plan↔code Flow E (required before implement)."
+        "description": "ground-truth (alias gt) runs the plan↔code Flow E, required before implement, instead of the delegated review."
       },
       {
         "name": "--reviewers",
@@ -173,10 +172,16 @@
         "description": "Delegate review route to use instead of the configured one (comma-separated profiles)."
       },
       {
+        "name": "--workstream",
+        "kind": "option",
+        "required": false,
+        "description": "Take the yes to the reviewers from the route this workstream approved."
+      },
+      {
         "name": "--no-cross-ref",
         "kind": "flag",
         "required": false,
-        "description": "Skip the Step 0b cross-ref picker; force internal-only."
+        "description": "Skip the cross-ref question; review the plan without source artifacts."
       },
       {
         "name": "--cross-ref",
@@ -196,7 +201,7 @@
       "python3"
     ],
     "outputs": [
-      ".atomic-skills/reviews/YYYY-MM-DD-HHMM-<slug>.md (delegate/both modes)"
+      ".atomic-skills/reviews/YYYY-MM-DD-HHMM-<slug>.md (delegated review)"
     ],
     "refs": [
       "/atomic-skills:review-code",
@@ -207,32 +212,31 @@
   {
     "id": "/atomic-skills:review-code",
     "icon": "🔬",
-    "oneLiner": "Adversarial code review with local/delegate/both mode picker",
+    "oneLiner": "Adversarial code review by another model family",
     "facets": [
       "review",
       "code",
       "adversarial",
       "cross-model"
     ],
-    "summary": "Adversarially review code changes — a git ref (branch, commit, range), a scope keyword (wip = uncommitted work, branch = merge-base..HEAD, all = both), or no argument for an interactive scope picker — in clean context, with every finding tied to a file:line and no approval without evidence. Mode picker: local (fast, cheap), delegate (a reviewer of another model family, picked by the delegate runner's review route), or both (default: local first, then the delegated review of the byte-identical captured diff).",
+    "summary": "Adversarially review code changes — a git ref (branch, commit, range), a scope keyword (wip = uncommitted work, branch = merge-base..HEAD, all = both), or no argument for an interactive scope picker — with reviewers of other model families picked by the delegate runner's review route. The findings are verified against the code, confirmed majors go into one fix card with one follow-up review, and the rest is recorded.",
     "pros": [
       "You finished a coherent code change",
       "You just implemented something and it is still uncommitted (wip scope)",
-      "Significant change about to merge (both mode recommended)",
-      "Critical path (auth, payments, data integrity) — both mode",
-      "Cheap pre-merge sanity check (local mode)"
+      "Significant change about to merge",
+      "Critical path (auth, payments, data integrity) — add --reviewers=2"
     ],
     "cons": [
       "Nothing to review (clean tree, no commits ahead of base)",
       "Trivial change already heavily reviewed",
-      "No delegate reviewer of another family can run (use --mode=local)",
+      "No delegate reviewer of another family can run",
       "You need intent-vs-delivered / half-migration proof (use audit-delivery — hard on phase-done; not a substitute for deliveryAuditGate)"
     ],
     "examples": [
       "/atomic-skills:review-code",
-      "/atomic-skills:review-code wip --mode=local",
-      "/atomic-skills:review-code feat/new-feature --mode=local",
-      "/atomic-skills:review-code main..HEAD --mode=both"
+      "/atomic-skills:review-code wip",
+      "/atomic-skills:review-code main..HEAD --reviewers=2",
+      "/atomic-skills:review-code branch --workstream=SHOP"
     ],
     "fields": [
       {
@@ -240,12 +244,6 @@
         "kind": "positional",
         "required": false,
         "description": "Git ref (branch, commit, a..b / a...b) or scope keyword: wip (uncommitted), branch (merge-base..HEAD), all (both). Empty → interactive scope picker."
-      },
-      {
-        "name": "--mode",
-        "kind": "option",
-        "required": false,
-        "description": "Force a review mode (local, delegate, both). Skips the Step 0 picker."
       },
       {
         "name": "--reviewers",
@@ -260,10 +258,16 @@
         "description": "Delegate review route to use instead of the configured one (comma-separated profiles)."
       },
       {
+        "name": "--workstream",
+        "kind": "option",
+        "required": false,
+        "description": "Take the yes to the reviewers from the route this workstream approved."
+      },
+      {
         "name": "--allow-dirty",
         "kind": "flag",
         "required": false,
-        "description": "Include working-tree changes in the captured diff; suppresses the dirty-tree abort."
+        "description": "Include working-tree changes in the review of the ref that is checked out; refused for any other ref."
       }
     ],
     "deps": [
@@ -271,7 +275,7 @@
       "python3"
     ],
     "outputs": [
-      ".atomic-skills/reviews/YYYY-MM-DD-HHMM-<slug>.md (delegate/both modes)"
+      ".atomic-skills/reviews/YYYY-MM-DD-HHMM-<slug>.md"
     ],
     "refs": [
       "/atomic-skills:review-plan",
@@ -725,12 +729,6 @@
         "kind": "flag",
         "required": false,
         "description": "Force read-only even if mode would fix."
-      },
-      {
-        "name": "--cross",
-        "kind": "option",
-        "required": false,
-        "description": "Optional cross-model residual/critic/reaudit (off|residual|critic|reaudit). Default off. External brief = Spec Package / ledger claims only + anti-success-framing — never seal intent out of Spec Package."
       },
       {
         "name": "--out",

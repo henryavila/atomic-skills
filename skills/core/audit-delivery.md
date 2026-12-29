@@ -5,7 +5,7 @@ Audit whether **product intent was actually delivered end-to-end** — not wheth
 **Parse {{ARG_VAR}} into mode / axes / out / depth / flags BEFORE any Intent Package file read or report write.**
 
 Accepted shape (must match catalog args):
-`[intent-source] [--mode=audit|audit-and-fix|reaudit] [--axes=…] [--depth=light|full] [--max-fix-rounds=N] [--no-fix] [--cross=off|residual|critic|reaudit] [--out=path]`
+`[intent-source] [--mode=audit|audit-and-fix|reaudit] [--axes=…] [--depth=light|full] [--max-fix-rounds=N] [--no-fix] [--out=path]`
 
 | Token | Default | Meaning |
 |-------|---------|---------|
@@ -15,7 +15,6 @@ Accepted shape (must match catalog args):
 | **`--depth`** | `full` | `full`: product+residual agents. `light`: matrix + residual protocol (parent greps OK) — still forbids CLOSED on CRITICAL / residual opt-out / load-bearing NO |
 | **`--max-fix-rounds`** | `2` | Max fix→reaudit loops in `audit-and-fix` |
 | **`--no-fix`** | off | Force read-only even if mode says fix |
-| **`--cross`** | `off` | Optional cross-model: `off` \| `residual` \| `critic` \| `reaudit` (default **off**) |
 | **`--out`** | `.atomic-skills/reviews/audit-delivery-<slug>-<YYYYMMDD>.md` | Report path |
 
 Record parsed values in-session. Do **not** open intent sources, spawn auditors, or {{WRITE_TOOL}} the report until parse completes.
@@ -178,17 +177,6 @@ Partition disjoint WPs (parallel-dispatch discipline — do not re-implement par
 ## Phase 5 — Reaudit
 
 After any fix round: prefer `audit-delivery --mode=reaudit --out=<report>`. {{READ_TOOL}} `{{ASSETS_PATH}}/reaudit-entry.md` — **dual reaudit**: (A) per-finding ledger retest (B) **residual-blind** without claimed-fix narratives; union residual; **plateau** on open CRITICAL+HIGH. Operator re-reads CRITICAL claimed fixed (G1). Plateau → STOP and escalate; do not churn past `--max-fix-rounds`.
-
-## Optional cross-model (`--cross`, default off)
-
-| Value | Behavior |
-|-------|----------|
-| **`off`** (default) | No external model legs |
-| **`residual`** | Extra residual leg via host external model |
-| **`critic`** | Fresh critic merge via external model |
-| **`reaudit`** | Dual reaudit pass(es) via external model |
-
-External brief = **Spec Package / ledger claims only** + anti-success-framing (same strip as `spec-package.md`). Do **not** seal intent out of Spec Package. Never replaces residual protocol or verdict gate.
 
 ## Phase 6 — Closing
 

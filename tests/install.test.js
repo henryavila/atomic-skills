@@ -483,18 +483,18 @@ describe('installSkills', () => {
       'delegate_lib/review_walk.py must be installed',
     );
     // review-code and review-plan reach their reviewers through the delegate.
-    for (const card of ['review-code-card.md', 'review-plan-card.md', 'anti-framing-directive.txt']) {
+    for (const card of ['review-code-card.md', 'review-plan-card.md']) {
       assert.ok(files.includes(card), `must include review asset ${card}`);
     }
     for (const gone of ['providers', 'envelope-orchestration.md', 'review-mode-ux.md',
-      'host-default-external.md', 'invocation-canonical.txt', 'preflight-checks.txt']) {
+      'host-default-external.md', 'invocation-canonical.txt', 'preflight-checks.txt',
+      'briefing-template.txt', 'anti-framing-directive.txt']) {
       assert.equal(files.includes(gone), false, `${gone} (removed review envelope) must not be installed`);
     }
     for (const helper of [
       'worktree-isolation.md',
       'debug-techniques.md',
       'diff-capture.md',
-      'briefing-template.txt',
     ]) {
       assert.ok(files.includes(helper), `must include runtime helper ${helper}`);
     }

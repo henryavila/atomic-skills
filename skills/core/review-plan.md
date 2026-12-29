@@ -1,44 +1,30 @@
-Perform an adversarial analysis of the plan {{ARG_VAR}} looking for
-internal errors, gaps, and inconsistencies. Step 0 picks a mode: `local`
-(self-loop checklist), `ground-truth` (plan↔code premises + silent-code
-impacts), `delegate` (reviewers of other model families, chosen by the review
-route of the `delegate` skill's runner), or `both` (local, then delegate). The
-delegated review is the same mechanism a `delegate` pipeline uses: family rule,
-quota, cooling and the severity rubric come from `delegate.py review`, never
-from this skill. All modes may cross-reference source artifacts (PRD, specs,
-designs) except `ground-truth`, which is code-tree scoped (cross-ref N/A).
+Perform an adversarial review of the plan {{ARG_VAR}} looking for
+internal errors, gaps, and inconsistencies. There are two modes: the delegated
+review (default), where reviewers of other model families, chosen by the review
+route of the `delegate` skill's runner, read the plan, its source artifacts and
+its initiatives; and `ground-truth` (plan↔code premises + silent-code impacts),
+which is code-tree scoped. Family rule, quota, cooling and the severity rubric
+come from `delegate.py review`, never from this skill.
 
 ## Iron Law
 
 NO APPROVAL WITHOUT EVIDENCE.
-- Local mode: every checklist item marked "ok" MUST cite plan line numbers. When cross-ref is active: line numbers from BOTH plan AND artifact. When initiative-depth is active: line numbers from BOTH plan AND initiative file(s).
-- Delegated mode: every finding is a rubric line with `file:line` and its answers; the runner computes the severity. A finding the runner left `unclassified` is verified by hand before it counts.
+- Every finding of a delegated review is a rubric line with `file:line` and its answers; the runner computes the severity. In `ground-truth` no runner runs: you classify by `ground-truth-review.md`, with the plan line and the code evidence. A finding the runner left `unclassified` is verified by hand before it counts.
+- A finding counts as real only after you opened the cited plan line, and the line of the source or initiative it names.
 
 NO INTENT IN THE DELEGATED REVIEW.
-The delegated reviewer receives the runner's review card, the plan file and
+The reviewer receives the runner's review card, the plan, its source artifacts and
 the rubric ONLY. Intent narrative poisons the reviewer by up to -93pp
-detection rate ([arXiv 2603.18740](https://arxiv.org/abs/2603.18740)).
-When a local leg preceded it (`both`), never add local findings, fix
-descriptions, iteration counts, or any narrative implying a prior review: the
-reviewer receives the CLEANED plan ONLY.
+detection rate ([arXiv 2603.18740](https://arxiv.org/abs/2603.18740)): no notes,
+no steelman, no findings of your own.
 
 ## Mindset
 
-{{READ_TOOL}} the plan as if the author were wrong. Your role is to find
-where the plan fails, not to confirm that it's good.
-
-CRITICAL: Do Not Trust the Plan.
-If you finish the analysis without finding ANY problems, it's more likely
-that you missed something than the plan being perfect. In that case,
-re-read the checklist and force a second, more aggressive pass.
-
-When the active mode is `cross-ref`, the artifacts are the source of
-truth — the plan is the interpretation, and interpretations frequently
-lose details, oversimplify, or add things nobody asked for.
-
-In the delegated review the reviewer is never of the plan author's family
-(self-preference bias: [arXiv 2410.21819](https://arxiv.org/abs/2410.21819)).
-Do NOT defend the plan — facilitate the critique.
+Do NOT defend the plan — facilitate the critique. The reviewer is never of the
+plan author's family (self-preference bias:
+[arXiv 2410.21819](https://arxiv.org/abs/2410.21819)). When source artifacts are
+attached they are the source of truth — the plan is the interpretation, and
+interpretations lose details, oversimplify, or add things nobody asked for.
 
 ## Argument contract
 
@@ -49,54 +35,38 @@ becomes `plan_path`:
 
 | Flag | Effect |
 |---|---|
-| `--mode=local\|ground-truth\|delegate\|both` | Skip Step 0a; force mode (`both` = local, then delegate). |
-| `--mode=internal` | Alias for `--mode=local` (compat with v2.x). |
-| `--mode=gt` | Alias for `--mode=ground-truth` (plan↔code ground-truth only). |
-| `--reviewers=N` | Delegated review by N reviewers of different families (default 1). |
-| `--review-route=<profiles>` | Delegated review with this review route instead of the configured one. |
-| `--no-cross-ref` | Skip Step 0b; force internal-only. Valid when mode has a local leg or is local-only. Implied for `ground-truth`. |
-| `--cross-ref=path1,path2,...` | Skip Step 0b; use listed artifacts. Same validity as `--no-cross-ref`. |
+| `--mode=ground-truth` | Plan↔code ground-truth only (Flow E). `--mode=gt` is its alias. |
+| `--mode=delegate` | Accepted, no effect: it is the default. |
+| `--reviewers=N` | Review by N reviewers of different families (default 1). |
+| `--review-route=<profiles>` | Use this review route instead of the configured one. |
+| `--workstream=<id>` | The operator's yes is the route this workstream approved. |
+| `--no-cross-ref` | Skip Step 1; review the plan without source artifacts. Implied for `ground-truth`. |
+| `--cross-ref=path1,path2,...` | Skip the Step 1 question; attach these artifacts. |
 | `--artifacts=path1,path2,...` | Alias for `--cross-ref=` (compat with v2.x). |
-| `--no-initiatives` | Skip Step 0c; plan structure only without task-level depth. |
+| `--no-initiatives` | Skip Step 2; plan structure only without task-level depth. |
+
+`--mode=local`, `--mode=both` (and `internal`, `codex`, `grok`, `claude`, `agy`, `both-*`, `external-both`) are refused, never mapped: say "review-plan only delegates now; drop `--mode` (add `--reviewers 2` for two families), or use `--mode=ground-truth`" and stop.
 
 `plan_path` is the remaining non-flag token. Strip trailing whitespace. Do
-NOT pass unparsed {{ARG_VAR}} to {{READ_TOOL}} (avoids "docs/plan.md --mode=local").
+NOT pass unparsed {{ARG_VAR}} to {{READ_TOOL}} (avoids "docs/plan.md --mode=gt").
 
 ### Target resolution (plan_path → a real plan file)
 
-Before Step 0b, resolve `plan_path` (a file path | a plan **slug** | empty =
-the active plan) into a real `plan.md` via the 4-step ladder (readable file →
-slug → active plan → abort) in {{READ_TOOL}}
+Resolve `plan_path` (a file path | a plan **slug** | empty = the active plan)
+into a real `plan.md` via the 4-step ladder (readable file → slug → active plan →
+abort) in {{READ_TOOL}}
 `skills/shared/review-plan-assets/review-plan-target-resolution.md`.
 Do NOT re-implement plan discovery here.
 
-**Non-interactive abort.** If neither a TTY nor an explicit `--mode=` flag
-is available (hook or `parallel-dispatch`), abort with: "review-plan invoked without TTY and without `--mode=`;
-pass `--mode=local|ground-truth|delegate|both`
-explicitly." Do NOT invoke {{ASK_USER_QUESTION_TOOL}} in background.
-Workflows that loop over plans MUST pass an
-explicit mode (`--mode=local` / `--mode=ground-truth` / `--mode=delegate`) to skip the prompt.
+**Without a TTY** (hook or `parallel-dispatch`) do NOT invoke
+{{ASK_USER_QUESTION_TOOL}}: a delegated review then needs `--workstream` for the
+yes and `--cross-ref=` or `--no-cross-ref` for the sources; when one is missing,
+name it and abort. `--mode=ground-truth` asks nothing.
 
-## Step 0a — Pick review mode
+**When `mode == ground-truth`:** skip Step 1, run Step 2 (initiatives help
+premises), then go to **Flow E**.
 
-Skip the picker if `--mode=` was supplied. Normalize aliases first:
-`--mode=internal` → `local`; `--mode=gt` → `ground-truth`. The removed modes
-`codex`, `grok`, `claude`, `agy`, `both-*` and `external-both` are refused: say
-"the review envelope was replaced by the delegate; use `--mode=delegate` (add
-`--reviewers 2` for two families)" and stop.
-
-Otherwise ask with {{ASK_USER_QUESTION_TOOL}}: **Both** (default), **Delegate**,
-**Local**. The picker does **not** list `ground-truth` (it is a specialized
-non-interactive type — pass `--mode=ground-truth` explicitly).
-
-**When `mode == ground-truth`:** force `cross_ref = none` (skip Step 0b
-prompts), still run Step 0c (initiatives help premises). Go to **Flow E**. Do
-not run Flow A–C.
-
-## Step 0b — Detect and confirm cross-ref scope
-
-Cross-reference selection is orthogonal to the mode picker. It runs for
-every mode; the selected artifacts feed into the appropriate sub-flow.
+## Step 1 — Source artifacts (cross-ref)
 
 1. {{READ_TOOL}} the plan file at `plan_path`. Parse its frontmatter and
    **auto-seed `detected_artifacts` from provenance, BEFORE the prose scan**:
@@ -117,30 +87,17 @@ every mode; the selected artifacts feed into the appropriate sub-flow.
 
    Rationale: cross-ref mode's Iron Law requires line-number evidence from each cited artifact. URLs cannot be opened by {{READ_TOOL}} and have no stable line numbers.
 
-3. **Non-interactive short-circuit:**
-   - If `--no-cross-ref` was supplied: set `cross_ref = none`. Proceed.
-   - If `--cross-ref=...` or `--artifacts=...` was supplied: set `cross_ref = explicit` with the listed paths. Proceed.
+3. **Short-circuit:** `--no-cross-ref` → no source. `--cross-ref=...` or
+   `--artifacts=...` → exactly the listed paths. Otherwise ask with
+   {{ASK_USER_QUESTION_TOOL}} "Should this review cross-reference external
+   artifacts?": **Plan only**; **Detected artifacts** (ONLY when step 2 found ≥1
+   local artifact; show the list, the user can add or remove paths); **Another
+   list** (the user gives the paths).
+4. Every chosen artifact goes to the runner as one `--source <path>`. The
+   reviewer checks coverage, acceptance criteria, phase gates, dependencies,
+   schema/API and UX against it.
 
-4. If no short-circuit applied, use {{ASK_USER_QUESTION_TOOL}}:
-
-   **Question:** "Should this review cross-reference external artifacts?"
-
-   **Options:**
-   - **Internal only** — adversarial review of internal consistency. Cheap, fast. Use when the plan was written from scratch or you have no source artifacts to cross-check.
-   - **Cross-reference with detected artifacts** (ONLY show this option when step 2 found ≥1 local artifact) — applies the review PLUS coverage check against `<detected list>`. Activates the HARD-GATE: plan corrected, artifacts never edited.
-   - **Cross-reference with custom artifact list** — user provides paths manually. Same checks as detected-artifacts.
-
-5. On `cross_ref ∈ {detected, explicit, custom}` AND no `--cross-ref=` was passed: list the artifacts for final confirmation. The user can add or remove paths. After confirmation, {{READ_TOOL}} each artifact and record:
-   - Full file path
-   - Type (PRD, epic, spec, architecture, UX, other)
-   - Number of requirements/stories/FRs identified
-
-6. **Mode interaction:**
-   - Local leg (`local` / `both`): artifacts feed the self-loop checklist (steps 8–13).
-   - Delegate only: cross-ref is informational; the delegated review does NOT receive the artifacts.
-   - `both`: artifacts feed local first; the CLEANED plan still references the same paths for the delegated leg.
-
-## Cross-ref HARD-GATE (only when cross_ref != none)
+## Cross-ref HARD-GATE (only when a source is attached)
 
 <HARD-GATE>
 This skill corrects the PLAN, NEVER the source artifacts.
@@ -148,14 +105,13 @@ If you find an error in the artifact: record it as "artifact divergence"
 and ask the user how to resolve it. DO NOT edit artifacts.
 </HARD-GATE>
 
-## Step 0c — Auto-discover initiative files
+## Step 2 — Auto-discover initiative files
 
 Skip this step entirely if `--no-initiatives` was supplied. Otherwise
-{{READ_TOOL}} `skills/shared/review-plan-assets/plan-initiative-depth.md` § *Step 0c*
-and follow it to build `initiative_map` (`phaseId → { path, slug, title, tasks[],
-exitGates[], scope? }`) from the plan's `phases:`. When `initiative_map` is
-non-empty, the **Initiative HARD-GATE** below and the **initiative-depth checks
-(14-20)** activate.
+{{READ_TOOL}} `skills/shared/review-plan-assets/plan-initiative-depth.md` §
+*Initiative discovery* and follow it to build `initiative_map` from the plan's
+`phases:`. When it is non-empty, the **Initiative HARD-GATE** below activates and
+the reviewer gets the initiatives in the composite file of Step 3.
 
 ## Initiative HARD-GATE (only when initiative_map is non-empty)
 
@@ -165,17 +121,78 @@ Initiative files are the source of truth for task-level detail.
 If a plan phase contradicts its initiative: fix the plan phase, not the
 initiative.
 If an initiative task has problems: record as finding with
-`initiative-file:line` and recommend the fix be applied via
-`project-status` skill (which owns initiative mutations).
+`initiative-file:line` and hand it to the user.
 DO NOT use {{REPLACE_TOOL}} on initiative files.
 </HARD-GATE>
 
----
+## Step 3 — Delegated review
 
-## Flow per mode
+The runner is `python3 {{ASSETS_PATH}}/delegate.py`. Its rules (family, quota,
+cheap reviewer, the operator's yes) are the `delegate` skill's; do not restate
+or bend them here.
 
-Resolve route first (Step 0a). Then Step 0b → cross-ref (skipped for
-`ground-truth`). Step 0c → initiatives. Then branch:
+1. **Author family.** `AUTHOR_FAMILY` is the family of the model that wrote the
+   plan — yours when you wrote it (`anthropic` for Claude, `openai` for Codex,
+   `gemini` for Gemini). The runner skips its reviewers.
+2. **Artifact.** `plan_path`. It must have at least 10 lines; the runner refuses
+   otherwise. When `initiative_map` is non-empty, write a composite file at
+   `mktemp "$TMPDIR/review-plan.XXXXXX"` (plain `mktemp` when `TMPDIR` is unset)
+   and use it instead: the full plan first, so its line numbers are the plan
+   file's, then one block per phase, ordered by phaseId:
+   ```
+   ---INITIATIVE <phaseId>: <slug> (file: <path from the repository root>)---
+   <the YAML frontmatter of the initiative file, word for word>
+   ---END INITIATIVE <phaseId>---
+   ```
+   The frontmatter holds what the reviewer checks (tasks, exit gates, scope,
+   `subPhaseCount`); do not shorten it. Delete the file when the review ends.
+3. **Reviewers and the yes.** Run the command below with `--show-route` in place
+   of `--confirmed` (inside a workstream, `--workstream <id> --show-route`): it launches nothing and prints the reviewers that would run
+   (profile, family, model, usable now) and the ones left out (author family,
+   cooling, not offered).
+   - **Inside a workstream** (`--workstream <id>`): the operator already said yes
+     to the route with `workstream approve`. Ask nothing. When `approval.covered`
+     is false, show `approval.reason` and stop.
+   - **Outside one:** show them as one table and ask {{ASK_USER_QUESTION_TOOL}}
+     `approve / edit / cancel`. Never run without an explicit yes in this
+     conversation. A cheap reviewer (`claude-review`, `claude-haiku-review`)
+     needs its own yes (`--allow-claude-review` or `--cheap-review-grant <scope>`).
+4. **Run.**
+   ```bash
+   python3 {{ASSETS_PATH}}/delegate.py review --kind plan --id <short-id> --cwd "$(git rev-parse --show-toplevel)" \
+     --artifact <plan_path or the composite file> [--source <artifact>]... --author-family "$AUTHOR_FAMILY" \
+     [--reviewers N] [--review-route <profiles>] (--workstream <id> | --confirmed)
+   ```
+   It prints one JSON object, also appended to the delegate audit log.
+5. **Read the outcome.**
+   - exit 0, `outcome: reviewed` → `review_file` holds every reviewer's findings
+     merged (a repeated `file:line` once) and `counts` the computed severities.
+     `error` is set when fewer than N reviewers could run: say so.
+   - exit 1, `review_pending` → every reviewer is out of quota: report `error`
+     and stop; the user re-runs later. `no_reviewer` → report `error` and stop.
+     Never fall back to a reviewer of `AUTHOR_FAMILY`.
+   - exit 2 → the runner refused the input or a reviewer before launching:
+     report its message word for word.
+
+## Step 4 — Triage, then edit the plan once
+
+1. **Triage.** For each line `F<nn> | file:line | … | <what> | <proof>` of
+   `review_file`, majors first: {{READ_TOOL}} the plan line (and the source or
+   initiative line it names) and classify it as real, false positive (with the
+   reason) or already handled.
+2. **Accept.** Show the real findings as one table, each with the change you
+   propose, and ask the user which ones to apply.
+3. **Edit once.** The plan is a document, so you edit it yourself, one time, with
+   the accepted findings and nothing else. Sources and initiative files are never
+   edited (the HARD-GATEs above). A divergence the user keeps on purpose becomes
+   an "alignment note" in the plan.
+4. **No second review of the edit.** {{READ_TOOL}} the edited sections once to
+   check that they say what was accepted. What was not accepted is recorded.
+5. **Persist.** `mkdir -p .atomic-skills/reviews/` and save
+   `.atomic-skills/reviews/<YYYY-MM-DD-HHMM>-<plan-slug>.md` with the JSON result
+   (reviewers, counts, skipped), the findings, the triage and the gate block below.
+
+Then go to **Closing**.
 
 ### Flow E — ground-truth only (`mode == ground-truth` | `gt`)
 
@@ -185,7 +202,7 @@ plan↔code Directions A+B only. Full procedure:
 
 1. {{READ_TOOL}} the plan; when `initiative_map` non-empty, {{READ_TOOL}} each
    initiative (task descriptions / paths are the premise source).
-2. Run **items 21–22 only** (do **not** run items 1–20, cross-ref, or the delegated review).
+2. Run **items 21–22** (below) only: no cross-ref, no delegated review.
 3. Apply plan fixes for critical/significant phantom premises and undisposed
    direct impacts (never edit initiative files — Initiative HARD-GATE).
 4. **Persist** (required — the receipt this mode's detector checks):
@@ -205,70 +222,9 @@ plan↔code Directions A+B only. Full procedure:
    `current fp=` on failure — use it to stamp `fp=`. Empty/no-product-code repo
    still requires `complete-empty-repo` (silence is not a pass).
 6. Closing summary: **Mode:** `ground-truth`; include Ground-truth counts + fp;
-   **Provider:** `local` (host-side only). END.
+   **Reviewers:** `host` (this mode runs no reviewer). END.
 
-### Flow A — local only (`mode == local`, or same-family remap → `provider: local`)
-
-Run **Self-loop checklist** (below). Ground-truth (21–22) is **not** part of
-Flow A — use Flow E (`--mode=ground-truth`) so the receipt is attributable.
-After a clean local pass, if `find-plans-missing-ground-truth.js` is non-zero,
-announce: "Ground-truth receipt missing — run
-`atomic-skills:review-plan --mode=ground-truth <plan>`."
-END.
-
-### Flow B — delegate (`mode == delegate`)
-
-Run **Delegated review** (below) on the plan, then triage its findings. END.
-
-### Flow C — both (`mode == both`)
-
-1. **LOCAL PHASE** — Self-loop checklist; apply fixes inline. Audit trail goes
-   into the persisted review file, NOT the delegated review.
-2. **DELEGATED PHASE** — Delegated review on the CLEANED plan. Persist the local
-   fix log AND the delegated findings under `.atomic-skills/reviews/`.
-
-END.
-
----
-
-## Self-loop checklist (modes: local, both)
-
-Always run the 7 internal checks. For each item, cite line numbers from
-the plan that prove the verification. If you cannot cite line numbers,
-the item was NOT verified.
-
-1. **Contradictions:** does one task say X while another says Y?
-2. **Broken dependencies:** does a task reference a file/model that no task creates?
-3. **Ordering:** does any task depend on something not yet done?
-4. **Ambiguity:** is any task too vague to implement without guessing?
-5. **Schema:** are migrations within the plan consistent with each other?
-6. **File lists:** do listed files/commands/scripts actually exist? Run {{GLOB_TOOL}} or {{GREP_TOOL}} to confirm — do NOT trust the name. If the plan says "run X", verify X exists. For files that a prior task in the plan creates, verify the creation task exists and comes first.
-7. **Test coverage:** tasks with new code but no mention of tests?
-
-When `cross_ref != none`, ADDITIONALLY run the 6 cross-reference checks.
-For each, cite line numbers from BOTH the plan AND the corresponding
-artifact. If you cannot cite line numbers from both, the item was NOT
-verified.
-
-8. **Coverage:** does every FR, NFR, and Story from the artifacts have a task in the plan?
-9. **Acceptance criteria:** are tasks oversummarized vs the epics' ACs?
-10. **Phase gates:** does each gate criterion from the PRD have a concrete step in the plan?
-11. **Dependencies:** does the plan's phase graph match the epics' graph?
-12. **Schema/API:** do migrations and endpoints match the architecture doc?
-13. **UX:** do components, states, tokens, and responsive match the UX spec?
-
-
-When `initiative_map` is non-empty, ADDITIONALLY run the **7 initiative-depth
-checks (items 14-20)** — they live in
-`skills/shared/review-plan-assets/plan-initiative-depth.md` § *Initiative-depth
-checks*. {{READ_TOOL}} that section and run each, citing line numbers from BOTH
-the plan file AND the relevant initiative file(s) (`plan.md:L42 ↔ init-f0.md:L18`).
-If a finding is initiative-only, cite the initiative `file:line` but reference the
-phase in the plan.
-
-### Ground-truth items (21–22) — Flow E only (`--mode=ground-truth`)
-
-Not part of the local self-loop. Run only under **Flow E**. Checklist body:
+#### Ground-truth items (21–22) — `--mode=ground-truth` only
 
 21. **Direction A — plan premises vs code:** extract existence premises (paths,
     modules, APIs, "existing X", commands); GLOB/GREP/READ each. Phantom or
@@ -281,112 +237,25 @@ Not part of the local self-loop. Run only under **Flow E**. Checklist body:
 Full procedure + empty-repo rules + section template:
 {{READ_TOOL}} `skills/shared/review-plan-assets/ground-truth-review.md`.
 
-### Iteration (Flow A / local leg of both — items 1–20 only)
-
-**ITERATION 1.** {{READ_TOOL}} the entire plan. When `initiative_map` is
-non-empty, also {{READ_TOOL}} each discovered initiative file. Apply EACH
-applicable checklist item: items 1–7 to the plan; items 8–13 when
-cross-ref is active; items 14–20 when initiative_map is non-empty.
-**Do not** run 21–22 here — that is Flow E. For each item, record: status
-(ok / problem), line numbers verified (plan + artifact when cross-ref, plan +
-initiative when initiative-depth). Fix errors found directly in the plan
-(never in initiative files — see Initiative HARD-GATE). When cross-ref and
-the divergence is intentional, document it as an "alignment note" in the plan.
-
-**VERIFICATION LOOP (max 3 iterations).**
-- {{READ_TOOL}} the CORRECTED plan from the beginning (NOT mental review — execute {{READ_TOOL}} on the file). Cite line numbers.
-- For initiative-depth items: re-read only the initiative files where
-  findings were recorded in the previous iteration (not all — avoid
-  token waste on clean initiatives).
-- Verify that the corrections did not introduce new problems; no checklist item was missed; when cross-ref: no requirement from the artifacts was missed; when initiative-depth: no gate-task gap or cross-phase contradiction was missed.
-- If new errors / gaps were found: fix and loop.
-- If the reread found nothing new: the loop ends.
-- If you reached 3 iterations and still find problems: STOP and escalate — the plan may have structural issues that require human decision.
-
----
-
-## Delegated review (modes: delegate, both)
-
-The runner is `python3 {{ASSETS_PATH}}/delegate.py`. Its rules (family, quota,
-cheap reviewer, the operator's yes) are the `delegate` skill's; do not restate
-or bend them here.
-
-1. **Author family.** `AUTHOR_FAMILY` is the family of the model that wrote the
-   plan — yours when you wrote it (`anthropic` for Claude, `openai` for Codex,
-   `gemini` for Gemini). Its reviewers are skipped by the runner.
-2. **Artifact.** `plan_path` (in `both`, the CLEANED plan). It must exist and
-   have at least 10 lines; the runner refuses otherwise. When `initiative_map` is
-   non-empty, write `/tmp/review-plan-<ts>.md` with the full plan, then
-   `\n\n---INITIATIVE DETAIL (context only)---\n\n`, then one compact block per
-   phase (ordered by phaseId):
-   ```
-   ---INITIATIVE <phaseId>: <slug> (file: <relative-path>)---
-   Tasks: <T-001 title> | <T-002 title> | ...
-   Exit gates: <G1 description (truncated to 80 chars)> | <G2 ...> | ...
-   Scope: <scope.paths[] joined with ", "> (or "not declared")
-   ---END INITIATIVE <phaseId>---
-   ```
-   and use that file as the artifact. The plan comes first, so its line numbers
-   are the plan file's; findings that cite an initiative block are context, not
-   evidence. Initiative-depth checks (items 14-20) stay in the local self-loop.
-3. **Reviewer table + yes.** Run the command of step 4 with `--show-route` in place
-   of `--confirmed`: it launches nothing and prints the reviewers that would run
-   (profile, family, model, usable now) and the ones left out (author family,
-   cooling, not offered). Show them as one table. Default is one reviewer;
-   `--reviewers=N` from the arguments asks for N families. Ask
-   {{ASK_USER_QUESTION_TOOL}} `approve / edit / cancel`. Never run without an
-   explicit yes in this conversation. A cheap reviewer (`claude-review`,
-   `claude-haiku-review`) needs its own yes (`--allow-claude-review` or
-   `--cheap-review-grant <scope>`).
-4. **Run.**
-   ```bash
-   python3 {{ASSETS_PATH}}/delegate.py review --kind plan --id <short-id> --cwd "$(git rev-parse --show-toplevel)" \
-     --artifact <plan_path or the composite file> --author-family "$AUTHOR_FAMILY" \
-     [--reviewers N] [--review-route <profiles>] --confirmed
-   ```
-   It prints one JSON object (also appended to the delegate audit log).
-5. **Read the outcome.**
-   - exit 0, `outcome: reviewed` → `review_file` holds every reviewer's findings
-     merged (a repeated `file:line` once) and `counts` the computed severities.
-     `error` is set when fewer than N reviewers could run: say so.
-   - exit 1, `review_pending` → every reviewer is out of quota: report `error`
-     and stop; the user re-runs later. `no_reviewer` → report `error` and stop.
-     Never fall back to a reviewer of `AUTHOR_FAMILY`.
-   - exit 2 → the runner refused the input or a reviewer before launching:
-     report its message word for word.
-6. **Triage.** Show 1 line first: `Reviewers: <R> | Counts: <C> | Saved at <path>`;
-   if no finding is major, end. Otherwise, for each line
-   `F<nn> | file:line | … | <what> | <proof>` of `review_file`: verify the plan
-   line with {{READ_TOOL}}, classify (real / false positive / already handled),
-   and apply the plan fix the user approves (never edit initiative or cross-ref
-   artifacts — the HARD-GATEs above hold).
-7. **Persist.** `mkdir -p .atomic-skills/reviews/` and save
-   `.atomic-skills/reviews/<YYYY-MM-DD-HHMM>-<plan-slug>.md` with the JSON result
-   (reviewers, counts, skipped), the findings and the triage.
-
-Then proceed to the "Closing" section below.
-
 ---
 
 ## Severity → Action
 
-- **Critical / blocker:** blocks implementation OR missing requirement / contradiction with artifact — MUST be fixed before proceeding
-- **Significant / major:** causes rework OR partial coverage / excessive simplification — fix now, not later
-- **Minor / nit:** annoying but doesn't break anything — fix if possible, record if not
+The severities of a delegated review are the runner's (`ground-truth` uses its own, in Flow E):
+
+- **major:** blocks the implementation, or a missing requirement — fixed in the plan before it runs, unless the user keeps it on purpose.
+- **medium**, **minor:** proposed in the same table; the user decides.
 
 ## Code-quality gates (audit lens)
 
-You are reviewing a plan written by `project-plan`, by hand, or by
-another agent. Beyond the existing checklist, audit the plan against
-`docs/kb/code-quality-gates.md`:
+After the reviewer answered, run these searches on the plan
+(`docs/kb/code-quality-gates.md`) and add what they find to the triage table:
 
 - **G1 read-before-claim** — does every plan claim about existing code have pasted source lines next to it? Inferences-from-name are MAJOR findings.
 - **G2 soft-language ban** — grep the plan for `should|probably|may|typically|usually|I think|it seems|in theory|tends to`. Each occurrence that is NOT marked `unverified:` is a finding. Cite line number.
 - **G6 reference-or-strike** — every assertion in the plan body or task descriptions must carry `verified_by:` or `unverified:`. Bare assertions are findings. Cite line number.
 
-In the delegated review: if you find G1/G2/G6 violations of your own, keep them
-out of the review input; after the reviewer answers, cross-check whether it
-found the same issues.
+Never put these results in the review input.
 
 ## Self-review against gates
 
@@ -397,42 +266,27 @@ code-quality gates` block:
 - G1 read-before-claim: ran grep against the plan looking for unsourced claims; found N (cited at lines …) / 0.
 - G2 soft-language: ran the ban-list grep; found M occurrences (cited at lines …) / 0.
 - G6 reference-or-strike: counted K total assertions in the plan body + tasks; J have `verified_by:`, L have `unverified:`, R bare (FINDINGS at lines …).
-- Initiative-depth: discovered N/M initiatives; gate-task alignment: X gates checked, Y covered, Z uncovered (FINDINGS …).
-- Ground-truth: N/A in local/delegated legs — use Flow E (`--mode=ground-truth`). When mode=ground-truth: Status=<…>; mode=ground-truth in Reviews line; detector exit 0.
+- Initiatives: discovered N/M, sent to the reviewer in the composite file / N/A.
+- Ground-truth: N/A in the delegated review — use Flow E (`--mode=ground-truth`). When mode=ground-truth: Status=<…>; mode=ground-truth in Reviews line; detector exit 0.
 ```
 
-If you found zero gate violations, treat that with suspicion —
-re-read the checklist and force a second, more aggressive pass before
-accepting.
-
-In any mode with a delegated leg, the self-review block goes into the
-review file under `.atomic-skills/reviews/<…>.md`. Silent
-skipping is forbidden.
+After a delegated review the block goes into the review file under
+`.atomic-skills/reviews/<…>.md`. `ground-truth` writes no review file: put the block
+in your reply. Silent skipping is forbidden.
 
 ## Red Flags
 
-- "This checklist item seems ok, I don't need to cite line numbers"
-- "The plan is clear, I don't need to verify dependencies"
-- "I've already read the entire plan mentally, I don't need to use {{READ_TOOL}} again"
-- "This error is minor, I can ignore it"
-- "I finished without finding anything — the plan is perfect"
-- "I'll skip the reread, my corrections are right"
-- "I'll edit the artifact to make it consistent with the plan" (cross-ref mode only)
-- "This artifact isn't relevant" (cross-ref mode only)
-- "I'll attach project memory to help the delegated reviewer"
-- "I'll write an intent steelman so the delegated reviewer understands better"
-- "I'll mention the local pass to the delegated reviewer" (both)
-- "I'll skip pre-flight, the CLI is installed"
-- "I'll skip briefing confirmation to go faster"
-- "I already validated the output mentally, no need for the checklist"
-- "Verdict is needs_changes but I'll approve anyway"
+- "This finding seems ok, I don't need to open the plan line"
+- "I'll edit the artifact to make it consistent with the plan" (HARD-GATE violation)
+- "I'll edit the initiative file to fix this task" (HARD-GATE violation)
+- "I'll leave that artifact out, it isn't relevant" (the user chose it: attach it)
+- "I'll attach project memory to help the reviewer"
+- "I'll write an intent steelman so the reviewer understands better"
+- "I'll shorten the initiative blocks, the reviewer gets the idea" (the task checks need the whole frontmatter)
+- "The plan changed, let me review it again until it is clean" (one review, one edit)
 - "Every other reviewer is out of quota, I will review it with my own family" (the runner refuses; report `review_pending`)
-- "The initiative tasks obviously cover the exit gates, I don't need to check each one" (initiative-depth)
-- "I'll edit the initiative file to fix this task" (initiative-depth — HARD-GATE violation)
-- "The initiative file is too long, I'll skim the tasks" (initiative-depth)
 - "Repo has no code / is greenfield — skip ground-truth" (still write complete-empty-repo + A/B none)
-- "Internal receipt is enough for ground-truth" (Flow E receipt is `- ground-truth:` + the section)
-- "I'll fold ground-truth into --mode=internal so I only run one mode" (use `--mode=ground-truth` — attributable receipt)
+- "The delegated receipt is enough for ground-truth" (Flow E receipt is `- ground-truth:` + the section)
 - "I'll only put ground-truth in chat / reviews/*.md" (plan body section + Reviews line are the gate)
 
 If you thought any of the above: STOP. Go back to the step you were skipping.
@@ -442,28 +296,17 @@ If you thought any of the above: STOP. Go back to the step you were skipping.
 | Temptation | Reality |
 |------------|---------|
 | "Seems consistent" | Prove with line numbers or it's not verification |
-| "I've already verified mentally" | Mental verification doesn't count — execute {{READ_TOOL}} |
-| "This item doesn't apply to this plan" | Record explicitly as N/A with justification |
 | "The plan is simple, it doesn't need all this" | Simple plans have simple bugs that cause rework |
-| "It's already 3 iterations, I'll approve" | If there are still problems, escalate — don't approve with defects |
 | "The file probably exists, the name makes sense" | Sensible names are how bugs hide. Run {{GLOB_TOOL}} to confirm |
-| "The plan covers all requirements" (cross-ref) | Prove with cross-referenced line numbers |
-| "I'll skim the artifact" (cross-ref) | Skimming = missing requirements. Full {{READ_TOOL}} |
-| "Intentional divergence, no need to document" (cross-ref) | If it's not documented, it's not intentional |
-| "Editing the artifact is faster" (cross-ref) | HARD-GATE: never edit artifacts |
-| "External will figure it out from context" | Sealed envelope: facts only |
-| "The local pass already fixed everything, the delegated one is a formality" (both) | Empirically family-different reviewers catch disjoint findings — see [arXiv 2603.12123](https://arxiv.org/abs/2603.12123) |
-| "The tasks obviously deliver what the gate requires" (initiative-depth) | Prove with task description ↔ gate description cross-reference |
-| "I'll fix the initiative file directly, it's faster" (initiative-depth) | HARD-GATE: never edit initiative files — record the finding |
-| "subPhaseCount is just metadata, mismatch doesn't matter" (initiative-depth) | Mismatch means plan and initiative diverged — one is wrong |
+| "Intentional divergence, no need to document" | If it's not documented, it's not intentional |
+| "Editing the artifact is faster" | HARD-GATE: never edit artifacts |
+| "I'll fix the initiative file directly, it's faster" | HARD-GATE: never edit initiative files — record the finding |
+| "The reviewer will figure it out from context" | Review card, plan, sources and rubric: facts only |
 | "Empty repo — skip ground-truth" | Write complete-empty-repo with scan evidence |
-| "Internal review already ran, ground-truth is optional" | Different axis; run `--mode=ground-truth` (Flow E); detector is independent of `- internal:` |
-| "Ground-truth is just part of local mode" | Flow E is a specialized type; the `- ground-truth:` line belongs to it |
+| "The delegated review already ran, ground-truth is optional" | Different axis; run `--mode=ground-truth` (Flow E); its detector reads only the `- ground-truth:` line |
 
 ## Closing
 
 The review output uses the `### Analysis Summary` template in
 `skills/shared/review-plan-assets/plan-initiative-depth.md` § *Closing template*.
-{{READ_TOOL}} it and present the summary in that format — include
-**Reviewers:** the JSON `reviewers` of the delegated review, or `local`.
-Sections marked `(local/both)` / `(delegated)` apply by leg.
+{{READ_TOOL}} it, write the receipt it asks for, and present the summary in that format.

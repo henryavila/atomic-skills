@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from delegate_lib.gate_host import gate_note_lines, gate_record_fields
@@ -141,6 +142,15 @@ def review_finding_id(review_index, finding_id):
     return finding_id if review_index == 0 else f"R{review_index + 1}-{finding_id}"
 
 
+def later_finding_id(before, finding_id):
+    """`finding_id` moved past the `before` review rounds its task id already had;
+    an id that carries a round (`R2-F01`) moves from that one."""
+    carried = re.match(r"R(\d+)-(.+)$", str(finding_id))
+    if not carried:
+        return review_finding_id(before, finding_id)
+    return review_finding_id(before + int(carried[1]) - 1, carried[2])
+
+
 def left_findings(reviews, open_majors):
     """The `left` text and the `findings_left` entries of every review, each
     finding id unique within the run."""
@@ -155,6 +165,15 @@ def left_findings(reviews, open_majors):
                 entry["id"] = review_finding_id(index, f["id"])
                 findings_left.append(entry)
     return left, findings_left
+
+
+def review_left(review):
+    """The `findings_left` entries of a review no fix round follows: every major
+    it found is still open."""
+    majors = [{**found, "line": line}
+              for found, line in zip(review["findings"], review["summary_lines"])
+              if found["severity"] == "major"]
+    return left_findings([review], majors)[1]
 
 
 def conclude(outcome, first, fix):
