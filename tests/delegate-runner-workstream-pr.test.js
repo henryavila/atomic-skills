@@ -584,6 +584,14 @@ describe('delegate.py workstream pull request facts, next and advance', () => {
     assert.equal(res.status, 0, res.stderr);
   });
 
+  it('an empty message id is refused even when the policy allows the step', () => {
+    init('WS', ['--agent-does', 'merge_on_green_ci']);
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+    assertRefused(advanceWith('', GREEN), /is not in the inbox/, events('WS').length);
+    assert.equal(ghCalls('pr merge').length, 0);
+  });
+
   it('a yes merges nothing while the checks are not green', () => {
     init('WS');
     addCard('WS', 'C1');

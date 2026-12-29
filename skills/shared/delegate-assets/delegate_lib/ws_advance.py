@@ -154,7 +154,9 @@ def cmd_advance(a, slug, ws_id, home):
     item = require_item(items, a.item)
     if item.get("type") != "card":
         usage_error('item "%s" is a %s, not a card' % (a.item, item.get("type")))
-    message = consume_message(slug, ws_id, events, a.message) if a.message else None
+    message = None
+    if a.message is not None:
+        message = consume_message(slug, ws_id, events, a.message)
     info = states.get(a.item) or {}
     step = state_step(info)
     if step is None or not (message or policy_allows(step, definition)):
