@@ -100,6 +100,14 @@ if [ "$1" = "-p" ]; then echo "${shim}"; else echo v22.18.0; fi
     refuses(/lacks the pinned ruff — run scripts\/qa\.sh setup/);
   });
 
+  it('ignores a notice on stderr of a tool that works', () => {
+    write(join(bin, 'node'), `#!/bin/sh\necho "notice: default node" >&2\nexec "${process.execPath}" "$@"\n`, 0o755);
+    write(join(repo, 'qa/requirements.txt'), 'mypy==1.13.0\n');
+    write(join(repo, 'qa/.venv/bin/python'), '#!/bin/sh\necho "warning: old pip" >&2\necho \'{"mypy": "1.13.0"}\'\n', 0o755);
+    const result = check();
+    assert.equal(result.status, 0, result.stderr);
+  });
+
   it('refuses an unknown mode', () => {
     refuses(/usage: /, check('other'));
   });

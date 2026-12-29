@@ -24,12 +24,15 @@ TIMEOUT_S = 20
 
 
 def run(argv, **options):
-    """(exit code, output) of a short command; a command that cannot run is a failure."""
+    """(exit code, output) of a short command; a command that cannot run is a failure.
+
+    A tool that works may still print a notice on stderr: only a failure reads it."""
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT_S, **options)
     except (OSError, subprocess.TimeoutExpired) as error:
         return 1, str(error)
-    return done.returncode, (done.stdout + done.stderr).strip()
+    output = done.stdout + done.stderr if done.returncode else done.stdout
+    return done.returncode, output.strip()
 
 
 def last_line(text):
