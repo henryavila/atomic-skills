@@ -13,6 +13,7 @@ from pathlib import Path
 
 from delegate_lib.core import usage_error
 from delegate_lib.ws_pr import gh_executable
+from delegate_lib.ws_resolve import require_slug, resolve_workstream
 from delegate_lib.ws_state import CLOSED_CARD_STATES, last_run
 from delegate_lib.ws_store import read_runs
 
@@ -190,7 +191,7 @@ def cmd_wait_ci(a):
     if a.interval is not None and a.interval <= 0:
         usage_error("--interval must be a positive integer")
     # Imported here: the parser module imports this one to register the command.
-    from delegate_lib.ws_cli import load_workstream, require_slug, resolve_workstream
+    from delegate_lib.ws_cli import load_workstream
 
     slug = require_slug()
     ws_id, home = resolve_workstream(slug, a.workstream)

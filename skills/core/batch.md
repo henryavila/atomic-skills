@@ -1,40 +1,36 @@
-A leva (batch) is one closed set of delegate cards that one orchestrator session runs inside a workstream that lasts. It starts with the batch table and the owner's yes, and it ends when every card has a verdict, the package pull request is open or merged and nothing runs in the background. Then the session gives the fixed line and stops; the owner runs `/clear` and calls this skill again for the next leva. Every rule of `atomic-skills:delegate` applies (cards, routes, gate, cross-family review, audit log); this skill only opens and closes the leva.
+A leva (batch) is one closed set of delegate cards that one orchestrator session runs inside a workstream that lasts. The owner approves it once, in `/atomic-skills:workstream start`, which shows the batch table, opens the leva and approves its route; this skill runs it, and it ends when every card has a verdict, the package pull request is open or merged and nothing runs in the background. Then the session gives the fixed line and stops; the owner runs `/clear` and calls `/atomic-skills:workstream start` for the next leva. Every rule of `atomic-skills:delegate` applies (cards, routes, gate, cross-family review, audit log); this skill only carries the approved leva to its close.
 
-If {{ARG_VAR}} was provided, treat `close` as the close step and anything else as the open step. If not, open the next leva, or resume the one the workstream says is open.
+If {{ARG_VAR}} was provided, treat `close` as the close step and anything else as the run step. If not, run the leva the workstream says is open.
 
 ## Iron Law
 
 NO LEVA STARTS WITHOUT THE OWNER'S YES AND NONE CLOSES WITHOUT THE CHECK; AT THE END, STOP.
 
-The yes covers one leva: its cards, its route and its one fix round per card. The check is the runner's, not your reading: `workstream batch close` refuses while a card has no verdict, a card runs (even a dropped one), an event file cannot be read, or the package pull request of a leva opened with `--package-branch` is neither open nor merged. After the fixed line, the turn ends: no next leva, no new card, no `clear_session`.
+The yes is the one `/atomic-skills:workstream start` recorded: it covers one leva, its cards, its route and its one fix round per card, and is not asked for again. The check is the runner's, not your reading: `workstream batch close` refuses while a card has no verdict, a card runs (even a dropped one), an event file cannot be read, or the package pull request of a leva opened with `--package-branch` is neither open nor merged. After the fixed line, the turn ends: no next leva, no new card, no `clear_session`.
 
 <HARD-GATE>
-About to launch a card before the owner said yes to this leva's table in this conversation? STOP — show the table and wait.
+About to launch a card with no open leva, or outside the approved route? STOP — send the owner to `/atomic-skills:workstream start`.
+About to show the table again or ask for a yes to what `start` approved? STOP — run the card.
 About to say the leva is over without `workstream batch close` printing `LEVA <n> FECHADA. Agora: /clear`? STOP — run the close and quote it.
 About to start the next leva, or a finding from outside, in the same session after the fixed line? STOP — it goes to the next leva of the living state.
 </HARD-GATE>
 
 ## The living state
 
-The front keeps one living state file (the file the project reads first after a `/clear` or a compaction). The leva's card list, each card's state, the usage readings and the "next leva" section live there, not in a second file. `workstream batch open --state <path>` records its path, and the `SessionStart` hook prints it with the hint to call this skill, for the open leva or the last one closed, whatever the session id is after the `/clear`.
+The front keeps one living state file (the file the project reads first after a `/clear` or a compaction). The leva's card list, each card's state, the usage readings and the "next leva" section live there, not in a second file. `workstream batch open --state <path>` records its path, and the `SessionStart` hook prints it with the skill to call, this one for an open leva and `/atomic-skills:workstream start` after a closed one, whatever the session id is after the `/clear`.
 
 The workstream's `--home` must be a worktree of its own for the orchestration, never the package branch: the runner commits one event per change there. Like every worktree of the flow it lives in `<repo>-delegate/<slug>` beside the primary tree, for example `/code/shop-delegate/ws`. `workstream init --create-home` cuts it there.
 
-## Open
+## Run
 
-1. Read the living state file and `python3 {{ASSETS_PATH}}/delegate.py workstream next`. A leva already open is resumed: show its table again and go on from `next`, without a new `batch open`.
-2. Pick the cards of the leva from the living state's "next leva" section and the items the last leva carried. Keep it small: each card has to reach a verdict in this session.
-3. Show the batch table of `atomic-skills:delegate` with one row per card: task, role, model, executor (the route) and reviewer (the review route), plus the cheap reviewer when there is one. Read the weekly percentage and the context from the host's meter (`get_usage`).
-4. Record the start and wait for the yes:
+1. Read `python3 {{ASSETS_PATH}}/delegate.py workstream status --json` and `workstream next`.
+   - **No open workstream** in this repository: a leva lives in one. Send the owner to `/atomic-skills:workstream init`, and stop.
+   - **No open leva**, no `approval`, or `next` asks for `approve_route`: nothing was approved for these cards. Send the owner to `/atomic-skills:workstream start`, which shows the table, and stop. Never show the table, open the leva or approve the route from here.
+   - **An open leva with its route approved**: go on. This is so in a new session after `/clear` too.
+2. Read the living state file the leva names (`batch.state_file`); create it when the leva is the first one and the file is missing.
+3. Run the cards as `atomic-skills:delegate` says, from what `next` prints, without a table and without a yes. The runner refuses a card the approval does not cover, and `next` then asks for `approve_route`: send the owner to `/atomic-skills:workstream start` for it, and let the cards already running end.
 
-   ```bash
-   python3 {{ASSETS_PATH}}/delegate.py workstream batch open <n> --state <living state file> \
-     [--package-branch <branch>] [--budget-tokens <n>] [--budget-weekly-pct <n>] [--item <id>]... \
-     --weekly-pct <n> [--context-pct <n>] [--context-tokens <n>] [--tokens <n>]
-   ```
-
-   The items the last leva carried are adopted; `--item` adopts another open one. An item added while the leva is open belongs to it.
-5. Stop the turn and wait for the owner's explicit yes. `/atomic-skills:workstream` is the owner's central surface and hands off explicitly here; in the orchestrator context, `/atomic-skills:batch` owns the batch table + yes, `workstream batch open`/`usage`/`close`, and registers the route with `workstream approve --message <id>` using the captured yes message (from hook or `workstream say`), then runs the cards as `atomic-skills:delegate` says (`/atomic-skills:workstream` never runs `approve` or `batch`).
+What waits for the owner while the leva runs (a decision, a push, a merge) is answered in `/atomic-skills:workstream` (`decide`, `pr`), never by a question of this skill.
 
 During the leva, a finding from outside its cards goes to the living state's "next leva" section, where it never blocks the close; an `inbox` item added now belongs to the leva, so `next` asks for its triage first and the close waits for it. `python3 {{ASSETS_PATH}}/delegate.py workstream batch usage --weekly-pct <n> [...]` records a reading between the two ends, and `status` and `next` say when the leva spent more than its budget. The budget never blocks anything: it tells you to stop adding.
 

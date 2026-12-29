@@ -1000,36 +1000,37 @@ core:
   batch:
     name: batch
     title: 'Batch — One Leva at a Time, Opened on a Yes and Closed on Evidence'
-    description: 'Run one leva (batch) of delegate cards inside a workstream that lasts: read the front''s living state, show the task, role, model, executor and reviewer table, record the start and wait for the owner''s yes; at the end, check that every card has a verdict, the package PR is open or merged and nothing runs in the background, record the end, close the leva and stop with LEVA <n> FECHADA. Agora: /clear. Use to start or resume a leva, typically after /clear.'
+    description: 'Run one leva (batch) of delegate cards inside a workstream that lasts, already approved in /atomic-skills:workstream start: read the front''s living state and run its cards without asking again; at the end, check that every card has a verdict, the package PR is open or merged and nothing runs in the background, record the end, close the leva and stop with LEVA <n> FECHADA. Agora: /clear. Use to run or resume an open leva, typically after /clear; /atomic-skills:workstream start opens and approves one.'
     purpose: 'Bound the orchestrator''s work to one closed set of cards, opened on the owner''s yes and closed only on checked evidence, so a fresh session can take the next one from the living state.'
     when_to_use:
-      - 'Starting the next leva of a front after /clear, from its living state file'
+      - 'Running the leva that /atomic-skills:workstream start opened and approved'
       - 'Resuming an open leva in a new session'
       - 'Closing a leva: every card has a verdict, the package PR is open and nothing runs in the background'
     when_not_to_use:
+      - 'Opening a leva or approving its route (use workstream start)'
       - 'One card on its own, with no front and no living state (use delegate)'
       - 'Choosing what the front should build (use brainstorm)'
       - 'Merging the package PR or deciding for the owner'
     examples:
       - command: '/atomic-skills:batch'
-        description: 'Read the living state, show the table of the next leva and wait for the yes'
+        description: 'Read the living state and run the open, approved leva without asking again'
       - command: '/atomic-skills:batch close'
         description: 'Check the end of the open leva, record it and stop with the fixed line'
-    related: [delegate, progress]
+    related: [delegate, workstream, progress]
     tags: [orchestration, delegation, core]
     ide_compatibility: [claude-code]
     requires_args: false
     mutates_repo: true
     network_required: true
-    one_liner: 'Open a leva on a yes, close it on evidence, then stop for /clear'
+    one_liner: 'Run the approved leva, close it on evidence, then stop for /clear'
     emoji: '📦'
     version_added: '2.7.0'
-    argument_hint: '[open|close]'
+    argument_hint: '[run|close]'
     args:
       - name: step
         kind: positional
         required: false
-        description: 'open (default: show the table, record the start, wait for the yes) or close (check the end and close).'
+        description: 'run (default: run the open, approved leva) or close (check the end and close).'
     dependencies: [git, python3]
     schema_version: '0.2'
     iron_law: 'NO LEVA STARTS WITHOUT THE OWNER''S YES AND NONE CLOSES WITHOUT THE CHECK; AT THE END, STOP.'
@@ -1037,51 +1038,51 @@ core:
   workstream:
     name: workstream
     title: 'Workstream — Operator Control Surface'
-    description: 'Operator control surface over the delegate workstream CLI: read-only status panel and operator queue, explicit decision capture (hook or say), inbox triage, backlog-default demand creation (--next), explicit handoff to /atomic-skills:batch, and explicit workstream close.'
+    description: 'Operator control surface over the delegate workstream CLI: the only place where the operator is asked. Creates the workstream, shows the panel and operator queue, records decisions, triage and demands, approves a leva and its route with one yes, answers each pull request (push, merge, cleanup) and closes.'
     value_pitch: >
       Without a dedicated operator surface, decisions, untriaged inbox prompts,
       and new demands stay buried inside orchestrator prose or require raw CLI
       flags. `workstream` gives the owner one thin, read-first surface over
-      `delegate.py workstream` — it never fabricates consent, never runs
-      pipelines or approves routes itself, defaults new demands to `--next`
-      while a leva is open, and hands off explicitly to `/atomic-skills:batch`
-      only when the operator asks to start the next leva.
+      `delegate.py workstream`: it never fabricates consent and never runs
+      pipelines. One yes to the batch table opens the leva and approves its
+      route, and `/atomic-skills:batch` runs it without asking again.
     purpose: >
       Present the workstream status panel and operator queue, capture explicit
       operator replies with single-use message ids, triage inbox items, add
-      demands, and hand off explicitly to /atomic-skills:batch without acting as
-      an orchestrator.
+      demands, approve a leva and its route, and answer each pull request, so no
+      other skill has to ask the operator.
     when_to_use:
       - 'You want to inspect the workstream panel, open decisions, operator tasks, or untriaged inbox messages'
       - 'You want to answer a workstream decision, triage inbox items, or add a demand'
       - 'You want to reword an open decision, change the workstream policy, or see every open workstream at once'
-      - 'You want to check leva readiness and hand off explicitly to /atomic-skills:batch'
+      - 'You want to create a workstream, or approve the next leva and its route'
+      - 'A pull request waits for a push, a merge or a cleanup'
       - 'You want to close completed items or explicitly close the workstream'
     when_not_to_use:
-      - 'Orchestrating cards, writing execution cards, running pipelines, or approving routes (use delegate and batch)'
+      - 'Orchestrating cards, writing execution cards or running pipelines (use delegate and batch)'
       - 'Running a standalone delegated task with no workstream (use delegate)'
       - 'Deciding what architecture or product approach to build (use brainstorm)'
     examples:
       - command: '/atomic-skills:workstream'
         description: 'Show the workstream panel and operator queue without starting a leva'
       - command: '/atomic-skills:workstream start'
-        description: 'Check leva readiness and hand off explicitly to /atomic-skills:batch'
+        description: 'Show the batch table, take the yes, open the leva, approve its route and run it'
     related: [delegate, batch, progress]
     tags: [orchestration, workstream, operator, core]
     ide_compatibility: [claude-code, antigravity, cursor, codex]
     requires_args: false
     mutates_repo: true
     network_required: true
-    one_liner: 'Operator panel, decisions, triage and /batch handoff over workstream CLI'
+    one_liner: 'The one place the operator is asked: decisions, leva approval, pull requests'
     # Executor choice: control-knobs emoji and optional flow/--workstream args schema.
     emoji: '🎛️'
     version_added: '2.10.0'
-    argument_hint: '[status|decide|triage|add|edit|policy|wait-ci|start|close]'
+    argument_hint: '[init|status|decide|triage|add|edit|policy|start|pr|wait-ci|close]'
     args:
       - name: flow
         kind: positional
         required: false
-        description: 'Optional flow: status (default panel + operator queue), decide, triage, add, edit (an open decision), policy, wait-ci, start (handoff to /batch), or close.'
+        description: 'Optional flow: init, status (default panel + operator queue), decide, triage, add, edit (an open decision), policy, start (approve and open a leva), pr (push, merge, cleanup), wait-ci, or close.'
       - name: '--workstream'
         kind: option
         required: false

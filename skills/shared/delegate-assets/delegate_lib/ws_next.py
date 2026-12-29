@@ -79,6 +79,11 @@ def _advance_command(delegate, ws_id, item_id):
         delegate, item_id, ws_id)
 
 
+def _yes_command(delegate, ws_id, item_id, step):
+    """The same step, answered with the operator's captured yes to that step."""
+    return _advance_command(delegate, ws_id, item_id) + " --message <id> --step " + step
+
+
 def _integrated_action(item, definition, delegate, ws_id):
     item_id = item.get("id")
     text = "remove worktree %s and branch %s" % (
@@ -87,7 +92,7 @@ def _integrated_action(item, definition, delegate, ws_id):
         return {"item": item_id, "actor": "agent", "kind": "integrated",
                 "text": text, "command": _advance_command(delegate, ws_id, item_id)}
     return {"item": item_id, "actor": "operator", "kind": "integrated",
-            "text": text, "command": None}
+            "text": text, "command": _yes_command(delegate, ws_id, item_id, "cleaned")}
 
 
 def _ci_action(item, info, definition, delegate, ws_id):
@@ -103,7 +108,8 @@ def _ci_action(item, info, definition, delegate, ws_id):
                         item.get("branch") or ""),
                     "command": advance}
         return {"item": item_id, "actor": "operator", "kind": "ci_no_pr",
-                "text": "push and open the pull request", "command": None}
+                "text": "push and open the pull request",
+                "command": _yes_command(delegate, ws_id, item_id, "opened_pr")}
     if ci == "ci_pending":
         return None
     if ci == "ci_failed":
@@ -116,7 +122,7 @@ def _ci_action(item, info, definition, delegate, ws_id):
                     "text": "merge the pull request" + (" " + url if url else ""),
                     "command": advance}
         return {"item": item_id, "actor": "operator", "kind": "ci_green",
-                "text": "merge", "command": None}
+                "text": "merge", "command": _yes_command(delegate, ws_id, item_id, "merged")}
     if ci == "merged":
         return {"item": item_id, "actor": "operator", "kind": "ci_merged",
                 "text": "the pull request is merged: fetch and clean up"

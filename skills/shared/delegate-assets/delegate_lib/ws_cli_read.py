@@ -6,12 +6,11 @@ from typing import Any, Dict
 
 from delegate_lib.core import usage_error
 from delegate_lib.ws_batch import batch_value
-from delegate_lib.ws_cli import (
-    load_workstream, require_slug, resolve_workstream, writes_open_workstream,
-)
+from delegate_lib.ws_cli import load_workstream, writes_open_workstream
 from delegate_lib.ws_inbox import capture_line, capture_message
 from delegate_lib.ws_items import fold_events
 from delegate_lib.ws_next import route_needs_approval
+from delegate_lib.ws_resolve import require_slug, resolve_workstream
 from delegate_lib.ws_state import CLOSED_STATES, triaged_ids, untriaged_messages
 from delegate_lib.ws_store import (
     current_git_context, matches_binding, read_events, read_inbox, read_registries,

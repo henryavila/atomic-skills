@@ -890,7 +890,7 @@
   {
     "id": "/atomic-skills:batch",
     "icon": "📦",
-    "oneLiner": "Open a leva on a yes, close it on evidence, then stop for /clear",
+    "oneLiner": "Run the approved leva, close it on evidence, then stop for /clear",
     "facets": [
       "orchestration",
       "delegation",
@@ -898,11 +898,12 @@
     ],
     "summary": "Bound the orchestrator's work to one closed set of cards, opened on the owner's yes and closed only on checked evidence, so a fresh session can take the next one from the living state.",
     "pros": [
-      "Starting the next leva of a front after /clear, from its living state file",
+      "Running the leva that /atomic-skills:workstream start opened and approved",
       "Resuming an open leva in a new session",
       "Closing a leva: every card has a verdict, the package PR is open and nothing runs in the background"
     ],
     "cons": [
+      "Opening a leva or approving its route (use workstream start)",
       "One card on its own, with no front and no living state (use delegate)",
       "Choosing what the front should build (use brainstorm)",
       "Merging the package PR or deciding for the owner"
@@ -916,7 +917,7 @@
         "name": "step",
         "kind": "positional",
         "required": false,
-        "description": "open (default: show the table, record the start, wait for the yes) or close (check the end and close)."
+        "description": "run (default: run the open, approved leva) or close (check the end and close)."
       }
     ],
     "deps": [
@@ -925,29 +926,31 @@
     ],
     "refs": [
       "/atomic-skills:delegate",
+      "/atomic-skills:workstream",
       "/atomic-skills:progress"
     ]
   },
   {
     "id": "/atomic-skills:workstream",
     "icon": "🎛️",
-    "oneLiner": "Operator panel, decisions, triage and /batch handoff over workstream CLI",
+    "oneLiner": "The one place the operator is asked: decisions, leva approval, pull requests",
     "facets": [
       "orchestration",
       "workstream",
       "operator",
       "core"
     ],
-    "summary": "Present the workstream status panel and operator queue, capture explicit operator replies with single-use message ids, triage inbox items, add demands, and hand off explicitly to /atomic-skills:batch without acting as an orchestrator.",
+    "summary": "Present the workstream status panel and operator queue, capture explicit operator replies with single-use message ids, triage inbox items, add demands, approve a leva and its route, and answer each pull request, so no other skill has to ask the operator.",
     "pros": [
       "You want to inspect the workstream panel, open decisions, operator tasks, or untriaged inbox messages",
       "You want to answer a workstream decision, triage inbox items, or add a demand",
       "You want to reword an open decision, change the workstream policy, or see every open workstream at once",
-      "You want to check leva readiness and hand off explicitly to /atomic-skills:batch",
+      "You want to create a workstream, or approve the next leva and its route",
+      "A pull request waits for a push, a merge or a cleanup",
       "You want to close completed items or explicitly close the workstream"
     ],
     "cons": [
-      "Orchestrating cards, writing execution cards, running pipelines, or approving routes (use delegate and batch)",
+      "Orchestrating cards, writing execution cards or running pipelines (use delegate and batch)",
       "Running a standalone delegated task with no workstream (use delegate)",
       "Deciding what architecture or product approach to build (use brainstorm)"
     ],
@@ -960,7 +963,7 @@
         "name": "flow",
         "kind": "positional",
         "required": false,
-        "description": "Optional flow: status (default panel + operator queue), decide, triage, add, edit (an open decision), policy, wait-ci, start (handoff to /batch), or close."
+        "description": "Optional flow: init, status (default panel + operator queue), decide, triage, add, edit (an open decision), policy, start (approve and open a leva), pr (push, merge, cleanup), wait-ci, or close."
       },
       {
         "name": "--workstream",

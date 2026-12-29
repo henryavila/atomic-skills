@@ -14,11 +14,10 @@ from delegate_lib.ws_batch import (
     CLOSE_MESSAGE, POINT_KEYS, batch_check, batches, carried_items, open_batch,
     refresh_pr_fact,
 )
-from delegate_lib.ws_cli import (
-    load_workstream, open_events, require_slug, resolve_workstream, valid_id,
-)
+from delegate_lib.ws_cli import load_workstream, open_events
 from delegate_lib.ws_items import fold_events
 from delegate_lib.ws_render import write_status_file
+from delegate_lib.ws_resolve import require_slug, resolve_workstream, valid_id
 from delegate_lib.ws_state import untriaged_messages
 from delegate_lib.ws_store import (
     read_inbox, read_runs, workstream_folder, workstream_lock, write_event,

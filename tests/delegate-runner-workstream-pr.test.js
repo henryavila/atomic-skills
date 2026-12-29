@@ -1,6 +1,7 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -14,7 +15,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { git, initGitRepo, runDelegate } from './helpers/delegate-runner-kit.js';
+import { DELEGATE_PY, git, initGitRepo, runDelegate } from './helpers/delegate-runner-kit.js';
 
 const GH_SCRIPT = `#!/usr/bin/env node
 const fs = require('fs');
@@ -52,6 +53,7 @@ process.exit(1);
 
 const PR_URL = 'https://example.test/pr/7';
 const PR_NUMBER = 7;
+const YES_COMMAND = /workstream advance C1 --workstream \S+ --message <id> --step (opened_pr|merged|cleaned)$/;
 
 function pullRequest(state, checks = []) {
   return {
@@ -299,6 +301,7 @@ describe('delegate.py workstream pull request facts, next and advance', () => {
       } else {
         assert.equal(next.action.actor, 'operator', id);
         assert.equal(next.action.text, 'push and open the pull request');
+        assert.match(next.action.command, YES_COMMAND, id);
       }
     } else if (entry.ci === 'ci_failed') {
       assert.equal(next.action.actor, 'agent', id);
@@ -311,13 +314,16 @@ describe('delegate.py workstream pull request facts, next and advance', () => {
       } else {
         assert.equal(next.action.actor, 'operator', id);
         assert.equal(next.action.text, 'merge');
+        assert.match(next.action.command, YES_COMMAND, id);
       }
     } else if (entry.ci === 'merged') {
       assert.equal(next.action.actor, 'operator', id);
       assert.match(next.action.text, /merged/);
+      assert.equal(next.action.command, null, id);
     } else if (entry.ci === 'closed') {
       assert.equal(next.action.actor, 'operator', id);
       assert.match(next.action.text, /closed/);
+      assert.equal(next.action.command, null, id);
     }
   }
 
@@ -459,7 +465,8 @@ describe('delegate.py workstream pull request facts, next and advance', () => {
         assert.match(next.action.command, new RegExp(`workstream advance ${cardId}`), wsId);
       } else {
         assert.equal(next.action.actor, 'operator', wsId);
-        assert.equal(next.action.command, null, wsId);
+        assert.match(next.action.command,
+          new RegExp(`workstream advance ${cardId} --workstream ${wsId} --message <id> --step cleaned$`), wsId);
       }
     }
   });
@@ -519,6 +526,145 @@ describe('delegate.py workstream pull request facts, next and advance', () => {
       assert.equal(events(entry.id).length, before);
       if (entry.forbidden) assert.equal(ghCalls(entry.forbidden).length, 0);
     }
+  });
+
+  function say(id, text) {
+    return JSON.parse(ok(['say', '--text', text, '--workstream', id, '--json']).stdout).id;
+  }
+
+  const GREEN = { FAKE_GH_LIST_JSON: JSON.stringify([pullRequest('OPEN', [CHECK_GREEN])]) };
+
+  function advanceWith(message, env = {}, id = 'WS') {
+    return ws(['advance', 'C1', '--workstream', id, '--message', message], env);
+  }
+
+  function assertRefused(res, pattern, before, id = 'WS') {
+    assert.equal(res.status, 2, res.stderr || res.stdout);
+    assert.match(res.stderr, pattern);
+    assert.equal(events(id).length, before);
+  }
+
+  it('a yes merges a green pull request once, without a policy, and is spent', () => {
+    init('WS');
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+    const yes = say('WS', 'pode mesclar');
+    const res = advanceWith(yes, GREEN);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /advanced C1: merged/);
+    assert.deepEqual(ghCalls('pr merge'), [['pr', 'merge', String(PR_NUMBER), '--merge']]);
+
+    const [found] = advanced('WS');
+    assert.deepEqual(found.data, {
+      item: 'C1',
+      step: 'merged',
+      result: PR_URL,
+      message: { id: yes, sha256: createHash('sha256').update('pode mesclar').digest('hex') },
+    });
+    const status = statusJson('WS', GREEN);
+    assert.deepEqual(status.untriaged_messages, []);
+    assert.deepEqual(status.policy.agent_does, [], 'the policy did not change');
+
+    const before = events('WS').length;
+    assertRefused(advanceWith(yes, GREEN), /was already used/, before);
+    assertRefused(advanceWith('m-00000000', GREEN), /is not in the inbox/, before);
+    assert.equal(ghCalls('pr merge').length, 1);
+  });
+
+  it('a yes to the push never merges a pull request that turned green meanwhile', () => {
+    init('WS');
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+    const yes = say('WS', 'pode enviar');
+    const before = events('WS').length;
+    const named = (step) => ws(['advance', 'C1', '--message', yes, '--step', step], GREEN);
+    assertRefused(named('opened_pr'), /the yes was for opened_pr, but the state now calls for merged/, before);
+    assert.equal(ghCalls('pr merge').length, 0);
+    const res = named('merged');
+    assert.equal(res.status, 0, res.stderr);
+  });
+
+  it('an empty message id is refused even when the policy allows the step', () => {
+    init('WS', ['--agent-does', 'merge_on_green_ci']);
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+    assertRefused(advanceWith('', GREEN), /is not in the inbox/, events('WS').length);
+    assert.equal(ghCalls('pr merge').length, 0);
+  });
+
+  it('a yes merges nothing while the checks are not green', () => {
+    init('WS');
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+    const yes = say('WS', 'yes');
+    const before = events('WS').length;
+    for (const entry of PR_CASES.filter((value) => !['no_pr', 'ci_green'].includes(value.ci))) {
+      assertRefused(advanceWith(yes, { FAKE_GH_LIST_JSON: JSON.stringify(entry.json) }),
+        /calls for no step/, before);
+    }
+    assertRefused(advanceWith(yes, { FAKE_GH_LIST_EXIT: '1' }), /calls for no step/, before);
+    assert.equal(ghCalls('pr merge').length, 0);
+    // The refusals spent nothing: the same yes still merges when the checks pass.
+    assert.equal(advanceWith(yes, GREEN).status, 0);
+  });
+
+  it('a yes opens the pull request, and a failed step leaves it usable', () => {
+    makeOrigin();
+    makeWorktree('feat/C1', join(root, 'wt-C1'));
+    init('WS');
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+    const yes = say('WS', 'yes');
+    const before = events('WS').length;
+    const failed = advanceWith(yes, { FAKE_GH_LIST_JSON: '[]', FAKE_GH_CREATE_EXIT: '1' });
+    assert.equal(failed.status, 1);
+    assert.equal(events('WS').length, before);
+    const res = advanceWith(yes, { FAKE_GH_LIST_JSON: '[]' });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(advanced('WS')[0].data.step, 'opened_pr');
+  });
+
+  it('a yes cleans an integrated card, and a closed workstream takes none', () => {
+    const worktree = join(root, 'wt-C1');
+    makeWorktree('feat/C1', worktree);
+    git(repoDir, 'merge', '--no-ff', '-q', '-m', 'merge C1', 'feat/C1');
+    init('WS');
+    addCard('WS', 'C1');
+    const yes = say('WS', 'limpa');
+    assert.equal(advanceWith(yes).status, 0);
+    assert.equal(advanced('WS')[0].data.step, 'cleaned');
+    assert.equal(existsSync(worktree), false);
+
+    ok(['close', '--workstream', 'WS']);
+    const before = events('WS').length;
+    assertRefused(ws(['advance', 'C1', '--workstream', 'WS']), /is closed/, before);
+    assertRefused(advanceWith(yes), /is closed/, before);
+  });
+
+  it('commits the words of the yes only when the policy stores messages', () => {
+    init('WS');
+    ok(['policy', 'set', '--store-messages', 'true', '--message', say('WS', 'store them'),
+      '--workstream', 'WS']);
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+    assert.equal(advanceWith(say('WS', 'merge it'), GREEN).status, 0);
+    assert.equal(advanced('WS')[0].data.text, 'merge it');
+  });
+
+  it('two commands with the same yes merge once', async () => {
+    init('WS');
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+    const yes = say('WS', 'yes');
+    const args = [DELEGATE_PY, 'workstream', 'advance', 'C1', '--workstream', 'WS', '--message', yes];
+    const runs = [0, 1].map(() => new Promise((resolve) => {
+      execFile('python3', args, {
+        cwd: repoDir, env: { ...process.env, ...baseEnv, ...GREEN, PYTHONDONTWRITEBYTECODE: '1' },
+      }, (error) => resolve(error ? error.code : 0));
+    }));
+    assert.deepEqual((await Promise.all(runs)).sort(), [0, 2]);
+    assert.equal(ghCalls('pr merge').length, 1);
+    assert.equal(advanced('WS').length, 1);
   });
 
   it('advance exits 1 and writes no event when a step command fails', () => {

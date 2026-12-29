@@ -414,7 +414,7 @@ describe('delegate.py workstream batch (leva)', () => {
     return res.stdout;
   }
 
-  it('SessionStart names the living state of the open or last batch and /atomic-skills:batch, for any source', () => {
+  it('SessionStart names the living state of the open or last batch and the skill to call, for any source', () => {
     init('WS');
     assert.doesNotMatch(sessionStart('s0', 'startup'), /leva/);
     open('4');
@@ -424,7 +424,7 @@ describe('delegate.py workstream batch (leva)', () => {
     }
     ok(['batch', 'close', '--weekly-pct', '41']);
     assert.match(sessionStart('after-close', 'clear'),
-      /^leva 4 closed; living state: \/state\/ESTADO\.md; next leva: \/atomic-skills:batch$/m);
+      /^leva 4 closed; living state: \/state\/ESTADO\.md; next leva: \/atomic-skills:workstream start$/m);
   });
 
   it('SessionStart of an unbound session with several workstreams still names each batch', () => {
