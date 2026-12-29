@@ -25,7 +25,7 @@ A skill operadora pergunta; as outras executam o que foi aprovado e não pergunt
 - **`/atomic-skills:batch`** roda os cartões da leva aberta, `batch usage` e `batch close`. Sem leva aberta ou sem rota aprovada, manda o operador ao `workstream start` e para. É o único que imprime/cita a linha fixa `LEVA <n> FECHADA. Agora: /clear`, porque ela sai do runner (`batch close` e o hook `Stop`), não do agente.
 - **`/atomic-skills:delegate`**, num repositório com workstream aberto, segue a mesma regra. Fora de qualquer workstream mantém a tabela e o sim próprios. Preparar cartão (worktree, `add card`, `card`) não lança nada e não pede sim.
 
-Só `start` abre leva, e só depois do sim; por isso uma leva aberta é uma leva aprovada, também numa sessão nova depois do `/clear`.
+Pela skill, só `start` abre leva, e só depois do sim. O runner não impõe essa ordem: `batch open` funciona sem aprovação, e uma leva pode ficar aberta sem rota aprovada (por exemplo, se o `approve` foi recusado). Por isso `batch` e `delegate` conferem as duas coisas, leva aberta e rota aprovada, também numa sessão nova depois do `/clear`.
 
 ## Matriz de verbos do agente operador
 

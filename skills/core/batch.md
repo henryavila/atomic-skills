@@ -1,4 +1,4 @@
-A leva (batch) is one closed set of delegate cards that one orchestrator session runs inside a workstream that lasts. The owner approves it once, in `/atomic-skills:workstream start`, which shows the batch table, opens the leva and approves its route; this skill runs it, and it ends when every card has a verdict, the package pull request is open or merged and nothing runs in the background. Then the session gives the fixed line and stops; the owner runs `/clear` and calls this skill again for the next leva. Every rule of `atomic-skills:delegate` applies (cards, routes, gate, cross-family review, audit log); this skill only carries the approved leva to its close.
+A leva (batch) is one closed set of delegate cards that one orchestrator session runs inside a workstream that lasts. The owner approves it once, in `/atomic-skills:workstream start`, which shows the batch table, opens the leva and approves its route; this skill runs it, and it ends when every card has a verdict, the package pull request is open or merged and nothing runs in the background. Then the session gives the fixed line and stops; the owner runs `/clear` and calls `/atomic-skills:workstream start` for the next leva. Every rule of `atomic-skills:delegate` applies (cards, routes, gate, cross-family review, audit log); this skill only carries the approved leva to its close.
 
 If {{ARG_VAR}} was provided, treat `close` as the close step and anything else as the run step. If not, run the leva the workstream says is open.
 
@@ -17,7 +17,7 @@ About to start the next leva, or a finding from outside, in the same session aft
 
 ## The living state
 
-The front keeps one living state file (the file the project reads first after a `/clear` or a compaction). The leva's card list, each card's state, the usage readings and the "next leva" section live there, not in a second file. `workstream batch open --state <path>` records its path, and the `SessionStart` hook prints it with the hint to call this skill, for the open leva or the last one closed, whatever the session id is after the `/clear`.
+The front keeps one living state file (the file the project reads first after a `/clear` or a compaction). The leva's card list, each card's state, the usage readings and the "next leva" section live there, not in a second file. `workstream batch open --state <path>` records its path, and the `SessionStart` hook prints it with the skill to call, this one for an open leva and `/atomic-skills:workstream start` after a closed one, whatever the session id is after the `/clear`.
 
 The workstream's `--home` must be a worktree of its own for the orchestration, never the package branch: the runner commits one event per change there. Like every worktree of the flow it lives in `<repo>-delegate/<slug>` beside the primary tree, for example `/code/shop-delegate/ws`. `workstream init --create-home` cuts it there.
 
