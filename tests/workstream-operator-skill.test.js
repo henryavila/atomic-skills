@@ -12,24 +12,22 @@ const CATALOG_PATH = join(REPO_ROOT, 'meta', 'catalog.yaml');
 const SKILL_PATH = join(REPO_ROOT, 'skills', 'core', 'workstream.md');
 
 const EXPECTED_IRON_LAW = 'THE OPERATOR SPEAKS; THE AGENT RECORDS; THE RUNNER DECIDES.';
-const EXPECTED_ARGUMENT_HINT = '[status|decide|triage|add|edit|policy|wait-ci|start|close]';
+const EXPECTED_ARGUMENT_HINT = '[init|status|decide|triage|add|edit|policy|start|pr|wait-ci|close]';
 const EXPECTED_FLOWS = [
-  'status', 'decide', 'triage', 'add', 'edit', 'policy', 'wait-ci', 'start', 'close',
+  'init', 'status', 'decide', 'triage', 'add', 'edit', 'policy', 'start', 'pr', 'wait-ci', 'close',
 ];
 const ALLOWED_WORKSTREAM_VERBS = new Set([
   'list', 'inbox', 'say', 'status', 'next', 'decide', 'triage', 'add', 'done', 'drop', 'close',
-  'overview', 'edit', 'policy', 'wait-ci',
+  'overview', 'edit', 'policy', 'wait-ci', 'init', 'batch', 'approve', 'advance',
 ]);
 const PROHIBITED_LITERALS = [
   'pipeline',
-  'advance',
   'run',
   'record',
   'resume',
   'kill',
   'merge',
-  'workstream batch open/usage/close',
-  'workstream approve',
+  'workstream batch usage/close',
 ];
 
 function loadInputs() {
@@ -42,6 +40,14 @@ function extractHardGate(body) {
   const match = /<HARD-GATE>([\s\S]*?)<\/HARD-GATE>/.exec(body);
   assert.ok(match, 'skills/core/workstream.md must contain a <HARD-GATE>...</HARD-GATE> block');
   return match[1];
+}
+
+function flowSection(body, flow) {
+  const start = body.indexOf(`### \`${flow}\``);
+  assert.ok(start >= 0, `missing flow section for "${flow}"`);
+  const rest = body.slice(start + 4);
+  const end = rest.search(/^##+ /m);
+  return end < 0 ? body.slice(start) : body.slice(start, start + 4 + end);
 }
 
 function extractDelegateVerbs(body) {
@@ -93,8 +99,10 @@ describe('operator skill /atomic-skills:workstream contract', () => {
     );
     assert.match(
       hardGate,
-      /hand off to `\/atomic-skills:batch` upon explicit operator request/,
+      /Never start or continue a leva automatically or in the background/,
     );
+    assert.match(hardGate, /Never run `workstream batch open` or `workstream approve` outside `start`/);
+    assert.match(hardGate, /Never run `workstream advance` without `--message`/);
   });
 
   it('uses only allowed workstream verbs in delegate.py command literals', () => {
@@ -107,14 +115,55 @@ describe('operator skill /atomic-skills:workstream contract', () => {
         `disallowed delegate.py command verb "${verb}" in skills/core/workstream.md`,
       );
     }
-    assert.equal(
-      verbs.includes('approve'),
-      false,
-      'approve must never appear as an executable delegate.py command',
-    );
+    for (const line of body.split('\n').filter((text) => /delegate\.py workstream (approve|advance)\b/.test(text))) {
+      assert.match(line, /--message <id>/, `a consent command without the captured yes: ${line}`);
+    }
+    assert.doesNotMatch(body, /delegate\.py workstream batch (usage|close)/);
+    assert.doesNotMatch(body, /delegate\.py [^\n]*--force/);
   });
 
-  it('defines the {{ARG_VAR}} contract for all nine flows, absent default, start handoff, and unknown/approve rejection', () => {
+  it('approves the route and opens the leva only in start, after the table and the yes', () => {
+    const { body } = loadInputs();
+    const outside = body.replace(flowSection(body, 'start'), '');
+    assert.doesNotMatch(outside, /delegate\.py workstream (approve|batch)\b/);
+    const start = flowSection(body, 'start');
+    const order = [
+      '| # | Task | Role | Model | Executor route | Review route | Cheap reviewer |',
+      'Wait for the explicit yes',
+      'workstream batch open <n>',
+      'workstream approve --message <id>',
+      'Run `atomic-skills:batch`',
+    ].map((text) => [text, start.indexOf(text)]);
+    order.forEach(([text, at], index) => {
+      assert.ok(at >= 0, `start must contain "${text}"`);
+      if (index) assert.ok(at > order[index - 1][1], `"${text}" must come after "${order[index - 1][0]}"`);
+    });
+  });
+
+  it('answers each pull request in pr with one yes per step, and only shows closed and unknown ones', () => {
+    const { body } = loadInputs();
+    const pr = flowSection(body, 'pr');
+    assert.match(pr, /delegate\.py workstream advance <item> --message <id>/);
+    for (const ci of ['no_pr', 'ci_pending', 'ci_failed', 'ci_green', 'merged', 'closed', 'unknown']) {
+      assert.ok(pr.includes(`\`${ci}\``), `pr must say what to do with ${ci}`);
+    }
+    assert.ok(pr.indexOf('fetch') < pr.indexOf('`integrated`'), 'a merged pull request is fetched before it is cleaned');
+    const outside = body.replace(pr, '');
+    assert.doesNotMatch(outside, /delegate\.py workstream advance\b/);
+  });
+
+  it('keeps batch and delegate from asking again for what start approved', () => {
+    const batch = readFileSync(join(REPO_ROOT, 'skills', 'core', 'batch.md'), 'utf8');
+    const delegate = readFileSync(join(REPO_ROOT, 'skills', 'core', 'delegate.md'), 'utf8');
+    for (const [name, text] of [['batch', batch], ['delegate', delegate]]) {
+      assert.match(text, /\/atomic-skills:workstream start/, `${name} must send the operator to start`);
+    }
+    assert.doesNotMatch(batch, /delegate\.py workstream (approve|batch open)/);
+    assert.match(batch, /LEVA <n> FECHADA\. Agora: \/clear/);
+    assert.match(extractHardGate(delegate), /outside a workstream/i);
+  });
+
+  it('defines the {{ARG_VAR}} contract for all eleven flows, absent default, and unknown/approve rejection', () => {
     const { body } = loadInputs();
     assert.ok(body.includes('{{ARG_VAR}}'), 'skill body must reference {{ARG_VAR}}');
     for (const flow of EXPECTED_FLOWS) {
@@ -128,10 +177,9 @@ describe('operator skill /atomic-skills:workstream contract', () => {
       body,
       /^### `status` \(or absent `\{\{ARG_VAR\}\}`\)\r?\n\r?\nRun the panel reads above and display the panel plus the operator queue\. Do not modify state or start a leva\.$/m,
     );
-    assert.match(body, /`start` — .*hand off explicitly to `\/atomic-skills:batch`/);
     assert.match(
       body,
-      /Any other token \(including `approve`, which is not accepted and is not a flow\) — show the nine valid flows/,
+      /Any other token \(including `approve`, which is not accepted and is not a flow\) — show the eleven valid flows/,
     );
     assert.match(
       body,

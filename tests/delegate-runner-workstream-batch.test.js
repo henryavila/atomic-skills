@@ -424,7 +424,7 @@ describe('delegate.py workstream batch (leva)', () => {
     }
     ok(['batch', 'close', '--weekly-pct', '41']);
     assert.match(sessionStart('after-close', 'clear'),
-      /^leva 4 closed; living state: \/state\/ESTADO\.md; next leva: \/atomic-skills:batch$/m);
+      /^leva 4 closed; living state: \/state\/ESTADO\.md; next leva: \/atomic-skills:workstream start$/m);
   });
 
   it('SessionStart of an unbound session with several workstreams still names each batch', () => {

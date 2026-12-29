@@ -2,7 +2,7 @@
 
 > **Iron Law:** `NO LEVA STARTS WITHOUT THE OWNER'S YES AND NONE CLOSES WITHOUT THE CHECK; AT THE END, STOP.`
 
-**Open a leva on a yes, close it on evidence, then stop for /clear**
+**Run the approved leva, close it on evidence, then stop for /clear**
 
 ## Purpose
 
@@ -11,11 +11,12 @@ Bound the orchestrator's work to one closed set of cards, opened on the owner's 
 ## Usage
 
 **When to use:**
-- Starting the next leva of a front after /clear, from its living state file
+- Running the leva that /atomic-skills:workstream start opened and approved
 - Resuming an open leva in a new session
 - Closing a leva: every card has a verdict, the package PR is open and nothing runs in the background
 
 **When NOT to use:**
+- Opening a leva or approving its route (use workstream start)
 - One card on its own, with no front and no living state (use delegate)
 - Choosing what the front should build (use brainstorm)
 - Merging the package PR or deciding for the owner
@@ -26,17 +27,17 @@ Bound the orchestrator's work to one closed set of cards, opened on the owner's 
 
 | Name | Kind | Required | Description |
 |------|------|----------|-------------|
-| `step` | positional | optional | open (default: show the table, record the start, wait for the yes) or close (check the end and close). |
+| `step` | positional | optional | run (default: run the open, approved leva) or close (check the end and close). |
 
 **Examples:**
-- `/atomic-skills:batch` — Read the living state, show the table of the next leva and wait for the yes
+- `/atomic-skills:batch` — Read the living state and run the open, approved leva without asking again
 - `/atomic-skills:batch close` — Check the end of the open leva, record it and stop with the fixed line
 
 ## Metadata
 
 **Dependencies:** `git`, `python3`
 
-**Related:** `delegate`, `progress`
+**Related:** `delegate`, `workstream`, `progress`
 
 **Tags:** `orchestration`, `delegation`, `core`
 

@@ -1,31 +1,35 @@
-This skill is the operator's single conversational surface over the workstream runner. It is a thin adapter: it reads JSON state from the runner, presents the panel and operator queue, records explicit operator decisions and demands through the allowed workstream commands, and hands off explicitly to `/atomic-skills:batch` when the operator asks to start or continue a leva.
+This skill is the operator's single conversational surface over the workstream runner. It is a thin adapter: it reads JSON state from the runner, presents the panel and operator queue, and records what the operator says through the allowed workstream commands. It is the only place where the operator is asked: a workstream is created, a leva and its route are approved, and each push, merge and cleanup is answered here. `/atomic-skills:batch`, `/atomic-skills:delegate` and the review skills work inside the workstream and do not ask again for what was approved here.
 
 If `{{ARG_VAR}}` was provided, inspect its first token:
+- `init` — create a workstream: goal, done-when and home, after the operator confirms them.
 - `status` (or absent `{{ARG_VAR}}`) — show the panel and operator queue only; start nothing.
 - `decide` — present open decisions (question, options, recommendation), wait for the operator's literal reply, capture a fresh single-use message id (hook or `workstream say`), and record `workstream decide`.
 - `triage` — show untriaged messages, `inbox` items, and loose ends, propose destinations, confirm, and run `workstream triage` (plus `workstream add` when creating an item).
 - `add` — add an operator demand (`inbox`, `decision`, `operator_task`, or `wait`), defaulting to `--next` while a leva is open.
 - `edit` — change the question, options or recommendation of a decision nobody answered yet.
 - `policy` — show the policy (what the agent does alone, parallel cards, push, message storage) and change it with the operator's explicit yes.
+- `start` — show the batch table, wait for the yes, open the leva and approve its route, then run `atomic-skills:batch`; or resume the open leva.
+- `pr` — show what waits for the operator on each pull request and answer it with one yes per step.
 - `wait-ci` — wait for the pull requests of delivered cards, only when the operator asks.
-- `start` — show leva readiness and hand off explicitly to `/atomic-skills:batch` (in this conversation, or the operator runs `/atomic-skills:batch` in a separate orchestrator session).
 - `close` — mark items `done` or `drop` as requested, pre-check readiness, and run `workstream close` only on explicit owner request.
-- Any other token (including `approve`, which is not accepted and is not a flow) — show the nine valid flows (`status`, `decide`, `triage`, `add`, `edit`, `policy`, `wait-ci`, `start`, `close`) as help and ask the operator what they want to do via {{ASK_USER_QUESTION_TOOL}}; never guess.
+- Any other token (including `approve`, which is not accepted and is not a flow) — show the eleven valid flows (`init`, `status`, `decide`, `triage`, `add`, `edit`, `policy`, `start`, `pr`, `wait-ci`, `close`) as help and ask the operator what they want to do via {{ASK_USER_QUESTION_TOOL}}; never guess.
 
 ## Iron Law
 
 THE OPERATOR SPEAKS; THE AGENT RECORDS; THE RUNNER DECIDES.
 
 <HARD-GATE>
-- Never run `pipeline`, `advance`, `run`, `record`, `resume`, `kill`, `merge`, `workstream batch open/usage/close`, or `workstream approve`, and never select or switch a workstream by mutable session binding (never use `workstream bind`).
-- Never run `workstream decide` without an explicit operator message from this conversation and a fresh, single-use captured message id (from the hook or `workstream say`): never reuse an old, already consumed, or already triaged id, and never fabricate or invent a message id.
-- In the no-hook path, pass only the literal text of the operator's current message to `workstream say --text`, and pass only the captured id to `workstream decide --message`.
+- Never run `pipeline`, `run`, `record`, `resume`, `kill`, `merge`, or `workstream batch usage/close`, and never select or switch a workstream by mutable session binding (never use `workstream bind`).
+- Never run `workstream batch open` or `workstream approve` outside `start`, or before the operator's explicit yes to the table shown there.
+- Never run `workstream advance` without `--message`, outside `pr`, or before the operator's explicit yes to that one step of that one card.
+- Never run `workstream decide`, `workstream approve` or `workstream advance` without an explicit operator message from this conversation and a fresh, single-use captured message id (from the hook or `workstream say`): never reuse an old, already consumed, or already triaged id, and never fabricate or invent a message id.
+- In the no-hook path, pass only the literal text of the operator's current message to `workstream say --text`, and pass only the captured id to `--message`.
 - Never run `workstream policy set` without the operator's explicit yes to the exact change in this conversation: the policy decides what the agent pushes and merges alone and whether the operator's words are committed.
 - Never answer a decision for the operator; always show the question, options, and recommendation before deciding.
 - Never edit events, `STATUS.md`, cards, or `inbox.jsonl` by hand; only the runner writes workstream state.
-- Never start or continue a leva automatically or in the background; only hand off to `/atomic-skills:batch` upon explicit operator request.
+- Never start or continue a leva automatically or in the background; `start` runs only when the operator asks for it.
 - Never pass `--force` or run `workstream close` without an explicit owner request; a runner refusal is the answer — show the refusal reason and stop without bypassing it.
-- Always show the approved route (executor, review route, cheap reviewer, and any Muse or risk warning) in the panel without approving it.
+- Always show the approved route (executor, review route, cheap reviewer, and any Muse or risk warning) in the panel; showing it approves nothing.
 - If the first token of `{{ARG_VAR}}` is unknown (including `approve`), show the help list of valid flows and ask the operator; never guess.
 </HARD-GATE>
 
@@ -42,7 +46,7 @@ The `UserPromptSubmit` hook agrees with this order: with several workstreams ope
 
 If nothing matches and multiple workstreams are open, the runner exits 2 and lists the open workstream ids. Show that refusal directly without guessing; to target another workstream, run from its worktree or branch, or pass `--workstream <id>` explicitly on that command. Never use `workstream bind` to select or switch workstreams.
 
-Step 4 matches a closed workstream, so it can still be read. Every write to it (`say`, `add`, `edit`, `triage`, `decide`, `policy set`, `approve`, `card`, `done`, `drop`, `batch open|usage|close`) exits 2 with `workstream "<id>" is closed`: show the refusal and ask which open workstream the operator means, then pass `--workstream <id>`.
+Step 4 matches a closed workstream, so it can still be read. Every write to it (`say`, `add`, `edit`, `triage`, `decide`, `policy set`, `approve`, `card`, `advance`, `done`, `drop`, `batch open|usage|close`) exits 2 with `workstream "<id>" is closed`: show the refusal and ask which open workstream the operator means, then pass `--workstream <id>`.
 
 To discover all registered workstreams (open and closed) locally without calling `gh` or mutating state, use {{BASH_TOOL}}:
 
@@ -72,16 +76,27 @@ python3 {{ASSETS_PATH}}/delegate.py workstream inbox --json [--workstream <id>]
 
 Present the panel from those JSON outputs:
 
-1. **Workstream & Route**: show `goal`, `done_when`, `home`, `unpushed`, `skipped_events`, and `loose_ends` from `status --json`. When `approval` is present, show the approved executor `route`, `review_route`, `allow_claude_review` (cheap reviewer), and `allow_muse` / risk notice — display only, never approve.
+1. **Workstream & Route**: show `goal`, `done_when`, `home`, `unpushed`, `skipped_events`, and `loose_ends` from `status --json`. When `approval` is present, show the approved executor `route`, `review_route`, `allow_claude_review` (cheap reviewer), and `allow_muse` / risk notice — display only.
 2. **Operator Queue** from `next --json`:
    - Top-level `operator` entries (`decision` with `item`, `title`, `options`, `recommendation`; and `operator_task` with `item`, `title`; note that top-level `operator` entries carry no `actor` field).
-   - Top-level `action` when `action.actor == "operator"` (such as `approve_route`).
+   - Top-level `action` when `action.actor == "operator"` (such as `approve_route`, answered in `start`, or `ci_no_pr`, `ci_green`, `ci_merged`, `ci_closed`, `ci_unknown` and `integrated`, answered in `pr`).
    - Treat `parallel` as agent-only actions (`actor: "agent"`).
    - Display `outside` strictly as information (items, loose ends, or `actor: "operator"` notices outside the open leva).
 3. **Untriaged Messages & Inbox Items**: read message text (`id`, `at`, `session`, optional `source`, `text`) and untriaged `inbox` items from `workstream inbox --json` (use `--all` only when inspecting history). Do not rely on `status` or `next` plain text for message content.
 4. **Leva Readiness** from `batch` (`status --json` / `next --json`): show `id`, `open`, verdict counts (`with_verdict` of `items`), `state_file`, `spent` vs `budget` (and `over_budget`), and `can_close` with `reasons`. Quote the fixed line `LEVA <n> FECHADA. Agora: /clear` only when the runner itself actually prints it (from `batch close` or the `Stop` hook); never construct or emit it on your own.
 
 ## Flows
+
+### `init`
+
+1. Ask for what the operator has not said yet: the goal (one sentence), the done-when (what proves it is finished) and a short id. Propose wording, never invent a goal.
+2. Show the four facts that will be recorded and wait for the operator to confirm them: id, goal, done-when and home. The home is a worktree of its own, `<repo>-delegate/<id>` beside the primary tree on the branch `workstream/<id>`, cut from `origin/main`; when the project integrates elsewhere, show the ref and pass `--integration-ref`.
+3. After the confirmation, run:
+   ```bash
+   python3 {{ASSETS_PATH}}/delegate.py workstream init <id> --goal "<goal>" --done-when "<done-when>" --create-home [--integration-ref <ref>]
+   ```
+   A refusal (the id, path or branch exists, or the ref names no commit here) creates nothing: show it and ask.
+4. The workstream starts with `push manual` and no `agent_does`, so every push, merge and cleanup waits for the operator in `pr`; `policy` changes that. `init` opens no leva: say that `add` records demands and `start` begins the work.
 
 ### `status` (or absent `{{ARG_VAR}}`)
 
@@ -146,6 +161,56 @@ Only for a `decision` that is still open; an answered or dropped one is refused,
    python3 {{ASSETS_PATH}}/delegate.py workstream policy set [--max-parallel <n>] [--push manual|always] [--store-messages true|false] [--agent-does <name>]... [--no-agent-does] --message <id> [--workstream <id>]
    ```
 
+### `start`
+
+Only when the operator explicitly asks to start or continue a leva. Read `workstream status --json` and `workstream next --json` first.
+
+**A leva is open** (`batch.open === true`): show its readiness summary (`can_close`, `reasons`, `state_file`, `spent`/budget, verdicts). When `approval` covers the route of every card still to run, go to step 6 with no table and no new yes. When it does not (a card came in with another route), do steps 2 to 6 for those cards without `batch open`.
+
+**No leva is open:**
+
+1. List the cards of the next leva: the items the last leva carried, the ones that wait outside it and what the living state file calls the next leva. A card that is not registered yet, or has no route, is prepared first as `atomic-skills:delegate` says (worktree, `workstream add card`, `workstream card`); preparing launches nothing and needs no yes. With no card at all, say so and stop.
+2. Show the batch table, one row per card. The routes are the ones on the item; the model is that of the first profile of the route:
+
+   | # | Task | Role | Model | Executor route | Review route | Cheap reviewer |
+   |---|---|---|---|---|---|---|
+
+   Below it, show the leva number, the living state file (`batch.state_file` of the last leva, or the path you propose for the first one), the package branch and the budget when there are any, and every warning a profile of the route carries. "Cheap reviewer" is `none` or a named profile; the yes covers it, or a Muse profile, only when the table names it.
+3. Wait for the explicit yes to this table. Asking for `start` is not that yes, and a changed table needs a new one. Then get the message id as in `decide`: the hook's `<m-id>` for that reply, or `workstream say` with its literal text.
+4. Open the leva, with the weekly percentage read from the host's meter (`get_usage`) and one `--item` per card or item of the table that the last leva did not carry:
+   ```bash
+   python3 {{ASSETS_PATH}}/delegate.py workstream batch open <n> --state <living state file> --weekly-pct <n> [--package-branch <branch>] [--budget-tokens <n>] [--budget-weekly-pct <n>] [--item <id>]... [--workstream <id>]
+   ```
+5. Approve the route with that same yes. The last approval replaces the earlier one, so name every executor and reviewer profile of every card of the leva, not only the new ones:
+   ```bash
+   python3 {{ASSETS_PATH}}/delegate.py workstream approve --message <id> --route <profiles> --review-route <profiles> [--allow-claude-review] [--allow-muse] [--workstream <id>]
+   ```
+   If the runner refuses, show the refusal and stop: no card runs. The leva stays open and the message stays usable; `start` resumes here.
+6. Run `atomic-skills:batch` in this conversation, or tell the operator to run it in a separate orchestrator session. It finds the open leva and its approved route, runs the cards and closes the leva without asking again. Where that skill is not installed (it is Claude Code only), say so before step 3 and open nothing.
+
+### `pr`
+
+A captured message or another card can hide a pull request in `next`, so read the cards from `workstream status --json`: each delivered card has `state`, and in state `ci` also `ci`, `url` and `number`. Show one line per card and what it asks of the operator:
+
+| `state` / `ci` | What to show and ask |
+|---|---|
+| `no_pr` | "push the branch and open the pull request?" On the yes, `advance`. |
+| `ci_pending` | The checks are running: nothing to answer. Offer `wait-ci`. |
+| `ci_failed` | The checks failed: the orchestrator fixes them. Nothing to answer. |
+| `ci_green` | "merge the pull request?" On the yes, `advance`. |
+| `merged` | Merged on the host: run `git -C <home> fetch`, read the status again and go on with the row `integrated`. If the card is still `merged`, show the integration ref and ask. |
+| `integrated` | "remove the worktree and delete the branch?" On the yes, `advance`. |
+| `closed` | Only the facts and the choices: reopen it on the host, drop the card with a reason, or write a new card. |
+| `unknown` | Only the facts (`gh` did not answer, or answered something unexpected) and the choices: read again, or check `gh auth status`. |
+
+When the policy lets the agent take a step alone (`push always`, `merge_on_green_ci`, `remove_integrated_worktree`), show the step as the orchestrator's and do not ask for it.
+
+One yes answers one step of one card. Ask, wait for the explicit reply, get its message id as in `decide`, and run:
+```bash
+python3 {{ASSETS_PATH}}/delegate.py workstream advance <item> --message <id> [--workstream <id>]
+```
+The runner reads the state again and decides the step itself, so compare the step it prints with the one the operator said yes to. Exit 2 means the state calls for no step or the message is unknown or used; exit 1 means the step failed and the message is still usable. Show either one and stop; never merge, push or delete by another path.
+
 ### `wait-ci`
 
 Only when the operator asks to wait for the checks. It reads pull requests through `gh`, writes nothing and never merges.
@@ -154,15 +219,7 @@ Only when the operator asks to wait for the checks. It reads pull requests throu
 python3 {{ASSETS_PATH}}/delegate.py workstream wait-ci [--timeout <seconds>] [--workstream <id>]
 ```
 
-Exit 2 means a pending pull request settled: the changed cards are on stderr as `<item> <value> <url>`; show them. Exit 0 with no output means nothing was pending, the time ended or `gh` did not answer: read `workstream status --json` and show each card's `ci` instead of saying the checks passed. Merging stays with the orchestrator.
-
-### `start`
-
-Only when the operator explicitly asks to start or continue the next leva:
-
-1. Read `workstream status --json` and `workstream next --json` and show the leva readiness summary (`can_close`, `reasons`, `state_file`, `spent`/budget, verdicts).
-2. Hand off explicitly to `/atomic-skills:batch` in this same conversation, or tell the operator they can run `/atomic-skills:batch` in a separate orchestrator session.
-3. Stop there. `/atomic-skills:batch` runs in the orchestrator context and owns the batch table + explicit yes, `workstream batch open/usage/close`, and `workstream approve --message <id>` (using the captured yes message). This operator skill never executes `approve` or `batch` commands and never starts a leva automatically or in the background.
+Exit 2 means a pending pull request settled: the changed cards are on stderr as `<item> <value> <url>`; show them. Exit 0 with no output means nothing was pending, the time ended or `gh` did not answer: read `workstream status --json` and show each card's `ci` instead of saying the checks passed. A merge is answered in `pr`.
 
 ### `close`
 
@@ -181,7 +238,7 @@ Only when the operator explicitly asks to start or continue the next leva:
 
 ## Privacy and Audit Trail
 
-- **Messages** captured by hook (`source: "hook"`) or `workstream say` (`source: "cli"`) keep their text only in local `inbox.jsonl` outside the repository (`$ATOMIC_SKILLS_HOME/delegate/workstreams/<slug>/<id>/inbox.jsonl`) by default (`policy.store_messages: false`), whereas `policy.store_messages: true` commits `text` on `decided`/`approved` events under `.atomic-skills/workstreams/<id>/events/` and exposes `approval.text` in `workstream status --json`; locally, message text is printed only by `workstream inbox` (text/`--json`), `workstream say --json` (the captured message object), and the `Stop` hook block reason (truncated to 80 characters), while `status` and `next` show only untriaged message ids and counts.
-- `policy.store_messages` defaults to `false`: `decide` and `approve` events commit only the message id and SHA-256 hash (`message` + `message_sha256` on `decided`, nested `message: {id, sha256}` on `approved`) and omit `text` unless `policy.store_messages` is `true` (when `true`, `text` is stored on the event).
+- **Messages** captured by hook (`source: "hook"`) or `workstream say` (`source: "cli"`) keep their text only in local `inbox.jsonl` outside the repository (`$ATOMIC_SKILLS_HOME/delegate/workstreams/<slug>/<id>/inbox.jsonl`) by default (`policy.store_messages: false`), whereas `policy.store_messages: true` commits `text` on `decided`/`approved`/`advanced` events under `.atomic-skills/workstreams/<id>/events/` and exposes `approval.text` in `workstream status --json`; locally, message text is printed only by `workstream inbox` (text/`--json`), `workstream say --json` (the captured message object), and the `Stop` hook block reason (truncated to 80 characters), while `status` and `next` show only untriaged message ids and counts.
+- `policy.store_messages` defaults to `false`: `decide`, `approve` and `advance --message` events commit only the message id and SHA-256 hash (`message` + `message_sha256` on `decided`, nested `message: {id, sha256}` on `approved` and `advanced`) and omit `text` unless `policy.store_messages` is `true` (when `true`, `text` is stored on the event).
 - **`inbox` items** created with `workstream add inbox --text` commit their `text` in `item_created` and expose it in `status --json` and `inbox --json`, while `status`/`next` plain text and hooks omit item `text`.
 - `workstream say` combined with single-use `--message`, recorded `source`/session/timestamp, and the `<HARD-GATE>` above provides a procedural consent audit trail (the CLI cannot cryptographically prove a human typed `--text`).

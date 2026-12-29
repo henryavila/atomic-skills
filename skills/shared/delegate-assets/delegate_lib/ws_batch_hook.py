@@ -9,7 +9,7 @@ machine. When the batch can close, the text is the fixed line of D1; an
 unreadable event file keeps it from closing, so the hook shows the status.
 
 `SessionStart` (startup, resume, clear) names the living state file of the
-open or last batch and the skill to resume it, so a session that starts after
+open or last batch and the skill that resumes it or starts the next, so a session that starts after
 `/clear` finds the front without the old session id.
 
 Both read only local facts: the committed events, `runs.jsonl` and the package
@@ -26,7 +26,8 @@ from delegate_lib.ws_batch import (
 from delegate_lib.ws_items import fold_events
 from delegate_lib.ws_store import read_events, read_runs, workstream_folder
 
-RESTART_HINT = "/atomic-skills:batch"
+RESUME_HINT = "/atomic-skills:batch"
+NEXT_HINT = "/atomic-skills:workstream start"
 
 
 def notices_file(session):
@@ -102,5 +103,5 @@ def session_batch_line(home, ws_id):
         return ""
     state = batch["state_file"] or "-"
     if batch["closed"] is None:
-        return "leva %s open; living state: %s; resume with %s" % (batch["id"], state, RESTART_HINT)
-    return "leva %s closed; living state: %s; next leva: %s" % (batch["id"], state, RESTART_HINT)
+        return "leva %s open; living state: %s; resume with %s" % (batch["id"], state, RESUME_HINT)
+    return "leva %s closed; living state: %s; next leva: %s" % (batch["id"], state, NEXT_HINT)

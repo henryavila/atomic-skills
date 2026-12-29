@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>📦 Batch — One Leva at a Time, Opened on a Yes and Closed on Evidence · Atomic Skills</title>
-<meta name="description" content="Open a leva on a yes, close it on evidence, then stop for /clear">
+<meta name="description" content="Run the approved leva, close it on evidence, then stop for /clear">
 <link rel="stylesheet" href="../../assets/ds.css">
 <script>(function(){var K="as-color-scheme";function read(){try{var v=localStorage.getItem(K);return v==='light'||v==='dark'?v:'system'}catch(e){return'system'}}function apply(mode){var r=document.documentElement;if(mode==='light'||mode==='dark')r.setAttribute('data-theme',mode);else r.removeAttribute('data-theme');document.querySelectorAll('[data-theme-set]').forEach(function(b){b.setAttribute('aria-checked',String(b.getAttribute('data-theme-set')===mode))})}apply(read());document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-theme-set]');if(!b)return;var mode=b.getAttribute('data-theme-set');try{localStorage.setItem(K,mode)}catch(err){}apply(mode)});document.addEventListener('DOMContentLoaded',function(){apply(read())})})();</script>
 </head>
@@ -33,7 +33,7 @@
         <span class="badge badge-module">core</span>
       </div>
       <h1>📦 Batch — One Leva at a Time, Opened on a Yes and Closed on Evidence</h1>
-      <p class="lede">Open a leva on a yes, close it on evidence, then stop for /clear</p>
+      <p class="lede">Run the approved leva, close it on evidence, then stop for /clear</p>
       <div class="iron-law">NO LEVA STARTS WITHOUT THE OWNER&#39;S YES AND NONE CLOSES WITHOUT THE CHECK; AT THE END, STOP.</div>
     </section>
 
@@ -45,7 +45,7 @@
     <section class="section">
       <h2>When to use</h2>
       <ul class="plain">
-<li>Starting the next leva of a front after /clear, from its living state file</li>
+<li>Running the leva that /atomic-skills:workstream start opened and approved</li>
 <li>Resuming an open leva in a new session</li>
 <li>Closing a leva: every card has a verdict, the package PR is open and nothing runs in the background</li>
 </ul>
@@ -54,6 +54,7 @@
     <section class="section">
       <h2>When not to use</h2>
       <ul class="plain">
+<li>Opening a leva or approving its route (use workstream start)</li>
 <li>One card on its own, with no front and no living state (use delegate)</li>
 <li>Choosing what the front should build (use brainstorm)</li>
 <li>Merging the package PR or deciding for the owner</li>
@@ -63,7 +64,7 @@
     <section class="section">
       <h2>Examples</h2>
       <ul class="list-stack">
-<li><div class="cmd">/atomic-skills:batch</div><div class="desc">Read the living state, show the table of the next leva and wait for the yes</div></li>
+<li><div class="cmd">/atomic-skills:batch</div><div class="desc">Read the living state and run the open, approved leva without asking again</div></li>
 <li><div class="cmd">/atomic-skills:batch close</div><div class="desc">Check the end of the open leva, record it and stop with the fixed line</div></li>
 </ul>
     </section>
