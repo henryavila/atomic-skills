@@ -53,7 +53,7 @@ process.exit(1);
 
 const PR_URL = 'https://example.test/pr/7';
 const PR_NUMBER = 7;
-const YES_COMMAND = /workstream advance C1 --workstream \S+ --message <id>$/;
+const YES_COMMAND = /workstream advance C1 --workstream \S+ --message <id> --step (opened_pr|merged|cleaned)$/;
 
 function pullRequest(state, checks = []) {
   return {
@@ -466,7 +466,7 @@ describe('delegate.py workstream pull request facts, next and advance', () => {
       } else {
         assert.equal(next.action.actor, 'operator', wsId);
         assert.match(next.action.command,
-          new RegExp(`workstream advance ${cardId} --workstream ${wsId} --message <id>$`), wsId);
+          new RegExp(`workstream advance ${cardId} --workstream ${wsId} --message <id> --step cleaned$`), wsId);
       }
     }
   });
@@ -569,6 +569,19 @@ describe('delegate.py workstream pull request facts, next and advance', () => {
     assertRefused(advanceWith(yes, GREEN), /was already used/, before);
     assertRefused(advanceWith('m-00000000', GREEN), /is not in the inbox/, before);
     assert.equal(ghCalls('pr merge').length, 1);
+  });
+
+  it('a yes to the push never merges a pull request that turned green meanwhile', () => {
+    init('WS');
+    addCard('WS', 'C1');
+    delivered('WS', 'C1');
+    const yes = say('WS', 'pode enviar');
+    const before = events('WS').length;
+    const named = (step) => ws(['advance', 'C1', '--message', yes, '--step', step], GREEN);
+    assertRefused(named('opened_pr'), /the yes was for opened_pr, but the state now calls for merged/, before);
+    assert.equal(ghCalls('pr merge').length, 0);
+    const res = named('merged');
+    assert.equal(res.status, 0, res.stderr);
   });
 
   it('a yes merges nothing while the checks are not green', () => {

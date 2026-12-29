@@ -70,7 +70,7 @@ Só `start` abre leva, e só depois do sim; por isso uma leva aberta é uma leva
 - **Formatos dos eventos:** `decided` tem `message` (id) e `message_sha256` no topo; `approved` tem `message: {id, sha256}` aninhado (sem `message_sha256` no topo). Com `store_messages: true`, o texto vai em `text`; com `false` (default de `init`), não vai.
 - **Limite honesto:** o CLI não prova criptograficamente que um humano digitou o texto passado a `say --text`. A garantia é procedural: HARD-GATE do agente operador + id single-use + `source`/sessão/timestamp gravados. O documento e a skill nunca chamam isso de "unforgeable".
 
-- **`advance --message`:** o sim libera um passo de um cartão, qualquer que seja a política. O passo sai só do estado (o merge exige os checks verdes lidos no mesmo comando); leitura, passo e eventos correm sob o lock do workstream; o evento `advanced` guarda `message: {id, sha256}`; se o passo falha, nada é gravado e a mensagem continua usável.
+- **`advance --message`:** o sim libera um passo de um cartão, qualquer que seja a política. O passo sai só do estado (o merge exige os checks verdes lidos no mesmo comando); `--step` nomeia o passo a que o operador disse sim e o runner recusa se o estado agora pede outro; leitura, passo e eventos correm sob o lock do workstream; o evento `advanced` guarda `message: {id, sha256}`; se o passo falha, nada é gravado e a mensagem continua usável.
 
 ## Privacidade: mensagens × itens
 
@@ -98,7 +98,7 @@ Chegar uma demanda nova não abre nem fecha leva. A ordem do `start` é: tabela,
 
 ## Responder pull requests (`pr`)
 
-O fluxo lê os cartões de `status --json`, porque uma mensagem capturada ou outro cartão pode esconder o pull request no `next`. `no_pr`, `ci_green` e `integrated` pedem um sim e rodam `workstream advance <item> --message <id>`; `merged` faz `git fetch` e depois limpa; `ci_pending` e `ci_failed` não pedem nada; `closed` e `unknown` só mostram os fatos e as escolhas.
+O fluxo lê os cartões de `status --json`, porque uma mensagem capturada ou outro cartão pode esconder o pull request no `next`. `no_pr`, `ci_green` e `integrated` pedem um sim e rodam `workstream advance <item> --message <id> --step <passo>`; `merged` faz `git fetch` e depois limpa; `ci_pending` e `ci_failed` não pedem nada; `closed` e `unknown` só mostram os fatos e as escolhas.
 
 ## Novos pedidos com leva aberta
 

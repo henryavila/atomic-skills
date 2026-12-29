@@ -102,7 +102,7 @@ describe('operator skill /atomic-skills:workstream contract', () => {
       /Never start or continue a leva automatically or in the background/,
     );
     assert.match(hardGate, /Never run `workstream batch open` or `workstream approve` outside `start`/);
-    assert.match(hardGate, /Never run `workstream advance` without `--message`/);
+    assert.match(hardGate, /Never run `workstream advance` without `--message` and `--step`/);
   });
 
   it('uses only allowed workstream verbs in delegate.py command literals', () => {
@@ -143,7 +143,7 @@ describe('operator skill /atomic-skills:workstream contract', () => {
   it('answers each pull request in pr with one yes per step, and only shows closed and unknown ones', () => {
     const { body } = loadInputs();
     const pr = flowSection(body, 'pr');
-    assert.match(pr, /delegate\.py workstream advance <item> --message <id>/);
+    assert.match(pr, /delegate\.py workstream advance <item> --message <id> --step <step>/);
     for (const ci of ['no_pr', 'ci_pending', 'ci_failed', 'ci_green', 'merged', 'closed', 'unknown']) {
       assert.ok(pr.includes(`\`${ci}\``), `pr must say what to do with ${ci}`);
     }

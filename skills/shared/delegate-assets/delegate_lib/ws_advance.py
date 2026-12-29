@@ -161,6 +161,9 @@ def cmd_advance(a, slug, ws_id, home):
         next_text = render_next_text(
             next_payload((slug, ws_id, home), (events, skipped, definition, items), states))
         _refuse('item "%s" in state %s calls for no step' % (a.item, info.get("state")), next_text)
+    if a.step and a.step != step:
+        usage_error("the yes was for %s, but the state now calls for %s; ask again"
+                    % (a.step, step))
     result = _perform(step, {"item": item, "info": info, "home": home,
                              "ws_id": ws_id, "definition": definition})
     data = {"item": a.item, "step": step, "result": result}
@@ -176,5 +179,7 @@ def add_advance_parser(commands):
     advance = commands.add_parser("advance")
     advance.add_argument("item")
     advance.add_argument("--message", help="the operator's captured yes to this one step")
+    advance.add_argument("--step", choices=("opened_pr", "merged", "cleaned"),
+                         help="refuse when the state calls for another step than this one")
     advance.add_argument("--workstream")
     advance.set_defaults(f=cmd_advance)

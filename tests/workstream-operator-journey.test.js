@@ -89,7 +89,7 @@ describe('the operator journey through /atomic-skills:workstream', () => {
 
   function answer(ci, text, step) {
     assert.equal(card().ci ?? card().state, ci);
-    assert.match(ws('advance', 'C1', '--message', say(text)), new RegExp(`advanced C1: ${step}`));
+    assert.match(ws('advance', 'C1', '--message', say(text), '--step', step), new RegExp(`advanced C1: ${step}`));
   }
 
   function events() {

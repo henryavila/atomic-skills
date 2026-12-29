@@ -21,7 +21,7 @@ THE OPERATOR SPEAKS; THE AGENT RECORDS; THE RUNNER DECIDES.
 <HARD-GATE>
 - Never run `pipeline`, `run`, `record`, `resume`, `kill`, `merge`, or `workstream batch usage/close`, and never select or switch a workstream by mutable session binding (never use `workstream bind`).
 - Never run `workstream batch open` or `workstream approve` outside `start`, or before the operator's explicit yes to the table shown there.
-- Never run `workstream advance` without `--message`, outside `pr`, or before the operator's explicit yes to that one step of that one card.
+- Never run `workstream advance` without `--message` and `--step`, outside `pr`, or before the operator's explicit yes to that one step of that one card.
 - Never run `workstream decide`, `workstream approve` or `workstream advance` without an explicit operator message from this conversation and a fresh, single-use captured message id (from the hook or `workstream say`): never reuse an old, already consumed, or already triaged id, and never fabricate or invent a message id.
 - In the no-hook path, pass only the literal text of the operator's current message to `workstream say --text`, and pass only the captured id to `--message`.
 - Never run `workstream policy set` without the operator's explicit yes to the exact change in this conversation: the policy decides what the agent pushes and merges alone and whether the operator's words are committed.
@@ -207,9 +207,9 @@ When the policy lets the agent take a step alone (`push always`, `merge_on_green
 
 One yes answers one step of one card. Ask, wait for the explicit reply, get its message id as in `decide`, and run:
 ```bash
-python3 {{ASSETS_PATH}}/delegate.py workstream advance <item> --message <id> [--workstream <id>]
+python3 {{ASSETS_PATH}}/delegate.py workstream advance <item> --message <id> --step <step> [--workstream <id>]
 ```
-The runner reads the state again and decides the step itself, so compare the step it prints with the one the operator said yes to. Exit 2 means the state calls for no step or the message is unknown or used; exit 1 means the step failed and the message is still usable. Show either one and stop; never merge, push or delete by another path.
+`<step>` is the one the operator said yes to: `opened_pr` for `no_pr`, `merged` for `ci_green`, `cleaned` for `integrated`. The runner reads the state again and never takes another step. Exit 2 means the state calls for no step or now for another one, or the message is unknown or used; exit 1 means the step failed and the message is still usable. Show either one and stop; never merge, push or delete by another path.
 
 ### `wait-ci`
 
