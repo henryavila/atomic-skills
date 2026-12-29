@@ -50,6 +50,13 @@ describe('the operator journey through /atomic-skills:workstream', () => {
     git(repoDir, 'push', '-q', 'origin', 'HEAD:main');
     git(repoDir, 'fetch', '-q', 'origin');
     git(root, 'clone', '-q', join(root, 'origin.git'), 'host');
+    // A fetch or merge may leave git maintenance writing in the background
+    // while afterEach removes the folder.
+    for (const name of ['repo', 'host', 'origin.git']) {
+      git(join(root, name), 'config', 'maintenance.auto', 'false');
+      git(join(root, name), 'config', 'gc.auto', '0');
+      git(join(root, name), 'config', 'receive.autogc', 'false');
+    }
     const { binDir } = makeFakeBin(root);
     const gh = join(root, 'fake-gh');
     writeFileSync(gh, GH);
@@ -73,7 +80,7 @@ describe('the operator journey through /atomic-skills:workstream', () => {
   });
 
   afterEach(() => {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   function ok(args, extra = {}) {
