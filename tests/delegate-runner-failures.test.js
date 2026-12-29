@@ -115,7 +115,7 @@ describe('delegate.py runner', () => {
     return `${base}${separator}HEAD`;
   }
   function reviewArgs(extra = [], profile = 'agy-review') {
-    return ['run', '--id', 'D8', '--task', 'review input', '--role', 'review',
+    return ['run', '--id', 'D8', '--task', 'review input', '--role', 'review', '--author-family', 'anthropic',
       '--profile', profile, '--cwd', repoDir, '--card', reviewCardPath,
       '--out', outDir, '--confirmed', ...extra];
   }
@@ -162,15 +162,17 @@ spec.loader.exec_module(d)
       const [rec] = readLogRecords(atomicHome);
       const prompt = readFileSync(rec.prompt, 'utf8');
       const diff = execFileSync('git', ['-C', repoDir, 'diff', range], { encoding: 'utf8' });
+      // The review runs in a copy of the tip, so the names became commit ids.
+      const ids = range.split('..').map((name) => git(repoDir, 'rev-parse', name)).join('..');
       assert.equal(rec.diff_bytes, Buffer.byteLength(diff));
       assert.deepEqual(rec.attached, ['card.md', 'extra.md']);
       assert.equal(readFileSync(reviewCardPath, 'utf8'), original);
-      assert.ok(prompt.startsWith(original.replaceAll('{{DIFF_RANGE}}', range)));
+      assert.ok(prompt.startsWith(original.replaceAll('{{DIFF_RANGE}}', ids)));
       assert.match(prompt, /## Attached: card\.md\n/);
       assert.ok(prompt.indexOf('## Attached: extra.md') > prompt.indexOf('## Attached: card.md'));
-      assert.ok(prompt.indexOf(`## Diff ${range}`) > prompt.indexOf('## Attached: extra.md'));
+      assert.ok(prompt.indexOf(`## Diff ${ids}`) > prompt.indexOf('## Attached: extra.md'));
       assert.ok(prompt.includes(diff));
-      const diffBlock = prompt.slice(prompt.indexOf(`## Diff ${range}`)).split('\n');
+      const diffBlock = prompt.slice(prompt.indexOf(`## Diff ${ids}`)).split('\n');
       assert.ok(diffBlock.some(line => /^`{7,}(diff)?$/.test(line)), 'diff fence must exceed six backticks');
       assert.match(prompt, /`{8,}\nextra card/);
       const argv = JSON.parse(readFileSync(argvFile, 'utf8'));
@@ -273,7 +275,7 @@ spec.loader.exec_module(d)
       }
       const res = runDelegate([
         'run', '--id', 'T-REVIEW-OUTPUT', '--task', label,
-        '--role', 'review', '--profile', profile,
+        '--role', 'review', '--author-family', 'anthropic', '--profile', profile,
         ...(profile.startsWith('agy') ? ['--diff-range', reviewRange()] : []),
         '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
       ], { ...baseEnv, ...env });
@@ -306,7 +308,7 @@ spec.loader.exec_module(d)
     it(`run ${label} launches an OpenCode review with the Flash model`, () => {
       const res = runDelegate([
         'run', '--id', 'T-FLASH-REVIEW', '--task', label,
-        ...args,
+        ...args, '--author-family', 'anthropic',
         '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
       ], baseEnv);
       assert.equal(res.status, 0, res.stderr);
@@ -336,7 +338,7 @@ spec.loader.exec_module(d)
     it(`run --role ${role} with raw opencode hy4 is refused before launch`, () => {
       const res = runDelegate([
         'run', '--id', 'T-REFUSED', '--task', `refused ${role}`,
-        '--role', role, '--executor', 'opencode', '--model', 'opencode-go/hy4',
+        '--role', role, '--author-family', 'anthropic', '--executor', 'opencode', '--model', 'opencode-go/hy4',
         '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
       ], baseEnv);
       assert.equal(res.status, 2, res.stderr);
@@ -370,7 +372,7 @@ spec.loader.exec_module(d)
     it(`run ${label} launches OpenCode with the Muse Spark model`, () => {
       const res = runDelegate([
         'run', '--id', 'T-MUSE', '--task', label,
-        ...args,
+        ...args, '--author-family', 'anthropic',
         '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
       ], baseEnv);
       assert.equal(res.status, 0, res.stderr);
@@ -392,7 +394,7 @@ spec.loader.exec_module(d)
     it(`DELEGATE_OPENCODE_MODEL cannot point ${profile} at Muse Spark`, () => {
       const res = runDelegate([
         'run', '--id', 'T-ENV-MUSE', '--task', 'environment model override',
-        '--role', profile === 'flash' ? 'implement' : 'review', '--profile', profile,
+        '--role', profile === 'flash' ? 'implement' : 'review', '--author-family', 'anthropic', '--profile', profile,
         '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
       ], { ...baseEnv, DELEGATE_OPENCODE_MODEL: 'opencode-go/muse-spark-1.3-contributor' });
       assert.equal(res.status, 2, res.stderr);
@@ -454,7 +456,7 @@ spec.loader.exec_module(d)
   ]) {
     it(`run --role review refuses ${label} before launch`, () => {
       const res = runDelegate([
-        'run', '--id', 'T-SAME-FAMILY', '--task', label, '--role', 'review', ...args,
+        'run', '--id', 'T-SAME-FAMILY', '--task', label, '--role', 'review', '--author-family', 'anthropic', ...args,
         '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
       ], baseEnv);
       assert.equal(res.status, 2, res.stderr);
@@ -514,7 +516,7 @@ spec.loader.exec_module(d)
     it(`DELEGATE_OPENCODE_MODEL cannot select another OpenCode model for ${role}`, () => {
       const res = runDelegate([
         'run', '--id', 'T-ENV-MODEL', '--task', 'environment model override',
-        '--role', role, '--profile', 'flash',
+        '--role', role, '--author-family', 'anthropic', '--profile', 'flash',
         '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
       ], { ...baseEnv, DELEGATE_OPENCODE_MODEL: 'opencode-go/hy4' });
       assert.equal(res.status, 2, res.stderr);
@@ -533,7 +535,7 @@ spec.loader.exec_module(d)
     it(`${role} on ${profile} accepts empty output`, () => {
       const res = runDelegate([
         'run', '--id', 'T-NON-REVIEW-EMPTY', '--task', 'empty output',
-        '--role', role, '--profile', profile,
+        '--role', role, '--author-family', 'anthropic', '--profile', profile,
         '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed',
       ], {
         ...baseEnv,
@@ -727,7 +729,7 @@ for code, expected in ((-15, 15), (143, 15), (144, 16), (1, None), (128, None), 
         'run',
         '--id', 'T-REV-OK',
         '--task', 'clean review',
-        '--role', 'review',
+        '--role', 'review', '--author-family', 'anthropic',
         '--profile', 'codex-review',
         '--cwd', repoDir,
         '--card', cardPath,
@@ -743,7 +745,7 @@ for code, expected in ((-15, 15), (143, 15), (144, 16), (1, None), (128, None), 
         'run',
         '--id', 'T-REV-DIRTY',
         '--task', 'dirty review',
-        '--role', 'review',
+        '--role', 'review', '--author-family', 'anthropic',
         '--profile', 'codex-review',
         '--cwd', repoDir,
         '--card', cardPath,
@@ -774,7 +776,7 @@ for code, expected in ((-15, 15), (143, 15), (144, 16), (1, None), (128, None), 
         'run',
         '--id', 'T-REV-COMMIT',
         '--task', 'review commits',
-        '--role', 'review',
+        '--role', 'review', '--author-family', 'anthropic',
         '--profile', 'codex-review',
         '--cwd', repoDir,
         '--card', cardPath,
@@ -801,7 +803,7 @@ for code, expected in ((-15, 15), (143, 15), (144, 16), (1, None), (128, None), 
         'run',
         '--id', 'T-REV-DIRTY-OK',
         '--task', 'dirty tree clean review',
-        '--role', 'review',
+        '--role', 'review', '--author-family', 'anthropic',
         '--profile', 'codex-review',
         '--cwd', repoDir,
         '--card', cardPath,
@@ -824,7 +826,7 @@ for code, expected in ((-15, 15), (143, 15), (144, 16), (1, None), (128, None), 
         'run',
         '--id', 'T-REV-DIRTY-SECOND',
         '--task', 'dirty tree second file',
-        '--role', 'review',
+        '--role', 'review', '--author-family', 'anthropic',
         '--profile', 'codex-review',
         '--cwd', repoDir,
         '--card', cardPath,
@@ -851,7 +853,7 @@ for code, expected in ((-15, 15), (143, 15), (144, 16), (1, None), (128, None), 
         'run',
         '--id', 'T-REV-DIRTY-FURTHER',
         '--task', 'dirty tree modify modified file',
-        '--role', 'review',
+        '--role', 'review', '--author-family', 'anthropic',
         '--profile', 'codex-review',
         '--cwd', repoDir,
         '--card', cardPath,
@@ -1179,7 +1181,7 @@ for code, expected in ((-15, 15), (143, 15), (144, 16), (1, None), (128, None), 
           'run',
           '--id', 'T-INC-REV',
           '--task', label,
-          '--role', 'review',
+          '--role', 'review', '--author-family', 'anthropic',
           '--profile', profile,
           ...(profile.startsWith('agy') ? ['--diff-range', reviewRange()] : []),
           '--cwd', repoDir,
@@ -1206,7 +1208,7 @@ for code, expected in ((-15, 15), (143, 15), (144, 16), (1, None), (128, None), 
           'run',
           '--id', `T-NONREV-${role}`,
           '--task', `${role} output`,
-          '--role', role,
+          '--role', role, '--author-family', 'anthropic',
           '--profile', 'flash',
           '--cwd', repoDir,
           '--card', cardPath,
@@ -1237,7 +1239,7 @@ for code, expected in ((-15, 15), (143, 15), (144, 16), (1, None), (128, None), 
           'run',
           '--id', 'T-PREC',
           '--task', label,
-          '--role', 'review',
+          '--role', 'review', '--author-family', 'anthropic',
           '--profile', 'agy-review', '--diff-range', reviewRange(),
           '--cwd', repoDir,
           '--card', cardPath,

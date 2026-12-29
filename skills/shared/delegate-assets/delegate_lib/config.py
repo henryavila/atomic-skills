@@ -152,6 +152,9 @@ MODELS = {
     CLAUDE_HAIKU_REVIEW: ("claude", CLAUDE_HAIKU_MODEL, "anthropic"),
 }
 MUSE_PROFILES = ("muse", "muse-review")
+# The executor of a card the session's own model writes. Not a row of MODELS:
+# there is nothing to launch, and its family comes from `orchestrator_family`.
+ORCHESTRATOR = "orchestrator"
 SAVANT_PROFILES = ("savant", "savant-review")
 # What `agy models` offers decides the id of each Antigravity profile: `*` is the
 # version, compared as a tuple of integers (5-5 > 4-6, 5 > 4), and the id in

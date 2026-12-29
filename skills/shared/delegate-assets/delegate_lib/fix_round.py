@@ -7,7 +7,7 @@ from delegate_lib.availability import (
     availability, no_reviewer_reason, offered,
 )
 from delegate_lib.config import (
-    EXECUTOR_SENTENCE, MAJOR_VERDICT_RE, MODELS, REVIEWER_SENTENCE, REVIEW_RETRY,
+    EXECUTOR_SENTENCE, MAJOR_VERDICT_RE, MODELS, ORCHESTRATOR, REVIEWER_SENTENCE, REVIEW_RETRY,
 )
 from delegate_lib.core import (
     git, tree_snapshot,
@@ -23,6 +23,9 @@ from delegate_lib.gate_host import (
 )
 from delegate_lib.model_policy import (
     claude_last,
+)
+from delegate_lib.orchestrator import (
+    moved_head, profile_family,
 )
 from delegate_lib.scope import (
     scope_violations,
@@ -166,6 +169,8 @@ class FixRoundRequest:
     forbidden_path: object = None
     # How many times a failed gate after the fix runs again on the same HEAD.
     gate_retries: int = 1
+    # The family of the author when the code is the orchestrator's.
+    orchestrator_family: object = None
 
 
 @dataclasses.dataclass
@@ -202,11 +207,36 @@ def fix_round(fix, run_step, request):
     return fix
 
 
+def own_fix_round(fix, run_step, request, reviewed, review_folder):
+    """The fix round of the orchestrator's own work: its commits after `reviewed` are the fix.
+
+    The same checks as `fix_round` from the scope on. `review_folder()` opens
+    the folder the follow-up review reads."""
+    head = git(request.cwd, "rev-parse", "HEAD")
+    fix.update(state="started", stage="scope", majors=_majors(request.first), base=reviewed,
+               head=head, profile=ORCHESTRATOR, failure="none")
+    if _fix_scope(fix, request) or _fix_gate(fix, request):
+        return fix
+    moved = moved_head(request.cwd, head)
+    if moved:
+        fix.update(state="gate_failed", error=moved)
+        return fix
+    with review_folder() as folder:
+        request = dataclasses.replace(request, cwd=folder)
+        _run_fix_review(fix, request, run_step, _fix_review_setup(fix, request))
+    return fix
+
+
+def _majors(first):
+    """The majors of the first review, as the fix round carries them."""
+    return [{"id": f["id"], "location": f["location"], "line": line}
+            for f, line in zip(first["findings"], first["summary_lines"])
+            if f["severity"] == "major"]
+
+
 def _fix_round_start(fix, request):
     """Write the fix card and open the round on the record."""
-    majors = [{"id": f["id"], "location": f["location"], "line": line}
-              for f, line in zip(request.first["findings"], request.first["summary_lines"])
-              if f["severity"] == "major"]
+    majors = _majors(request.first)
     fix.update(state="started", stage="executor", majors=majors,
                base=git(request.cwd, "rev-parse", "HEAD"))
     fix_card = request.attempt_root / "fix-card.md"
@@ -315,9 +345,9 @@ def _fix_review_setup(fix, request):
         request.task_id, request.task, [m["line"] for m in fix["majors"]],
         f"F{max(numbers, default=0) + 1:02d}"), encoding="utf-8")
     fix["review_card"] = str(followup)
-    fix_family = MODELS[fix["profile"]][2]
+    fix_family = profile_family(fix["profile"], request.orchestrator_family)
     # The reviewer is never of the family of either author.
-    authors = {MODELS[request.executor_profile][2], fix_family}
+    authors = {profile_family(request.executor_profile, request.orchestrator_family), fix_family}
     avail = availability()
     reviewers = [p for p in claude_last(list(dict.fromkeys(
         [request.first_reviewer, *request.review_route])))
@@ -354,6 +384,6 @@ def _run_fix_review(fix, request, run_step, review):
         error = "follow-up review route exhausted: " + ", ".join(
             f"{r['profile']} ({attempt_failure(r)})" for r in tried)
     else:
-        authors = {MODELS[request.executor_profile][2], review.family}
+        authors = {profile_family(request.executor_profile, request.orchestrator_family), review.family}
         _, error = no_reviewer_reason(authors, route, availability())
     fix.update(state="not_reviewed", error=error)

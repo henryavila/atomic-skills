@@ -26,16 +26,19 @@ from delegate_lib.gate_host import (
 from delegate_lib.pipeline import (
     VerdictInput, build_pipeline_state, cooling_until, not_offered_entries, pipeline_attempt,
     pipeline_pending_file, pipeline_verdict, review_exhausted_error, run_pipeline_commit,
-    gate_retries, run_pipeline_executor, run_pipeline_gate, run_pipeline_scope,
+    gate_retries, resume_facts, run_pipeline_executor, run_pipeline_gate, run_pipeline_scope,
 )
 from delegate_lib.review_routes import (
     first_reviewer_back,
 )
+from delegate_lib.fix_state import open_fix
+from delegate_lib.orchestrator import review_folder
+from delegate_lib.review_checkout import ISOLATED_NOTE
 from delegate_lib.review_walk import (
     TREE_CHANGED_ERROR, exhausted_outcome, walk_review_route,
 )
 from delegate_lib.review_summary import (
-    conclude, final_lines, fix_record, fix_step_lines, merge_reviews, review_findings,
+    UNFINISHED, conclude, final_lines, fix_needed_line, fix_record, fix_step_lines, merge_reviews, review_findings,
     review_pipeline_fields, reviewer_ran_line, reviews_summary,
 )
 from delegate_lib.severity_data import (
@@ -72,14 +75,23 @@ def review_class_route(route, review_class):
 
 
 def run_pipeline_review(st):
-    """Try the review route until one reviewer reads the work; leave it pending."""
+    """Review the gated commit; the orchestrator's is read in a copy, as it goes on working."""
     st.step = "review"
     check_paused()
-    gated_snapshot = tree_snapshot(st.cwd)
-    review_card_copy = st.attempt_root / "review-card.md"
-    review_card_copy.write_text(Path(st.a.review_card).read_text().replace(
-        "{{DIFF_RANGE}}", f"{st.base_commit}...HEAD"))
-    executor_family = MODELS[st.executor_profile][2]
+    copied = st.by_orchestrator and not st.a.host
+    st.gated_head = git(st.cwd, "rev-parse", "HEAD") if not copied else st.gated_head
+    st.review_card = st.attempt_root / "review-card.md"
+    st.review_card.write_text(Path(st.a.review_card).read_text().replace(
+        "{{DIFF_RANGE}}", f"{st.base_commit}...HEAD") + (ISOLATED_NOTE if copied else ""))
+    with review_folder(st.cwd, st.gated_head, copied) as folder:
+        st.review_cwd = folder
+        _walk_pipeline_review(st)
+
+
+def _walk_pipeline_review(st):
+    """Try the review route until one reviewer reads the work; leave it pending."""
+    gated_snapshot = tree_snapshot(st.review_cwd)
+    executor_family = st.author_family
     review_class = getattr(st.a, "review_class", "logic")
     # A fidelity review screens work against an approved design, so only a
     # reviewer that can run the checks may take it. With none left after the
@@ -121,16 +133,16 @@ def run_pipeline_review(st):
 
     def run_step(profile):
         st.review_rec = pipeline_attempt(st, StepRequest(
-            profile, "review", str(review_card_copy),
+            profile, "review", str(st.review_card),
             diff_range=f"{st.base_commit}...{gated_snapshot[0]}",
             attachments=[st.a.card, *st.a.review_attach]))
         return st.review_rec
 
-    walk = walk_review_route(st.review_route, run_step, st.cwd, gated_snapshot, skip)
+    walk = walk_review_route(st.review_route, run_step, st.review_cwd, gated_snapshot, skip)
     if walk.outcome == "reviewed":
         st.reviewer_profile = walk.profile
         st.outcome = "reviewed"
-        review_second_pass(st, walk.profile, review_card_copy, gated_snapshot)
+        review_second_pass(st, walk.profile, gated_snapshot)
         return
     if walk.outcome is not None:
         st.error, st.outcome = walk.error, walk.outcome
@@ -139,12 +151,12 @@ def run_pipeline_review(st):
     st.outcome = exhausted_outcome(
         tried, waiting_elsewhere=bool(st.skipped_cooling_review or not_offered_reviewers))
     if st.outcome == "review_pending":
-        st.pending_file = pipeline_pending_file(st, review_card_copy, gated_snapshot[0], executor_family)
+        st.pending_file = pipeline_pending_file(st)
     st.error = review_exhausted_error(tried, skipped_reviewers, st.skipped_cooling_review,
                                       not_offered_reviewers, st.skipped_no_sandbox)
 
 
-def review_second_pass(st, profile, review_card_copy, gated_snapshot):
+def review_second_pass(st, profile, gated_snapshot):
     """Run the reviewer's other method once more and merge the two answers.
 
     Only a family with a `second` text runs again. The second pass reads the
@@ -155,11 +167,11 @@ def review_second_pass(st, profile, review_card_copy, gated_snapshot):
     if "second" not in REVIEW_METHODS.get(family, {}):
         return
     st.second_review_rec = pipeline_attempt(st, StepRequest(
-        profile, "review", str(review_card_copy),
+        profile, "review", str(st.review_card),
         diff_range=f"{st.base_commit}...{gated_snapshot[0]}",
         attachments=[st.a.card, *st.a.review_attach],
         review_method="second"))
-    if tree_snapshot(st.cwd) != gated_snapshot:
+    if tree_snapshot(st.review_cwd) != gated_snapshot:
         st.error = TREE_CHANGED_ERROR
         st.outcome = "no_reviewer"
         return
@@ -189,6 +201,13 @@ def pipeline_fix_round(st):
     # Every decision after the review reads the counts computed from the
     # lines: only a computed major opens the one fix round.
     if not st.review["counts"]["major"]:
+        return
+    if st.by_orchestrator:
+        # The author is this session: it fixes the majors and calls --fix-done.
+        st.fix_file = open_fix(resume_facts(st), {
+            "review": st.review, "review_file": str(st.review_file),
+            "reviewer_profile": st.reviewer_profile})
+        st.outcome = "fix_needed"
         return
     st.fix = {}
     try:
@@ -245,7 +264,7 @@ def trim_pipeline_lines(st, lines, head_count, fix_lines):
     # Preserve both winners, even with a long executor or reviewer quota route.
     decisive = [i for i, rec in enumerate(st.attempts)
                 if rec is st.executor_rec or rec is st.review_rec]
-    prefix = (head_count + bool(st.error) + bool(st.pending_file) + bool(st.reordered)
+    prefix = (head_count + bool(st.error) + bool(st.pending_file or st.fix_file) + bool(st.reordered)
               + bool(st.skipped_cooling) + bool(st.skipped_not_offered)
               + bool(st.skipped_no_sandbox)
               + (st.reviewer_profile in CLAUDE_REVIEWS)
@@ -296,7 +315,9 @@ def pipeline_summary(st, c, head):
     if st.pending_file:
         lines.append(f"- review pending: {review_pending_reason(st)}; the work passed the gate. "
                      f"Finish with `review-pending --id {st.task_id} --confirmed` "
-                     f"({first_reviewer_back(MODELS[st.executor_profile][2], st.review_route, availability())}).")
+                     f"({first_reviewer_back(st.author_family, st.review_route, availability())}).")
+    if st.fix_file:
+        lines.append(fix_needed_line(st.task_id, st.project))
     lines += [f"- warning: {warning}" for warning in st.route_warnings]
     if st.reordered:
         lines.append("- tried last (provider limit or missing CLI): " + ", ".join(st.reordered))
@@ -399,6 +420,8 @@ def pipeline_record(st, c, head, summary_file):
         rec["diff_excluded"] = st.a.diff_exclude
     if st.pending_file:
         rec["pending"] = str(st.pending_file)
+    if st.fix_file:
+        rec["fix_file"] = str(st.fix_file)
     if st.reviewer_profile in CLAUDE_REVIEWS:
         rec["fallback_reviewer"] = True
         if getattr(st.a, "cheap_review_grant", None):
@@ -493,12 +516,14 @@ def _run_and_record(st):
     c = None
     try:
         c = run_pipeline_steps(st)
-        head = git(st.cwd, "rev-parse", "HEAD")
+        # The orchestrator may be committing its next work already.
+        head = (st.gated_head if st.by_orchestrator else None) or git(st.cwd, "rev-parse", "HEAD")
         summary_file = pipeline_summary(st, c, head)
         record = pipeline_record(st, c, head, summary_file)
         # The verdict goes first, so the pipeline record stays the last line of the
-        # run. A pending review has no verdict yet: review-pending writes it.
-        if c["outcome"] != "review_pending":
+        # run. A pending review or an open fix has no verdict yet: the command that
+        # finishes it writes it.
+        if c["outcome"] not in UNFINISHED:
             fix_gate = (st.fix or {}).get("gate") or {}
             seen = fix_gate or {"ran": st.gate_ran, "exit": st.gate_exit, "timed_out": st.gate_timed_out}
             append(pipeline_verdict(VerdictInput(

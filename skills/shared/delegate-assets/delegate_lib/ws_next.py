@@ -3,6 +3,7 @@
 The order is a data table: triage first, then a card that can advance or a due
 wait, then a card ready to start. Within a level, creation order wins.
 """
+from delegate_lib.orchestrator import is_orchestrator
 from delegate_lib.ws_approval import covers, latest_approval, normalize_profiles
 from delegate_lib.ws_limits import blocked_cards, delegate_path, free_slots
 from delegate_lib.ws_state import (
@@ -15,6 +16,7 @@ CARD_ACTION_TEXT = {
     "executor_failed": "the executor failed: inspect the run and run the pipeline again",
     "no_changes": "the executor changed nothing: inspect the card and run the pipeline again",
     "open_majors": "the review left major findings: fix them and run the pipeline again",
+    "fix_needed": "the review of your work left major findings: fix only them, commit and run --fix-done",
     "no_reviewer": "no reviewer was available: run the pipeline again when one is",
     "review_pending": "the review is pending: wait for it and record the verdict",
     "paused": "the run is paused: resume it with `delegate.py resume`",
@@ -146,7 +148,8 @@ def _advance_action(item, state, definition, delegate, ws_id):
         return _integrated_action(item, definition, delegate, ws_id)
     else:
         text = CARD_ACTION_TEXT[state]
-        command = None
+        command = ("python3 %s pipeline --fix-done --id %s --project %s" % (delegate, item_id, ws_id)
+                   if state == "fix_needed" else None)
     return {"item": item_id, "actor": "agent", "kind": state, "text": text,
             "command": command}
 
@@ -180,8 +183,12 @@ def _pipeline_action(item, ws_id):
     item_id = item.get("id")
     command = "python3 %s pipeline --workstream %s --item %s" % (
         delegate_path(), ws_id, item_id)
+    text = "start %s" % item_id
+    if is_orchestrator(item.get("route")):
+        text = "write %s yourself in %s (branch %s), commit, then start it" % (
+            item_id, item.get("worktree"), item.get("branch"))
     return {"item": item_id, "actor": "agent", "kind": "pipeline",
-            "text": "start %s" % item_id, "command": command}
+            "text": text, "command": command}
 
 
 def _needed_profiles(ready):

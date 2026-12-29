@@ -41,6 +41,8 @@
 #   measure  the measuring lines only, filtered by --metric/--stack, no check
 #   setup    create qa/.venv and install qa/requirements.txt into it
 #
+# fast, changed, full and strong first run qa/environment.py, when it exists.
+#
 # Exit 0 passes, 1 means a rule failed, 2 means a person is needed (missing
 # tool, malformed table, crashed measurer, bad usage).
 
@@ -122,6 +124,14 @@ require_tables() {
   if [ -n "$bad" ]; then
     die "qa/stacks.tsv:$bad: a stack row needs at least one root — fix the table"
   fi
+}
+
+# The machine is checked before anything is measured, so a missing tool is not
+# read as broken code. The script only reports; it installs nothing.
+require_environment() {
+  [ -f qa/environment.py ] || return 0
+  command -v python3 >/dev/null 2>&1 || die "python3 is not on PATH — install Python 3.9 or later"
+  python3 -I qa/environment.py "$1" || die "the environment is not ready — nothing was measured or tested"
 }
 
 discover() {
@@ -324,6 +334,7 @@ run_check() {
 }
 
 do_fast() {
+  require_environment full
   require_tables
   discover
   require_measurers
@@ -449,6 +460,7 @@ changed_args() {
 }
 
 do_changed() {
+  require_environment changed
   require_tables
   changed_args "$@"
   discover

@@ -10,7 +10,7 @@ from delegate_lib.availability import (
 )
 from delegate_lib.claude_sandbox import claude_sandbox, sandbox_help
 from delegate_lib.config import (
-    AGY_MODEL_PATTERNS, ATTRIBUTION, CLAUDE_REVIEWS, HOME, MODELS, MUSE_PROFILES, MUSE_WARNING, PENDING,
+    AGY_MODEL_PATTERNS, ATTRIBUTION, CLAUDE_REVIEWS, HOME, MODELS, MUSE_PROFILES, MUSE_WARNING, ORCHESTRATOR, PENDING,
 )
 from delegate_lib.core import (
     find_optional, git, local_machine, now, set_attribution, tree_snapshot, usage_error,
@@ -28,7 +28,12 @@ from delegate_lib.local_run import (
     execute_run,
 )
 from delegate_lib.model_policy import (
-    check_agy_claude, check_claude_review, check_model_allowed, check_one_cheap_reviewer, claude_last,
+    check_agy_claude, check_claude_review, check_executor_route, check_model_allowed,
+    check_one_cheap_reviewer, claude_last,
+)
+from delegate_lib.fix_state import refuse_open_fix
+from delegate_lib.orchestrator import (
+    committed_work, moved_head, profile_family, require_review_route,
 )
 from delegate_lib.prompts import (
     read_attachment, read_severity_rubric,
@@ -38,7 +43,7 @@ from delegate_lib.remote_protocol import (
 )
 from delegate_lib import route_config
 from delegate_lib.review_routes import (
-    canonical_review_route, canonical_route,
+    canonical_review_route, canonical_route, review_profiles,
 )
 from delegate_lib.slots import (
     SlotTimeoutError, check_paused, exception_reason,
@@ -145,6 +150,23 @@ class PipelineState:
     # The workstream card this run comes from, when `--workstream` named one.
     ws: object = None
     run_token: object = None
+    # The family of the session's model, the author when the route is `orchestrator`.
+    orchestrator_family: object = None
+    # The folder the reviewers read: the worktree, or a copy of its commit.
+    review_cwd: object = None
+    review_card: object = None
+    # The commit the gate and the review judged.
+    gated_head: object = None
+    # The fix the orchestrator still has to make, when its review found a major.
+    fix_file: object = None
+
+    @property
+    def by_orchestrator(self):
+        return self.route == [ORCHESTRATOR]
+
+    @property
+    def author_family(self):
+        return profile_family(self.executor_profile, self.orchestrator_family)
 
 
 def _canonical_or_exit(canonical, raw):
@@ -157,7 +179,7 @@ def _canonical_or_exit(canonical, raw):
 
 
 def pipeline_route_pair(a):
-    """The route and the review route: the flags, else the layered config."""
+    """The route, the review route and the orchestrator's family: the flags, else the config."""
     # The config is loaded even when both flags are given: an invalid layer
     # stops the pipeline before anything runs, whichever route it would use.
     try:
@@ -169,31 +191,32 @@ def pipeline_route_pair(a):
         route_flag = cfg.executor_route(a.role, open_design=(a.risk == "high"))
     route = _canonical_or_exit(canonical_route, route_flag)
     review_flag = a.review_route
+    family = cfg.orchestrator_family()
     if review_flag is None:
         # The family of the first executor picks the review route, as `route` does.
-        review_flag = cfg.review_route(MODELS[route[0]][2])
-    return route, _canonical_or_exit(canonical_review_route, review_flag)
+        review_flag = cfg.review_route(profile_family(route[0], family))
+    if route == [ORCHESTRATOR]:
+        require_review_route(family, review_profiles(review_flag))
+    return route, _canonical_or_exit(canonical_review_route, review_flag), family
 
 
-def check_pipeline_routes(a, role, route, review_route):
+def check_pipeline_routes(a, role, route, review_route, orchestrator_family):
     """Refuse a profile in either route before outputs, slots or runs."""
     check_one_cheap_reviewer(review_route)
     muse = [p for p in route + review_route if p in MUSE_PROFILES]
     if muse and not getattr(a, "allow_muse", False):
         usage_error(f"{MUSE_WARNING}. The route names {', '.join(muse)}: run it only when the "
                     "operator asked for Muse by name, after showing them this warning, and pass --allow-muse")
-    for profile in route:
-        check_model_allowed(role, *MODELS[profile][:2], profile)
-        check_claude_review(MODELS[profile][0], role, a.allow_claude_review, None)
-        check_agy_claude(*MODELS[profile][:2], role, None)
+    check_executor_route(route, role, a.allow_claude_review)
+    authors = [profile_family(p, orchestrator_family) for p in route]
     for profile in review_route:
         check_model_allowed("review", *MODELS[profile][:2], profile)
-        # The author is one of the executors in the route; none of them is Claude.
+        # The author is one of the executors in the route, or the orchestrator itself.
         check_claude_review(MODELS[profile][0], "review", a.allow_claude_review,
-                            MODELS[route[0]][2], a.host)
-        check_agy_claude(*MODELS[profile][:2], "review", MODELS[route[0]][2])
+                            authors[0], a.host)
+        check_agy_claude(*MODELS[profile][:2], "review", authors[0])
     if (any(p in CLAUDE_REVIEWS for p in review_route)
-            and claude_sandbox_ready({MODELS[p][2] for p in route}, review_route)):
+            and claude_sandbox_ready(set(authors), review_route)):
         check_claude_login()
 
 
@@ -226,18 +249,30 @@ def order_pipeline_routes(route, review_route):
     # Profiles under a provider limit, or whose CLI is missing, are tried last.
     # Nothing is dropped, so a wrong guess costs one refused run, as before.
     avail = availability()
-    given = route + review_route
+    given, named = route + review_route, route
+    # The orchestrator has no CLI and no quota to order by.
+    route = [p for p in route if p != ORCHESTRATOR]
+    known = route + review_route
     route, review_route = order_route(route, avail), claude_last(order_route(review_route, avail))
-    reordered = ([p for p in given if not usable(p, avail) and p not in CLAUDE_REVIEWS
+    reordered = ([p for p in known if not usable(p, avail) and p not in CLAUDE_REVIEWS
                   and avail[p].get("offered") is not False]
                  if [p for p in route + review_route if p not in CLAUDE_REVIEWS]
-                 != [p for p in given if p not in CLAUDE_REVIEWS] else [])
+                 != [p for p in known if p not in CLAUDE_REVIEWS] else [])
     # A Claude reviewer whose sandbox cannot start is skipped without an attempt.
     skipped = [{"profile": p, "sandbox": avail[p]["sandbox"]["state"],
                 "fix": avail[p]["sandbox"]["fix"]} for p in no_sandbox(review_route, avail)]
     blocked = {entry["profile"] for entry in skipped}
     review_route = [p for p in review_route if p not in blocked]
-    return route, review_route, given, reordered, skipped
+    return route or named, review_route, given, reordered, skipped
+
+
+def pipeline_base(a, cwd, route):
+    """The commit the pipeline's work starts from: HEAD, before an executor runs."""
+    if route == [ORCHESTRATOR]:
+        return committed_work(cwd, a.base, getattr(a, "integration_ref", None))
+    if getattr(a, "base", None):
+        usage_error(f"--base goes with the {ORCHESTRATOR} route; an executor starts at HEAD")
+    return git(cwd, "rev-parse", "HEAD")
 
 
 def build_pipeline_state(a):
@@ -252,10 +287,12 @@ def build_pipeline_state(a):
     project = a.project or Path(top).name
     out = Path(a.out or HOME / "delegate" / "out" / project).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    route, review_route = pipeline_route_pair(a)
-    check_pipeline_routes(a, role, route, review_route)
+    route, review_route, family = pipeline_route_pair(a)
+    check_pipeline_routes(a, role, route, review_route, family)
+    refuse_open_fix(project, task_id)
+    base_commit = pipeline_base(a, cwd, route)
     # The route as the operator gave it, before the reorder by quota.
-    route_warnings = short_review_routes(route, review_route)
+    route_warnings = short_review_routes([profile_family(p, family) for p in route], review_route)
     for warning in route_warnings:
         print(f"delegate: warning: {warning}", file=sys.stderr)
     # The review needs the rubric: refuse now rather than after the executor ran.
@@ -266,13 +303,12 @@ def build_pipeline_state(a):
         read_attachment(filename)
     # Each invocation and attempt owns its outputs, even when the same ID is reused.
     attempt_root = Path(tempfile.mkdtemp(prefix=f"{task_id}-", dir=out))
-    base_commit = git(cwd, "rev-parse", "HEAD")
     return PipelineState(a=a, task_id=task_id, task=task, role=role, cwd=cwd, project=project,
                          out=out, attempt_root=attempt_root, base_commit=base_commit,
                          route=route, review_route=review_route, given=given, reordered=reordered,
                          t0=t0, gate_log=out / f"{task_id}.gate.log",
                          commit_log=attempt_root / "commit.log", route_warnings=route_warnings,
-                         skipped_no_sandbox=skipped_no_sandbox)
+                         skipped_no_sandbox=skipped_no_sandbox, orchestrator_family=family)
 
 
 def pipeline_attempt(st, request):
@@ -283,7 +319,7 @@ def pipeline_attempt(st, request):
     # at attempt 1 and only a resumed or repeated step moves it.
     step_number = len(st.attempts) + 1
     if author_family is None and st.executor_profile:
-        author_family = MODELS[st.executor_profile][2]
+        author_family = st.author_family
     step_out = st.attempt_root / f"{step_number}-{run_role}-{profile}"
     default_stdout, default_stderr, _, _ = run_output_paths(
         step_out, st.task_id, 1, reserve=False, step=step_number)
@@ -297,7 +333,8 @@ def pipeline_attempt(st, request):
     try:
         rec.update(execute_run(
             task_id=st.task_id, task=st.task, role=run_role, profile=profile,
-            cwd=st.cwd, card=card, out=str(step_out), project=st.project,
+            cwd=(st.review_cwd or st.cwd) if run_role == "review" else st.cwd,
+            card=card, out=str(step_out), project=st.project,
             timeout=(st.a.review_timeout if st.a.review_timeout is not None else st.a.timeout)
             if run_role == "review" else st.a.timeout,
             wait_s=st.a.wait, confirmed=True, attempt=1, pipeline_step=step_number,
@@ -380,6 +417,10 @@ def executor_exhausted_error(attempts, skipped_cooling=(), skipped_not_offered=(
 def run_pipeline_executor(st):
     """Try the executor route until one runs; record why none did."""
     check_paused()
+    if st.by_orchestrator:
+        # The work is written and committed already: there is nothing to launch.
+        st.executor_profile, st.executor_rec = ORCHESTRATOR, {}
+        return
     # A profile the catalogue dropped is skipped whether or not an earlier
     # profile of the route runs: the record says where it went.
     gone = not_offered_entries(st.route)
@@ -421,7 +462,7 @@ def run_pipeline_commit(st):
     st.step = "commit"
     check_paused()
     commit_t0 = time.monotonic()
-    st.commit_result = "executor_committed"
+    st.commit_result = "orchestrator_committed" if st.by_orchestrator else "executor_committed"
     if st.executor_rec.get("dirty_after"):
         st.commit_result = "failed"
         runner_commit(st.cwd, f"{st.task_id}: {st.task} (committed by the delegate runner)", st.commit_log)
@@ -450,6 +491,7 @@ def run_pipeline_gate(st):
     st.step = "gate"
     check_paused()
     gate_state = st.gate_result
+    st.gated_head = git(st.cwd, "rev-parse", "HEAD")
     try:
         run_host_gate(GateSpec(st.a.gate, st.cwd, st.a.gate_timeout, st.gate_log,
                                marker=(st.project, st.task_id)), gate_state,
@@ -460,7 +502,9 @@ def run_pipeline_gate(st):
         st.gate_duration_s = gate_state.get("duration_s", 0)
     if st.gate_timed_out:
         st.error = f"gate timed out after {st.a.gate_timeout} s (--gate-timeout); its processes were killed"
-    if st.gate_exit != 0:
+    moved = moved_head(st.cwd, st.gated_head) if st.by_orchestrator and not st.gate_timed_out else None
+    st.error = moved or st.error
+    if st.gate_exit != 0 or moved:
         st.outcome = "gate_failed"
 
 
@@ -470,21 +514,27 @@ def gate_retries(a):
     return DEFAULT_GATE_RETRIES if value is None else value
 
 
-def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
+def pipeline_pending_file(st):
     """Write the file `review-pending` reads to finish this review later."""
     pending_file = PENDING / safe_remote_name(st.project) / f"{safe_remote_name(st.task_id)}.json"
     pending_file.parent.mkdir(parents=True, exist_ok=True)
-    pending_file.write_text(json.dumps({
+    pending_file.write_text(json.dumps(resume_facts(st), ensure_ascii=False, indent=1))
+    return pending_file
+
+
+def resume_facts(st):
+    """What a later command needs to finish this pipeline's review or its fix."""
+    return {
         "id": st.task_id, "task": st.task, "project": st.project, "cwd": st.cwd,
         "milestone": st.a.milestone,
-        "base": st.base_commit, "head": gated_head,
-        "executor_profile": st.executor_profile, "executor_family": executor_family,
+        "base": st.base_commit, "head": st.gated_head,
+        "executor_profile": st.executor_profile, "executor_family": st.author_family,
         # The review route as given: the route itself is never shortened, while
         # the review route may lose a Claude reviewer without a sandbox.
         "review_route": st.given[len(st.route):],
         "review_class": getattr(st.a, "review_class", "logic"),
         "risk": getattr(st.a, "risk", "normal"),
-        "review_card": str(review_card_copy),
+        "review_card": str(st.review_card),
         "attachments": [st.a.card, *st.a.review_attach],
         "out": str(st.out), "access": st.a.access, "host": st.a.host,
         "timeout": st.a.review_timeout if st.a.review_timeout is not None else st.a.timeout,
@@ -499,9 +549,12 @@ def pipeline_pending_file(st, review_card_copy, gated_head, executor_family):
         "diff_exclude": st.a.diff_exclude,
         # The card's file rules, so the resumed fix round checks them too.
         "files": list(st.a.files), "forbidden_path": list(st.a.forbidden_path),
+        "allow_claude_review": bool(st.a.allow_claude_review),
+        "allow_muse": bool(getattr(st.a, "allow_muse", False)),
+        # The workstream card, so the command that finishes it says so there.
+        "ws": st.ws,
         "created": now().isoformat(timespec="seconds"),
-    }, ensure_ascii=False, indent=1))
-    return pending_file
+    }
 
 
 def review_exhausted_error(tried, skipped, cooling=(), not_offered=(), no_sandbox_skipped=()):

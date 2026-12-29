@@ -6,15 +6,17 @@ from delegate_lib.config import (
     AGY_BUCKET_POOLS, AGY_MODEL_PATTERNS, AGY_POOLS, AGY_POOL_PATTERNS, AGY_QUOTA_TIMEOUT_S,
     CHEAP_REVIEWERS, CLAUDE_REVIEW, CLAUDE_REVIEWS, DEFAULT_COOLDOWN_S, EXECUTOR_ROUTES,
     LIMIT_CLEARED_BY, LOG, MODELS, MONTHS, MUSE_PROFILES, MUSE_WARNING, OPEN_DESIGN_ROUTE,
+    ORCHESTRATOR,
     RESET_AT_DATE_RE, RESET_AT_RE, RESET_IN_RE, RESET_ZONE_RE, REVIEW_ROUTES, RUN_OUTPUT_SUFFIXES,
     FIDELITY_REVIEWERS,
 )
-from delegate_lib.model_catalog import agy_models, resolve_model
+from delegate_lib.model_catalog import agy_models, agy_signed_in, resolve_model
 from delegate_lib.claude_sandbox import claude_sandbox, sandbox_help
 from delegate_lib.core import (
     find_optional, in_peak, now, usage_error,
 )
 from delegate_lib import route_config
+from delegate_lib.orchestrator import orchestrator_name, profile_family
 from delegate_lib.failures import (
     claude_login, claude_login_help, claude_login_problem,
 )
@@ -210,10 +212,11 @@ def agy_quota(now_dt=None):
     """Antigravity's own quota per group: {pool: {"remaining", "until"}}, or {}.
 
     `/quota` is answered by the CLI without a model call, so it spends no quota.
-    Any failure returns {} and the caller keeps what the run log says.
+    Any failure returns {} and the caller keeps what the run log says. Signed
+    out, `/quota` would open a login in the browser, so it is not asked.
     """
     exe = find_optional("agy")
-    if not exe:
+    if not exe or not agy_signed_in():
         return {}
     now_dt = now_dt or now()
     try:
@@ -564,7 +567,7 @@ def route_short_warnings(review_class, route, review_routes, cheap, avail):
         return []
     per_family = {family: [*profiles, *([cheap] if cheap and cheap not in profiles else [])]
                   for family, profiles in review_routes.items()}
-    return short_review_routes(route, [], lambda p: usable(p, avail), per_family=per_family)
+    return short_review_routes([MODELS[p][2] for p in route], [], lambda p: usable(p, avail), per_family=per_family)
 
 
 def load_route_config(cwd="."):
@@ -595,11 +598,13 @@ def chosen_family(flag, cfg):
     return flag or cfg.orchestrator_family()
 
 
-def configured_review_routes(cfg, avail, review_class, cheap):
-    """Every family's review route from the config, ordered and classed."""
+def configured_review_routes(cfg, avail, review_class, cheap, also=()):
+    """Every family's review route from the config, ordered and classed.
+
+    `also` names a family that writes here and may have no route of its own."""
     return review_class_routes(
         {family: order_route(cfg.review_route(family), avail)
-         for family in cfg.review_families()},
+         for family in dict.fromkeys([*cfg.review_families(), *also])},
         review_class, cheap)
 
 
@@ -613,31 +618,60 @@ def print_cooling(avail):
         print(f"cooling: {', '.join(names)} until {until} ({source})")
 
 
-def cmd_route(a):
-    cfg = load_route_config(a.cwd)
-    orchestrator_family = chosen_family(a.orchestrator_family, cfg)
-    avail = availability()
-    peak = in_peak()
-    risk = "high" if a.open_design or a.review_class == "fidelity" else a.risk
-    cheap = cheap_reviewer(orchestrator_family, risk)
-    route = order_route(executor_route(a.role, a.open_design, cfg), avail)
-    review_routes = configured_review_routes(cfg, avail, a.review_class, cheap)
-    warnings = [w for w in (review_warning(p, avail, cheap, review_routes, a.review_class)
-                            for p in route) if w]
-    load_warning = oversubscription_warning(len(get_active_slots()), cpu_count())
+def orchestrator_warnings(family, review_routes, avail):
+    """Why the orchestrator's own work may have no reviewer now.
+
+    A reviewer of the orchestrator's family never reads that work, the cheap
+    reviewer included, so there is no reserve to name.
+    """
+    reviewers = [p for p in review_routes.get(family, []) if MODELS[p][2] != family]
+    if any(usable(p, avail) for p in reviewers):
+        return []
+    if not reviewers:
+        return [f"{ORCHESTRATOR}: no review route for {family} work; "
+                f"set review_routes.{family}"]
+    _, reason = no_reviewer_reason(family, reviewers, avail)
+    return [f"{ORCHESTRATOR}: {reason}; the review waits as review_pending"]
+
+
+def warn_cheap_login(review_class, cheap, review_routes, avail, warnings):
+    """Add the login instruction to `warnings` when the cheap reviewer is wanted without one."""
     # The cheap reviewer is the way out of a warning, and a mechanical review
     # starts every route with it: say now whether it can run, warning or not.
     cheap_in_routes = bool(cheap) and any(
         cheap in profiles for profiles in review_routes.values())
-    login_wanted = ((bool(warnings) and a.review_class != "fidelity")
-                    or (a.review_class == "mechanical" and cheap_in_routes))
+    login_wanted = ((bool(warnings) and review_class != "fidelity")
+                    or (review_class == "mechanical" and cheap_in_routes))
     if login_wanted and cheap and avail[cheap]["found"]:
         state, detail = claude_login()
         avail[cheap]["login"] = detail if state == "ok" else state
         reason = claude_login_problem(state, detail)
         if reason:
             warnings.append(claude_login_help(reason))
-    warnings += route_short_warnings(a.review_class, route, review_routes, cheap, avail)
+
+
+def cmd_route(a):
+    cfg = load_route_config(a.cwd)
+    orchestrator_family = chosen_family(a.orchestrator_family, cfg)
+    avail = availability()
+    peak = in_peak()
+    risk = "high" if a.open_design or a.review_class == "fidelity" else a.risk
+    route = executor_route(a.role, a.open_design, cfg)
+    writes_here = route == [ORCHESTRATOR]
+    # The cheap reviewer is of the orchestrator's family: never for its own work.
+    cheap = None if writes_here else cheap_reviewer(orchestrator_family, risk)
+    review_routes = configured_review_routes(cfg, avail, a.review_class, cheap,
+                                             [orchestrator_family] if writes_here else [])
+    if writes_here:
+        warnings = orchestrator_warnings(orchestrator_family, review_routes, avail)
+    else:
+        route = order_route(route, avail)
+        warnings = [w for w in (review_warning(p, avail, cheap, review_routes, a.review_class)
+                                for p in route) if w]
+    load_warning = oversubscription_warning(len(get_active_slots()), cpu_count())
+    warn_cheap_login(a.review_class, cheap, review_routes, avail, warnings)
+    if not writes_here:
+        warnings += route_short_warnings(a.review_class, route, review_routes, cheap, avail)
     warnings = sandbox_warning(avail, warnings)
     quota = quota_summary(avail)
     bad_names, bad_version = incompatible_profiles(avail)
@@ -670,8 +704,10 @@ def cmd_route(a):
         print("agy quota: " + ", ".join(
             f"{pool} {state['remaining'] * 100:.0f}%" + (f" until {state['until']}" if state["until"] else "")
             for pool, state in quota.items()))
+    if writes_here:
+        print(f"executor: {orchestrator_name(orchestrator_family)}, the model of this session, writes the code")
     for profile in route:
-        family = MODELS[profile][2]
+        family = profile_family(profile, orchestrator_family)
         print(f"review route after {profile} ({family}): " + ",".join(review_routes[family]))
     print_reserve(cheap, risk, orchestrator_family, a.review_class)
     print_cooling(avail)

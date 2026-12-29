@@ -62,6 +62,9 @@ def _state_refusal(a, item, state, states, by_id):
     if state == "interrupted" and not getattr(a, "resume_interrupted", False):
         return ('card "%s" is interrupted: inspect the worktree and pass '
                 "--resume-interrupted to continue" % item_id)
+    if state == "fix_needed":
+        return 'card "%s" waits for its fix: commit it and run `pipeline --fix-done --id %s`' % (
+            item_id, item_id)
     if state in CLOSED_CARD_STATES:
         return 'card "%s" is %s' % (item_id, state)
     return None
@@ -187,6 +190,7 @@ def prepare_workstream_pipeline(a):
     _fill_from_item(a, item, home, ws_id, info.get("milestone"))
     _expect_card(a.card, a.review_card)
     _ensure_worktree(home, item, definition.get("integration_ref"))
+    a.integration_ref = definition.get("integration_ref")
     a.ws_context = {"slug": slug, "ws_id": ws_id, "home": str(home), "item": item["id"]}
 
 

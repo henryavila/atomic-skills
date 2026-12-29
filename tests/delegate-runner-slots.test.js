@@ -101,7 +101,7 @@ describe('delegate.py runner', () => {
     return `${base}${separator}HEAD`;
   }
   function reviewArgs(extra = [], profile = 'agy-review') {
-    return ['run', '--id', 'D8', '--task', 'review input', '--role', 'review',
+    return ['run', '--id', 'D8', '--task', 'review input', '--role', 'review', '--author-family', 'anthropic',
       '--profile', profile, '--cwd', repoDir, '--card', reviewCardPath,
       '--out', outDir, '--confirmed', ...extra];
   }

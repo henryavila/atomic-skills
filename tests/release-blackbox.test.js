@@ -26,6 +26,9 @@ import { fileURLToPath } from 'node:url';
 
 import { PUBLIC_IDE_IDS, getSkillPath } from '../src/config.js';
 import { withoutNpmConfig } from './helpers/npm-child-env.js';
+import { useRunningNode } from './helpers/real-node.js';
+
+useRunningNode();
 
 const SOURCE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FIXTURE_ROOT = join(SOURCE_ROOT, 'tests', 'fixtures', 'release-consumer');

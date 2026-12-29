@@ -75,6 +75,13 @@ skipping a test are not exits.
 | 2 | push | `scripts/qa.sh fast` |
 | 3 | pull request (CI) | `scripts/qa.sh full`, plus `ratchet.py diff` against `main` |
 
+Every mode of the table first runs `qa/environment.py`. It checks the tools on
+PATH and that they start with a temporary `HOME` (as the tests do), the Node and
+Python versions, `node_modules` against the lockfile, `qa/.venv` against
+`qa/requirements.txt` (not on commit) and the free disk space. When something is
+missing it exits 2, measures nothing and prints the command that fixes it. It
+installs nothing, and it does not see a busy machine or a flaky test.
+
 Not wired: the agent-session hook (layer 0) and scheduled slow checks
 (layer 4).
 

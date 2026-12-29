@@ -295,7 +295,7 @@ describe('delegate.py remote host', () => {
     git(repoDir, 'commit', '-m', 'review input');
     const head = git(repoDir, 'rev-parse', 'HEAD');
     const res = runDelegate([
-      'run', '--id', 'REV-RMT', '--task', 'remote review', '--role', 'review',
+      'run', '--id', 'REV-RMT', '--task', 'remote review', '--role', 'review', '--author-family', 'anthropic',
       '--profile', 'codex-review', '--cwd', repoDir, '--card', reviewCardPath,
       '--diff-range', `${base}..${head}`, '--out', outDir, '--confirmed',
       '--host', 'devbox',
@@ -451,7 +451,7 @@ describe('delegate.py remote host', () => {
     git(repoDir, 'commit', '-m', 'review input');
     const head = git(repoDir, 'rev-parse', 'HEAD');
     const res = runDelegate([
-      'run', '--id', 'REV-EMPTY-RMT', '--task', 'remote empty review', '--role', 'review',
+      'run', '--id', 'REV-EMPTY-RMT', '--task', 'remote empty review', '--role', 'review', '--author-family', 'anthropic',
       '--profile', 'agy-review', '--cwd', repoDir, '--card', reviewCardPath,
       '--diff-range', `${base}..${head}`, '--out', outDir, '--confirmed', '--host', 'devbox',
     ], remoteEnv({ FAKE_STDOUT: '' }));
@@ -464,7 +464,7 @@ describe('delegate.py remote host', () => {
 
   it('refuses a review card with {{DIFF_RANGE}} on --host before any remote call', () => {
     const res = runDelegate([
-      'run', '--id', 'RMT-PLACEHOLDER', '--task', 'placeholder', '--role', 'review',
+      'run', '--id', 'RMT-PLACEHOLDER', '--task', 'placeholder', '--role', 'review', '--author-family', 'anthropic',
       '--profile', 'codex-review', '--cwd', repoDir, '--card', reviewCardPath,
       '--out', outDir, '--confirmed', '--host', 'devbox',
     ], remoteEnv());

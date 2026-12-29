@@ -13,6 +13,7 @@ from typing import Dict, Set
 from delegate_lib.card_match import card_matches
 from delegate_lib.core import git, local_machine, now
 from delegate_lib.slots import process_identity
+from delegate_lib.orchestrator import is_orchestrator
 from delegate_lib.ws_store import read_inbox, read_runs, workstream_folder
 
 CLOSED_STATES = frozenset({"clean", "dropped", "answered", "closed", "triaged"})
@@ -255,7 +256,10 @@ def _card_state(item, events, ctx, state_of):
     # resumed, not read as integrated work.
     if last and last.get("event") == "run_started":
         return run_state(last)
-    integrated = is_integrated(
+    # The orchestrator writes in a branch cut at the integration ref: before the
+    # first run, "nothing ahead of it" means not started, not integrated.
+    unstarted = last is None and is_orchestrator(item.get("route"))
+    integrated = not unstarted and is_integrated(
         ctx["home"], item, ctx.get("integration_ref"),
         ctx.get("milestone_map"), ctx.get("subjects"))
     if (integrated or _was_cleaned(events, item_id)) \

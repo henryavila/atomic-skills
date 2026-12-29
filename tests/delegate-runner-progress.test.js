@@ -283,7 +283,7 @@ print(json.dumps([parse_cpu_time(text) for text in
     writeFileSync(join(repoDir, 'change.txt'), 'x\n');
     git(repoDir, 'add', 'change.txt');
     git(repoDir, 'commit', '-m', 'change');
-    runDelegate(['run', '--id', 'REV', '--task', 'review', '--role', 'review', '--profile', 'agy-review',
+    runDelegate(['run', '--id', 'REV', '--task', 'review', '--role', 'review', '--author-family', 'anthropic', '--profile', 'agy-review',
       '--cwd', repoDir, '--card', reviewCardPath, '--out', outDir, '--confirmed',
       '--diff-range', `${base}...HEAD`, '--idle-timeout', '3'], { ...baseEnv, FAKE_SLEEP: '120' });
     const [done, review] = readLogRecords(atomicHome);
@@ -555,7 +555,7 @@ exec "$real" "$@"
     assert.equal(lastRecord().milestone, null);
     // A review of an empty diff is refused before any executor starts.
     const argvFile = join(root, 'argv.json');
-    res = runDelegate(['run', '--id', 'EARLY', '--task', 'early', '--role', 'review', '--profile', 'codex-review',
+    res = runDelegate(['run', '--id', 'EARLY', '--task', 'early', '--role', 'review', '--author-family', 'anthropic', '--profile', 'codex-review',
       '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed', '--diff-range', 'HEAD...HEAD',
       '--milestone', 'M7'], { ...baseEnv, FAKE_ARGV_FILE: argvFile });
     assert.equal(res.status, 1, res.stderr);

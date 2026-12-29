@@ -472,34 +472,35 @@ describe('delegate.py Antigravity model catalogue', () => {
   });
 
   it('caches the catalogue for the TTL and asks again when the TTL is 0', () => {
+    // `profiles` asks no quota, so it needs no sign-in check on top of the list.
+    const profiles = (extra) => assert.equal(runDelegate(['profiles'], extra).status, 0);
     const env = { ...baseEnv, FAKE_AGY_MODELS: TODAY, FAKE_AGY_MODELS_COUNT: countFile };
-    route(env);
+    profiles(env);
     assert.equal(modelsCount(), 1);
-    route(env);
+    profiles(env);
     assert.equal(modelsCount(), 1);
-    route({ ...env, DELEGATE_MODEL_CATALOG_TTL: '0' });
+    profiles({ ...env, DELEGATE_MODEL_CATALOG_TTL: '0' });
     assert.equal(modelsCount(), 2);
-    route({ ...env, DELEGATE_MODEL_CATALOG_TTL: '0' });
+    profiles({ ...env, DELEGATE_MODEL_CATALOG_TTL: '0' });
     assert.equal(modelsCount(), 3);
   });
 
   it('expires the cached catalogue once the TTL has passed, without sleeping', () => {
     const env = {
       ...baseEnv, FAKE_AGY_MODELS: catalogue(['gemini-4-hydrogen-high']),
-      FAKE_AGY_MODELS_COUNT: countFile, DELEGATE_MODEL_CATALOG_TTL: '2h',
+      DELEGATE_MODEL_CATALOG_TTL: '2h',
     };
     assert.equal(route(env).profiles.agy.model, 'gemini-4-hydrogen-high');
-    assert.equal(modelsCount(), 1);
-    // One hour after the fetch: still inside the two-hour TTL.
-    assert.equal(route({ ...env, DELEGATE_NOW: '2026-11-20T16:00:00Z' })
-      .profiles.agy.model, 'gemini-4-hydrogen-high');
-    assert.equal(modelsCount(), 1);
-    // Three hours after it: the cached list is stale and the CLI is asked again.
+    // One hour after the fetch: still inside the two-hour TTL, so the new list is not read.
+    assert.equal(route({
+      ...env, DELEGATE_NOW: '2026-11-20T16:00:00Z',
+      FAKE_AGY_MODELS: catalogue(['gemini-6-hydrogen-high']),
+    }).profiles.agy.model, 'gemini-4-hydrogen-high');
+    // Three hours after it: the cached list is stale and the new one is read.
     assert.equal(route({
       ...env, DELEGATE_NOW: '2026-11-20T18:00:00Z',
       FAKE_AGY_MODELS: catalogue(['gemini-6-hydrogen-high']),
     }).profiles.agy.model, 'gemini-6-hydrogen-high');
-    assert.equal(modelsCount(), 2);
   });
 
   it('groups any Gemini version and any Claude or GPT id by family', () => {

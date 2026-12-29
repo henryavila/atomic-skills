@@ -874,7 +874,7 @@ assert not path.exists(), 'the active file outlived its run'
     assert.doesNotMatch(res.stdout, /OLD RESET/);
   });
   it('D3 R01 report counts classified failures with zero exit', () => {
-    runDelegate(['run', '--id', 'incomplete', '--task', 'incomplete', '--role', 'review', '--profile', 'agy-review', '--diff-range', reviewRange(), '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed'], { ...baseEnv, FAKE_STDOUT: 'unfinished' });
+    runDelegate(['run', '--id', 'incomplete', '--task', 'incomplete', '--role', 'review', '--author-family', 'anthropic', '--profile', 'agy-review', '--diff-range', reviewRange(), '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed'], { ...baseEnv, FAKE_STDOUT: 'unfinished' });
     const res = runDelegate(['report'], baseEnv);
     assert.equal(res.status, 0, res.stderr); assert.match(res.stdout, /failed runs 1/);
   });
@@ -890,7 +890,7 @@ assert not path.exists(), 'the active file outlived its run'
     }
   });
   it('D3 R04 provider_limit takes precedence over review_wrote together', () => {
-    const res = runDelegate(['run', '--id', 'both', '--task', 'both', '--role', 'review', '--profile', 'agy-review', '--diff-range', reviewRange(), '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed'], { ...baseEnv, FAKE_TOUCH_FILE: 'README.md', FAKE_EXIT: '1', FAKE_STDERR: '429 quota' });
+    const res = runDelegate(['run', '--id', 'both', '--task', 'both', '--role', 'review', '--author-family', 'anthropic', '--profile', 'agy-review', '--diff-range', reviewRange(), '--cwd', repoDir, '--card', cardPath, '--out', outDir, '--confirmed'], { ...baseEnv, FAKE_TOUCH_FILE: 'README.md', FAKE_EXIT: '1', FAKE_STDERR: '429 quota' });
     assert.equal(res.status, 1);
     const [rec] = readLogRecords(atomicHome);
     assert.equal(rec.dirty_after, true); assert.equal(rec.failure, 'provider_limit');

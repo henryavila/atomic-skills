@@ -94,7 +94,7 @@ describe('delegate.py severity in runs and pipelines', () => {
   });
 
   function reviewArgs(extra = []) {
-    return ['run', '--id', 'S1', '--task', 'severity', '--role', 'review', '--profile', 'codex-review',
+    return ['run', '--id', 'S1', '--task', 'severity', '--role', 'review', '--author-family', 'anthropic', '--profile', 'codex-review',
       '--cwd', repoDir, '--card', reviewCardPath, '--out', outDir, '--confirmed', ...extra];
   }
   function implementArgs() {

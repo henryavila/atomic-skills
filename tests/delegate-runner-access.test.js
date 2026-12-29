@@ -35,6 +35,9 @@ const SHELL_DENY_RESOURCES = [
   'curl*', 'wget*', 'ssh*', 'scp*', 'rsync*', 'nc *',
 ];
 
+// The folder a review with --diff-range reads: a copy of the reviewed commit.
+const REVIEW_COPY = /^write_file\((.*\/delegate-review-[^/]+\/tree)\)$/;
+
 describe('delegate.py runner', () => {
   let root;
   let atomicHome;
@@ -106,7 +109,7 @@ describe('delegate.py runner', () => {
     return `${base}${separator}HEAD`;
   }
   function reviewArgs(extra = [], profile = 'agy-review') {
-    return ['run', '--id', 'D8', '--task', 'review input', '--role', 'review',
+    return ['run', '--id', 'D8', '--task', 'review input', '--role', 'review', '--author-family', 'anthropic',
       '--profile', profile, '--cwd', repoDir, '--card', reviewCardPath,
       '--out', outDir, '--confirmed', ...extra];
   }
@@ -213,7 +216,7 @@ spec.loader.exec_module(d)
         'run',
         '--id', 'T-CODEX-REV',
         '--task', 'review change',
-        '--role', 'review',
+        '--role', 'review', '--author-family', 'anthropic',
         '--profile', 'codex-review',
         '--cwd', wtDir,
         '--card', cardPath,
@@ -431,7 +434,8 @@ except SystemExit as exc:
     const argv = JSON.parse(readFileSync(argvFile, 'utf8'));
     const settings = JSON.parse(argv[argv.indexOf('--settings') + 1]);
     assert.ok(!settings.permissions.allow.includes('read_url(*)'));
-    for (const path of [repoDir, join(repoDir, '.git'), join(atomicHome, 'delegate', 'cards'), outDir]) {
+    const copy = settings.permissions.deny.map((rule) => REVIEW_COPY.exec(rule)).find(Boolean)[1];
+    for (const path of [copy, join(repoDir, '.git'), join(atomicHome, 'delegate', 'cards'), outDir]) {
       assert.ok(settings.permissions.deny.includes(`write_file(${path})`), path);
       assert.ok(settings.permissions.allow.includes(`read_file(${path})`), path);
     }
@@ -601,7 +605,7 @@ print(json.dumps(out))
         for (const role of roles) {
           const res = runDelegate([
             'run', '--id', `T-NOBYPASS-${access}-${profile}-${role}`, '--task', 'no bypass',
-            '--role', role, '--profile', profile, '--cwd', repoDir,
+            '--role', role, '--author-family', 'anthropic', '--profile', profile, '--cwd', repoDir,
             '--card', role === 'review' ? reviewCardPath : cardPath,
             ...(role === 'review' ? ['--diff-range', range] : []),
             '--out', outDir, '--access', access, '--confirmed',
@@ -622,7 +626,7 @@ print(json.dumps(out))
     const cardText = readFileSync(cardPath, 'utf8');
     const run = (id, profile, role, extra = [], cwd = repoDir) => {
       const res = runDelegate([
-        'run', '--id', id, '--task', 'strict', '--role', role, '--profile', profile,
+        'run', '--id', id, '--task', 'strict', '--role', role, '--author-family', 'anthropic', '--profile', profile,
         ...(role === 'review' ? ['--diff-range', reviewRange()] : []),
         '--cwd', cwd, '--card', role === 'review' ? reviewCardPath : cardPath,
         '--out', outDir, '--access', 'strict', '--confirmed', ...extra,
@@ -656,10 +660,13 @@ print(json.dumps(out))
     assert.match(rec.access.limits.join(' '), /no network.*no --add-dir/i);
     assert.doesNotMatch(rec.access.limits.join(' '), /factory sandbox/i);
 
-    assert.deepEqual(run('T-STRICT-CODEX-R', 'codex-review', 'review'), [
+    const reviewArgv = run('T-STRICT-CODEX-R', 'codex-review', 'review');
+    const copy = reviewArgv[reviewArgv.indexOf('-C') + 1];
+    assert.match(copy, /\/delegate-review-[^/]+\/tree$/);
+    assert.deepEqual(reviewArgv, [
       fakePaths.codex, '-a', 'never', 'exec', '--model', 'gpt-6.1-sol',
       '-c', 'model_reasoning_effort=high', '--sandbox', 'read-only',
-      '--skip-git-repo-check', '--ephemeral', '-C', repoDir,
+      '--skip-git-repo-check', '--ephemeral', '-C', copy,
       '-o', join(outDir, 'T-STRICT-CODEX-R.last.md'), '-',
     ]);
     rec = recFor('T-STRICT-CODEX-R');
@@ -705,7 +712,7 @@ print(json.dumps(out))
       ['agy-review', 'review', ['--diff-range', reviewRange()]],
     ]) {
       const res = runDelegate([
-        'run', '--id', `T-NOBYPASS-${profile}`, '--task', 'no bypass', '--role', role,
+        'run', '--id', `T-NOBYPASS-${profile}`, '--task', 'no bypass', '--role', role, '--author-family', 'anthropic',
         '--profile', profile, '--cwd', repoDir,
         '--card', role === 'review' ? reviewCardPath : cardPath,
         '--out', outDir, '--confirmed', ...extra,
@@ -759,7 +766,7 @@ print(json.dumps(out))
           'run',
           '--id', `T-FORB-${role}`,
           '--task', `check ${role}`,
-          '--role', role,
+          '--role', role, '--author-family', 'anthropic',
           '--profile', profile,
           '--cwd', repoDir,
           '--card', cardPath,
@@ -878,7 +885,7 @@ print(json.dumps(out))
         'run',
         '--id', 'T-AGY-REV',
         '--task', 'agy review task',
-        '--role', 'review',
+        '--role', 'review', '--author-family', 'anthropic',
         '--profile', 'agy-review', '--diff-range', reviewRange(),
         '--cwd', repoDir,
         '--card', cardPath,
@@ -900,7 +907,7 @@ print(json.dumps(out))
     assert.deepEqual(revArgv.slice(5, 7), ['--sandbox', '--settings']);
     const revSettings = JSON.parse(revArgv[revArgv.indexOf('--settings') + 1]);
     assert.ok(!revSettings.permissions.allow.some(rule => rule.startsWith('write_file(')));
-    assert.ok(revSettings.permissions.deny.includes(`write_file(${repoDir})`));
+    assert.ok(revSettings.permissions.deny.some((rule) => REVIEW_COPY.test(rule)));
     assert.ok(!revSettings.permissions.allow.includes('read_url(*)'));
     assert.equal(readFileSync(stdinFile, 'utf8'), readFileSync(readLogRecords(atomicHome).at(-1).prompt, 'utf8'));
     assert.ok(!revArgv.includes(readFileSync(stdinFile, 'utf8')));
@@ -933,7 +940,7 @@ print(json.dumps(out))
         'run',
         '--id', 'T-FLASH-REV',
         '--task', 'flash review',
-        '--role', 'review',
+        '--role', 'review', '--author-family', 'anthropic',
         '--profile', 'flash-review',
         '--cwd', repoDir,
         '--card', cardPath,
@@ -981,7 +988,8 @@ print(json.dumps(out))
       assert.equal(res.status, 0, res.stderr);
       const got = seen();
       assert.ok(got.env, 'GIT_CONFIG_GLOBAL must be set for agy');
-      assert.equal(dirname(got.env), realpathSync(join(repoDir, '.git')));
+      // The review reads a temporary worktree, which has its own git directory.
+      assert.equal(dirname(dirname(got.env)), join(realpathSync(join(repoDir, '.git')), 'worktrees'));
       assert.equal(got.exit, 0);
       assert.match(got.list, /^user\.name=Included Name$/m);
       assert.match(got.list, /^core\.autocrlf=input$/m);

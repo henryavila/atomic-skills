@@ -11,6 +11,8 @@ CATALOG_FILE = HOME / "delegate" / "agy-models.json"
 CATALOG_HEADER = "fetching available models"
 # One answer per process: a command resolves every profile against the same list.
 _ANSWER: "dict[str, list[str] | None]" = {}
+# What `agy models` printed in this process; None when it failed.
+_LISTING: "dict[str, str | None]" = {}
 
 
 def catalog_ttl():
@@ -48,6 +50,26 @@ def parse_models(text):
 
 def fetch_models():
     """Ask the CLI for its catalogue; None when the answer cannot be trusted."""
+    listing = _listing()
+    return None if listing is None else parse_models(listing)
+
+
+def agy_signed_in():
+    """Whether the Antigravity CLI has a login under this HOME, asked now.
+
+    Signed out, `agy models` only fails, while every other call opens a Google
+    login in the browser and waits for it. A background question asks this first.
+    """
+    return _listing() is not None
+
+
+def _listing():
+    if "text" not in _LISTING:
+        _LISTING["text"] = _ask_models()
+    return _LISTING["text"]
+
+
+def _ask_models():
     exe = find_optional("agy")
     if not exe:
         return None
@@ -57,9 +79,7 @@ def fetch_models():
                               timeout=AGY_MODELS_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         return None
-    if done.returncode != 0:
-        return None
-    return parse_models(done.stdout)
+    return done.stdout if done.returncode == 0 else None
 
 
 def _cached(now_dt, ttl):

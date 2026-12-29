@@ -163,6 +163,15 @@ describe('delegate.py Antigravity quota groups', () => {
     }
   });
 
+  it('never asks a signed-out Antigravity for its quota, which would open a login in the browser', () => {
+    const login = join(root, 'login-opened');
+    const out = route({ FAKE_AGY_LOGIN_FILE: login });
+    assert.equal(existsSync(login), false);
+    assert.deepEqual(out.quota, {});
+    route({ FAKE_AGY_LOGIN_FILE: login, FAKE_AGY_MODELS: 'Fetching available models...\ngemini-4-hydrogen-high\tlabel\n' });
+    assert.equal(existsSync(login), true, 'a signed-in CLI is asked');
+  });
+
   it('a limit on one model cools its whole quota group and no other group', () => {
     writeLog([record('agy', HYDROGEN_XHIGH, '2026-11-20T14:00:00+00:00', 'provider_limit', LIMIT_TEXT)]);
     const out = route();
@@ -351,7 +360,7 @@ describe('delegate.py Antigravity quota groups', () => {
 
   it('a silent Antigravity review stays alive while its own log grows', () => {
     const range = commitFeature();
-    const res = runDelegate(reviewArgs('agy-argon-review', range, ['--idle-timeout', '4']),
+    const res = runDelegate(reviewArgs('agy-argon-review', range, ['--author-family', 'openai', '--idle-timeout', '4']),
       { ...baseEnv, FAKE_LOG_TICKS: '9' });
     assert.equal(res.status, 0, res.stderr + res.stdout);
     const rec = readLogRecords(atomicHome).find(r => r.kind === 'run');
@@ -364,7 +373,7 @@ describe('delegate.py Antigravity quota groups', () => {
 
   it('an Antigravity run whose log stops growing is still stopped at the idle limit', () => {
     const range = commitFeature();
-    const res = runDelegate(reviewArgs('agy-argon-review', range, ['--idle-timeout', '3']),
+    const res = runDelegate(reviewArgs('agy-argon-review', range, ['--author-family', 'openai', '--idle-timeout', '3']),
       { ...baseEnv, FAKE_LOG_TICKS: '1', FAKE_SLEEP: '120' });
     assert.equal(res.status, 1);
     const rec = readLogRecords(atomicHome).find(r => r.kind === 'run');

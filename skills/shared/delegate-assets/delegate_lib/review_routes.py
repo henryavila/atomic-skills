@@ -2,7 +2,7 @@ from delegate_lib.availability import (
     usable,
 )
 from delegate_lib.config import (
-    AGY_MODEL_PATTERNS, ALIASES, MODELS, PENDING, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE,
+    AGY_MODEL_PATTERNS, ALIASES, MODELS, ORCHESTRATOR, PENDING, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE,
     REVIEW_PROFILES,
 )
 from delegate_lib.remote_protocol import (
@@ -58,6 +58,10 @@ def _validate_route(route, raw):
 def canonical_route(raw):
     """The profiles of an executor route option; an unknown one is refused."""
     route = route_profiles(raw)
+    if set(route) == {ORCHESTRATOR}:
+        return [ORCHESTRATOR]
+    if ORCHESTRATOR in route:
+        raise ValueError(f"{ORCHESTRATOR} goes alone in a route: {raw}")
     _validate_route(route, raw)
     return route
 

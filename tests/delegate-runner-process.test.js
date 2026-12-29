@@ -98,7 +98,7 @@ describe('delegate.py runner', () => {
     return `${base}${separator}HEAD`;
   }
   function reviewArgs(extra = [], profile = 'agy-review') {
-    return ['run', '--id', 'D8', '--task', 'review input', '--role', 'review',
+    return ['run', '--id', 'D8', '--task', 'review input', '--role', 'review', '--author-family', 'anthropic',
       '--profile', profile, '--cwd', repoDir, '--card', reviewCardPath,
       '--out', outDir, '--confirmed', ...extra];
   }
@@ -758,7 +758,7 @@ time.sleep(60)
 
   it('AS-D10a A2 refuses a review card with {{DIFF_RANGE}} when no --diff-range is given', () => {
     const args = (extra = []) => ['run', '--id', 'T-PLACEHOLDER', '--task', 'placeholder',
-      '--role', 'review', '--profile', 'codex-review', '--cwd', repoDir,
+      '--role', 'review', '--author-family', 'anthropic', '--profile', 'codex-review', '--cwd', repoDir,
       '--card', reviewCardPath, '--out', outDir, '--confirmed', ...extra];
     const refused = runDelegate(args(), baseEnv);
     assert.equal(refused.status, 2, refused.stderr);
@@ -778,7 +778,8 @@ time.sleep(60)
     assert.equal(res.status, 0, res.stderr);
     const stdin = readFileSync(stdinFile, 'utf8');
     assert.doesNotMatch(stdin, /\{\{DIFF_RANGE\}\}/);
-    assert.ok(stdin.includes(range), stdin);
+    const [base] = range.split('...');
+    assert.ok(stdin.includes(`${base}...${git(repoDir, 'rev-parse', 'HEAD')}`), stdin);
   });
 
   it('AS-D10a reserves a distinct output stem per concurrent run of one id', () => {
