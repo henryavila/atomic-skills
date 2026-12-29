@@ -68,6 +68,10 @@ if sys.argv[-2:] == ["auth", "status"]:
 
 if sys.argv[1:3] == ["-p", "/quota"]:
     # The runner reads Antigravity's quota groups; this is not a model run.
+    # Signed out, the real CLI opens a Google login in the browser here.
+    login_file = os.environ.get("FAKE_AGY_LOGIN_FILE")
+    if login_file:
+        pathlib.Path(login_file).write_text("opened")
     quota = os.environ.get("FAKE_AGY_QUOTA")
     if quota is None:
         sys.exit(1)
@@ -82,7 +86,8 @@ if sys.argv[1:] == ["models"]:
             count.write("1\\n")
     models = os.environ.get("FAKE_AGY_MODELS")
     if models is None:
-        sys.exit(1)
+        # A CLI that answers /quota is signed in, so it answers here too.
+        sys.exit(0 if os.environ.get("FAKE_AGY_QUOTA") else 1)
     print(models)
     sys.exit(int(os.environ.get("FAKE_AGY_MODELS_EXIT", "0")))
 

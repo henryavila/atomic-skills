@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, wri
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { REPO_ROOT, PYTHON3, git, initGitRepo, readLogRecords } from './helpers/delegate-runner-kit.js';
+import { REPO_ROOT, PYTHON3, git, initGitRepo, makeFakeBin, readLogRecords } from './helpers/delegate-runner-kit.js';
 import { installSkills } from '../src/install.js';
 
 // Which runner code wrote a record (A3.4) and the exception record (A3.6). The
@@ -63,7 +63,7 @@ describe('delegate.py runner version and exception records', () => {
   function delegate(assetsDir, args, env = {}) {
     return spawnSync(PYTHON3, ['-B', join(assetsDir, 'delegate.py'), ...args], {
       encoding: 'utf8',
-      env: { ...process.env, ATOMIC_SKILLS_HOME: home, HOME: join(root, 'home'), DELEGATE_QUIET_UNRELEASED: '', ...env },
+      env: { ...process.env, PATH: `${makeFakeBin(root).binDir}:${process.env.PATH}`, ATOMIC_SKILLS_HOME: home, HOME: join(root, 'home'), DELEGATE_QUIET_UNRELEASED: '', ...env },
       cwd: root,
     });
   }

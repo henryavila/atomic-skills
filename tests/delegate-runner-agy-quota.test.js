@@ -163,6 +163,15 @@ describe('delegate.py Antigravity quota groups', () => {
     }
   });
 
+  it('never asks a signed-out Antigravity for its quota, which would open a login in the browser', () => {
+    const login = join(root, 'login-opened');
+    const out = route({ FAKE_AGY_LOGIN_FILE: login });
+    assert.equal(existsSync(login), false);
+    assert.deepEqual(out.quota, {});
+    route({ FAKE_AGY_LOGIN_FILE: login, FAKE_AGY_MODELS: 'Fetching available models...\ngemini-4-hydrogen-high\tlabel\n' });
+    assert.equal(existsSync(login), true, 'a signed-in CLI is asked');
+  });
+
   it('a limit on one model cools its whole quota group and no other group', () => {
     writeLog([record('agy', HYDROGEN_XHIGH, '2026-11-20T14:00:00+00:00', 'provider_limit', LIMIT_TEXT)]);
     const out = route();

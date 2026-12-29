@@ -10,7 +10,7 @@ from delegate_lib.config import (
     RESET_AT_DATE_RE, RESET_AT_RE, RESET_IN_RE, RESET_ZONE_RE, REVIEW_ROUTES, RUN_OUTPUT_SUFFIXES,
     FIDELITY_REVIEWERS,
 )
-from delegate_lib.model_catalog import agy_models, resolve_model
+from delegate_lib.model_catalog import agy_models, agy_signed_in, resolve_model
 from delegate_lib.claude_sandbox import claude_sandbox, sandbox_help
 from delegate_lib.core import (
     find_optional, in_peak, now, usage_error,
@@ -212,10 +212,11 @@ def agy_quota(now_dt=None):
     """Antigravity's own quota per group: {pool: {"remaining", "until"}}, or {}.
 
     `/quota` is answered by the CLI without a model call, so it spends no quota.
-    Any failure returns {} and the caller keeps what the run log says.
+    Any failure returns {} and the caller keeps what the run log says. Signed
+    out, `/quota` would open a login in the browser, so it is not asked.
     """
     exe = find_optional("agy")
-    if not exe:
+    if not exe or not agy_signed_in():
         return {}
     now_dt = now_dt or now()
     try:
