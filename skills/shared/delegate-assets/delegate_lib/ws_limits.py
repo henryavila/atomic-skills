@@ -9,6 +9,8 @@ import os
 import sys
 from pathlib import Path
 
+from delegate_lib.ws_resolve import open_candidates
+from delegate_lib.ws_session import read_binding
 from delegate_lib.ws_state import CLOSED_CARD_STATES
 from delegate_lib.ws_store import repo_slug
 
@@ -133,9 +135,6 @@ def session_workstream(slug, session):
     """The open workstream the hook bound this session to, or None."""
     if not slug or not session:
         return None
-    # Imported here: the hook module reads this package's command surface.
-    from delegate_lib.ws_session import read_binding
-    from delegate_lib.ws_cli import open_candidates
     binding = read_binding(session) or {}
     ws_id = binding.get("id")
     if binding.get("slug") != slug or ws_id not in open_candidates(slug):
@@ -167,8 +166,6 @@ def refuse_outside_workstream(role, cwd):
     if bound:
         print(bound_refusal(session, bound), file=sys.stderr)
         sys.exit(2)
-    # Imported here: the command surface imports `next`, which imports this module.
-    from delegate_lib.ws_cli import open_candidates
     candidates = open_candidates(slug)
     if candidates:
         print("delegate: warning: this repository has open workstream %s; "

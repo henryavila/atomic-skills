@@ -209,10 +209,14 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
       { ATOMIC_SKILLS_WORKSTREAM: 'WS1', ATOMIC_SKILLS_SESSION: 'sess-ignored' }, wt1).stdout);
     assert.equal(step1.id, 'WS2');
 
-    // Step 2: ATOMIC_SKILLS_WORKSTREAM overrides worktree and branch.
+    // Step 2: the open workstream of the folder wins over ATOMIC_SKILLS_WORKSTREAM.
     const step2 = JSON.parse(ok(['status', '--json'],
       { ATOMIC_SKILLS_WORKSTREAM: 'WS2', ATOMIC_SKILLS_SESSION: 'sess-ignored' }, wt1).stdout);
-    assert.equal(step2.id, 'WS2');
+    assert.equal(step2.id, 'WS1');
+    // Outside every open home and branch the variable decides.
+    const byEnv = JSON.parse(ok(['status', '--json'],
+      { ATOMIC_SKILLS_WORKSTREAM: 'WS2' }, repoDir).stdout);
+    assert.equal(byEnv.id, 'WS2');
 
     // Step 3: current worktree top-level = registered home (even from a subdir, and beats branch).
     const sub1 = join(wt1, 'sub', 'nested');
@@ -242,6 +246,10 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
     assert.equal(closedByHome.id, 'WS1');
     const closedByBranch = JSON.parse(ok(['status', '--json'], {}, wtOther).stdout);
     assert.equal(closedByBranch.id, 'WS1');
+    // The variable outranks a closed match, so a closed home never hides the session's work.
+    const envOverClosed = JSON.parse(ok(['status', '--json'],
+      { ATOMIC_SKILLS_WORKSTREAM: 'WS2' }, sub1).stdout);
+    assert.equal(envOverClosed.id, 'WS2');
 
     // Step 5 (single open workstream): matches WS2 from repoDir.
     const singleOpen = JSON.parse(ok(['status', '--json'],

@@ -11,14 +11,13 @@ from typing import NoReturn
 
 from delegate_lib.core import usage_error
 from delegate_lib.ws_approval import covers, latest_approval
-from delegate_lib.ws_cli import (
-    load_workstream, next_payload, next_view, open_candidates, require_slug, resolve_workstream,
-)
+from delegate_lib.ws_cli import load_workstream, next_payload, next_view
 from delegate_lib.ws_items import ITEM_ID_RE, flag_name
 from delegate_lib.ws_limits import (
     card_blockers, max_parallel, refuse_outside_workstream, running_cards,
 )
 from delegate_lib.ws_render import render_next_text
+from delegate_lib.ws_resolve import open_candidates, require_slug, resolve_workstream
 from delegate_lib.ws_state import (
     CLOSED_CARD_STATES, branch_exists, open_deps, worktree_path,
 )

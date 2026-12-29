@@ -16,37 +16,24 @@ from delegate_lib.ws_advance import advance_card, advance_step
 from delegate_lib.ws_batch import batch_value, members, open_batch, summary_lines
 from delegate_lib.ws_home import create_home
 from delegate_lib.ws_items import (
-    AGENT_DOES, ITEM_ID_RE, build_item, fold_events, item_problems,
+    AGENT_DOES, build_item, fold_events, item_problems,
 )
 from delegate_lib.ws_loose import loose_ends
 from delegate_lib.ws_next import next_result
 from delegate_lib.ws_pr import read_pr_facts
 from delegate_lib.ws_render import render_next_text, render_status_text, write_status_file
+from delegate_lib.ws_resolve import (
+    INVALID_ID, has_close, require_slug, resolve_workstream, valid_id,
+)
 from delegate_lib.ws_state import (
     CLOSED_STATES, compute_states, load_facts, load_milestone, milestone_add_refusal,
     triaged_ids, untriaged_messages,
 )
 from delegate_lib.ws_store import (
-    current_git_context, read_events, read_inbox, read_registries, read_registry,
-    registry_dir, repo_slug, resolved_path, unpushed_count, workstream_folder,
-    workstream_lock, write_event, write_events, write_registry,
+    read_events, read_inbox, read_registries, registry_dir, resolved_path,
+    unpushed_count, workstream_folder, workstream_lock, write_event, write_events,
+    write_registry,
 )
-
-
-def require_slug():
-    slug = repo_slug(os.getcwd())
-    if not slug:
-        usage_error("not inside a git repository")
-    return slug
-
-
-def _has_close(events):
-    return any(event.get("type") == "workstream_closed" for event in events)
-
-
-def _is_closed(home, ws_id):
-    events, _ = read_events(home, ws_id)
-    return _has_close(events)
 
 
 def refuse_missing(events, ws_id, home):
@@ -59,49 +46,9 @@ def open_events(home, ws_id):
     """The events of a workstream that takes writes; exit 2 when it does not."""
     events, _ = read_events(home, ws_id)
     refuse_missing(events, ws_id, home)
-    if _has_close(events):
+    if has_close(events):
         usage_error('workstream "%s" is closed' % ws_id)
     return events
-
-
-def open_candidates(slug):
-    return [ws_id for ws_id, reg in read_registries(slug)
-            if not _is_closed(reg["home"], ws_id)]
-
-
-def _resolve_registered_match(registries, top_resolved, branch):
-    """Match current worktree top-level first, then current branch, across all registered entries."""
-    if top_resolved:
-        for ws_id, reg in registries:
-            if resolved_path(reg.get("home")) == top_resolved:
-                return ws_id, reg["home"]
-    if branch:
-        for ws_id, reg in registries:
-            if reg.get("branch") == branch:
-                return ws_id, reg["home"]
-    return None
-
-
-def resolve_workstream(slug, explicit):
-    ws_id = explicit or os.environ.get("ATOMIC_SKILLS_WORKSTREAM")
-    if ws_id:
-        if not valid_id(ws_id):
-            usage_error("invalid workstream id: use 1 to 64 letters, digits, dots, underscores or hyphens")
-        registry = read_registry(slug, ws_id)
-        home = registry.get("home") if registry else None
-        if not home:
-            usage_error('workstream "%s" is not registered for this repository' % ws_id)
-        return ws_id, home
-    top_resolved, branch = current_git_context()
-    matched = _resolve_registered_match(read_registries(slug), top_resolved, branch)
-    if matched:
-        return matched
-    candidates = open_candidates(slug)
-    if len(candidates) == 1:
-        return candidates[0], read_registry(slug, candidates[0])["home"]
-    if not candidates:
-        usage_error("no open workstream for this repository; run workstream init")
-    usage_error("several workstreams are open: %s; pass --workstream" % ", ".join(candidates))
 
 
 def writes_open_workstream(command):
@@ -174,7 +121,7 @@ def _init_home(a, slug):
 def cmd_init(a):
     slug = require_slug()
     if not valid_id(a.id):
-        usage_error("invalid workstream id: use 1 to 64 letters, digits, dots, underscores or hyphens")
+        usage_error(INVALID_ID)
     if a.max_parallel is not None and a.max_parallel < 1:
         usage_error("--max-parallel must be an integer of at least 1")
     if registry_dir(slug, a.id).exists():
@@ -194,10 +141,6 @@ def cmd_init(a):
     }
     write_event(home, a.id, "workstream_created", data, write_status_file)
     print("workstream %s created in %s" % (a.id, home))
-
-
-def valid_id(value):
-    return bool(value) and ITEM_ID_RE.fullmatch(value) is not None
 
 
 def _copy_cards(home, ws_id, a):
@@ -308,7 +251,7 @@ def _triage_destination(a, items):
         return {"item": a.covered_by}
     if a.other_workstream:
         if not valid_id(a.other_workstream):
-            usage_error("invalid workstream id: use 1 to 64 letters, digits, dots, underscores or hyphens")
+            usage_error(INVALID_ID)
         return {"workstream": a.other_workstream}
     return {"no_demand": True}
 
@@ -470,7 +413,7 @@ def _close(slug, ws_id, home):
     """Check and record the close under the lock, so no event lands in between."""
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
     refuse_missing(events, ws_id, home)
-    if _has_close(events):
+    if has_close(events):
         usage_error('workstream "%s" is already closed' % ws_id)
     open_items = [item.get("id") for item in items
                   if (states.get(item.get("id")) or {}).get("state") not in CLOSED_STATES]

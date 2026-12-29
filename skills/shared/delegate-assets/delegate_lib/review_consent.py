@@ -10,7 +10,8 @@ from pathlib import Path
 from delegate_lib.config import MODELS
 from delegate_lib.core import usage_error
 from delegate_lib.ws_approval import latest_approval, normalize_profiles
-from delegate_lib.ws_cli import open_events, resolve_workstream
+from delegate_lib.ws_cli import open_events
+from delegate_lib.ws_resolve import resolve_workstream
 from delegate_lib.ws_store import repo_slug
 
 APPROVE_HINT = "run `workstream approve --message <id> --route <profiles> --review-route <profiles>` first"

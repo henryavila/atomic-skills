@@ -33,14 +33,16 @@ THE OPERATOR SPEAKS; THE AGENT RECORDS; THE RUNNER DECIDES.
 
 Workstream resolution is read-only and follows this fixed order:
 1. Explicit `--workstream <id>` on the command.
-2. `ATOMIC_SKILLS_WORKSTREAM` environment variable.
-3. Current git worktree top-level matching a registered `home`.
-4. Current git branch matching a registered `branch`.
+2. The open workstream whose registered `home` is the current git worktree, else whose registered `branch` is checked out.
+3. `ATOMIC_SKILLS_WORKSTREAM` environment variable, which `SessionStart` writes from the session binding.
+4. A closed workstream whose `home` or `branch` matches in the same way.
 5. The single open workstream when nothing above matches.
 
-If nothing matches and multiple workstreams are open, the runner exits 2 and lists the open workstream ids. Show that refusal directly without guessing; to target another workstream, run from its worktree/branch/session or pass `--workstream <id>` explicitly on that command. Never use `workstream bind` to select or switch workstreams.
+The `UserPromptSubmit` hook agrees with this order: with several workstreams open, a message goes to the open one of the folder it was typed in, then to the one the session is bound to. When there is neither, the hook prints one line saying the message was NOT captured: tell the operator, ask which workstream it belongs to and record it with `workstream say --workstream <id> --text "<literal message>"`.
 
-Steps 3 and 4 also match a closed workstream, so it can still be read. Every write to it (`say`, `add`, `edit`, `triage`, `decide`, `policy set`, `approve`, `card`, `done`, `drop`, `batch open|usage|close`) exits 2 with `workstream "<id>" is closed`: show the refusal and ask which open workstream the operator means, then pass `--workstream <id>`.
+If nothing matches and multiple workstreams are open, the runner exits 2 and lists the open workstream ids. Show that refusal directly without guessing; to target another workstream, run from its worktree or branch, or pass `--workstream <id>` explicitly on that command. Never use `workstream bind` to select or switch workstreams.
+
+Step 4 matches a closed workstream, so it can still be read. Every write to it (`say`, `add`, `edit`, `triage`, `decide`, `policy set`, `approve`, `card`, `done`, `drop`, `batch open|usage|close`) exits 2 with `workstream "<id>" is closed`: show the refusal and ask which open workstream the operator means, then pass `--workstream <id>`.
 
 To discover all registered workstreams (open and closed) locally without calling `gh` or mutating state, use {{BASH_TOOL}}:
 

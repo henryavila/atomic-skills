@@ -77,12 +77,14 @@ O agente operador **nunca** roda `approve` nem comandos `workstream batch ...`. 
 Cada workstream é vinculado uma vez ao seu worktree `home` e ao branch nele checado no `init`. O vínculo é imutável e vários workstreams abertos no mesmo repositório são normais, desde que cada um tenha `home`/branch próprios.
 
 - `init` lê o branch do worktree `home` e grava `home` + `branch` no registro; recusa com exit 2 HEAD destacado (detached HEAD) ou branch ilegível, e recusa `home` resolvido ou `branch` já usado por outro workstream registrado.
-- A resolução é **somente leitura** (nunca grava `home.json` nem binding) e segue a ordem: (1) `--workstream <id>` explícito; (2) `ATOMIC_SKILLS_WORKSTREAM`; (3) worktree git atual igual a um `home` registrado; (4) branch atual igual a um `branch` registrado; (5) só se nada acima casou e existe exatamente um workstream aberto, esse único; caso contrário, exit 2 listando os workstreams abertos.
+- A resolução é **somente leitura** (nunca grava `home.json` nem binding) e segue a ordem: (1) `--workstream <id>` explícito; (2) workstream **aberto** cujo `home` é o worktree git atual ou, na falta, cujo `branch` é o atual; (3) `ATOMIC_SKILLS_WORKSTREAM`; (4) workstream fechado que casa do mesmo modo, só para leitura; (5) só se nada acima casou e existe exatamente um workstream aberto, esse único; caso contrário, exit 2 listando os workstreams abertos.
+- Esta ordem muda a aprovada em 2026-12-24, que punha a variável antes da pasta: a variável é escrita pelo `SessionStart` a partir do binding da sessão e não pode valer mais que a pasta em que o operador está.
+- O hook segue a mesma ordem. Com vários workstreams abertos, a mensagem vai para o aberto da pasta (`cwd` do payload), depois para o do binding da sessão; sem nenhum dos dois, o hook imprime uma linha dizendo que a mensagem **não foi capturada**, com os ids abertos e o comando `workstream say --workstream <id>`. Com um só aberto, tudo vai para ele. A pasta nunca grava binding.
 - Não existe ponteiro mutável de "workstream ativo" nem seleção/troca por binding de sessão ou `workstream bind`. Para outro workstream, use o worktree/branch/sessão dele ou `--workstream <id>` explícito naquele comando.
 - `workstream list` inclui `branch`; `bound` é `true` quando o worktree git atual ou o branch atual casa o vínculo fixo daquele workstream, nunca por sessão/env.
-- Os helpers de binding de sessão existentes (`sessions_dir`, `session_file`, `read_binding`, `write_binding`) continuam só para o comportamento legado de hooks/pipeline, nunca para resolver workstream nem para `list.bound`. (Entrega do vínculo fixo e de `list`: F1/T-001, F1/T-002.)
+- Os helpers de binding de sessão existentes (`sessions_dir`, `session_file`, `read_binding`, `write_binding`) servem aos hooks e aos limites do pipeline, nunca a `list.bound`; um comando só os alcança por `ATOMIC_SKILLS_WORKSTREAM`, depois da pasta. (Entrega do vínculo fixo e de `list`: F1/T-001, F1/T-002.)
 
-Hoje o registro guarda só `home` e `created`, e a resolução é explícito/env/único aberto (`ws_store.py:54-59`; `ws_cli.py:59-74`); a Leva 1 troca isso.
+A resolução vive em `delegate_lib/ws_resolve.py`.
 
 ## Iniciar a próxima leva (handoff)
 

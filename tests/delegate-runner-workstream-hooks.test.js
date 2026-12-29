@@ -192,21 +192,32 @@ describe('delegate.py workstream hook and bind', () => {
     assert.ok(lines.includes('# environment of the session'));
   });
 
-  it('with two open workstreams an unbound session gets the bind hint and nothing else', () => {
+  function twoOpen() {
     const wt1 = join(root, 'wt1');
     const wt2 = join(root, 'wt2');
     git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/ws1', wt1);
     git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/ws2', wt2);
     init('WS1', [], wt1);
     init('WS2', [], wt2);
+    return { wt1, wt2 };
+  }
+
+  it('with two open workstreams an unbound session outside both is told nothing was captured', () => {
+    twoOpen();
 
     const start = hook('SessionStart', { source: 'startup' });
     assert.equal(start.status, 0, start.stderr);
-    assert.ok(start.stdout.includes('WS1'), start.stdout);
-    assert.ok(start.stdout.includes('WS2'), start.stdout);
-    assert.ok(start.stdout.includes('workstream bind <id> --session <session_id>'), start.stdout);
+    assert.match(start.stdout, /open workstreams: WS1, WS2/);
+    assert.match(start.stdout, /workstream say --workstream <id>/);
+    assert.equal(start.stdout.includes('workstream bind'), false, start.stdout);
 
-    assert.equal(hook('UserPromptSubmit', { prompt: 'where does this go?' }).stdout, '');
+    const lost = hook('UserPromptSubmit', { prompt: 'where does this go?' });
+    assert.equal(lost.status, 0, lost.stderr);
+    assert.equal(lost.stdout.trim().split('\n').length, 1, lost.stdout);
+    assert.match(lost.stdout, /NOT captured/);
+    assert.match(lost.stdout, /WS1, WS2/);
+    assert.match(lost.stdout, /workstream say --workstream <id>/);
+    assert.equal(hook('UserPromptSubmit', { prompt: '  ' }).stdout, '');
     assert.equal(hook('Stop').stdout, '');
     assert.equal(existsSync(localInbox('WS1')), false);
     assert.equal(existsSync(localInbox('WS2')), false);
@@ -221,6 +232,71 @@ describe('delegate.py workstream hook and bind', () => {
     assert.deepEqual(statusJson('WS2').untriaged_messages, [message]);
     assert.deepEqual(statusJson('WS1').untriaged_messages, []);
     assert.ok(stopReason(hook('Stop')).includes(message));
+  });
+
+  it('with two open workstreams the folder of the message wins over the session binding', () => {
+    const { wt1, wt2 } = twoOpen();
+    const nested = join(wt1, 'sub', 'dir');
+    mkdirSync(nested, { recursive: true });
+
+    // Unbound, in the home of WS1 and in a folder below it.
+    const first = captured(hook('UserPromptSubmit', { prompt: 'unbound', cwd: wt1 }));
+    const second = captured(hook('UserPromptSubmit', { prompt: 'below', cwd: nested }));
+    assert.equal(existsSync(bindingFile('sess-1')), false, 'the folder binds no session');
+
+    // Bound to WS2, in the home of WS1.
+    bind('WS2', 'sess-1');
+    const third = captured(hook('UserPromptSubmit', { prompt: 'bound elsewhere', cwd: wt1 }));
+    assert.deepEqual(statusJson('WS1').untriaged_messages, [first, second, third]);
+    assert.deepEqual(statusJson('WS2').untriaged_messages, []);
+    assert.ok(stopReason(hook('Stop', { cwd: wt1 })).includes(third));
+
+    // On the branch of WS1, checked out in another worktree.
+    git(wt1, 'checkout', '-q', '-b', 'feat/temp');
+    const other = join(root, 'wt-other');
+    git(repoDir, 'worktree', 'add', '-q', other, 'feat/ws1');
+    git(wt1, 'checkout', '-q', '--ignore-other-worktrees', 'feat/ws1');
+    const fourth = captured(hook('UserPromptSubmit', { prompt: 'by branch', cwd: other }));
+    assert.ok(statusJson('WS1').untriaged_messages.includes(fourth));
+
+    // In the home of WS2 the same session reaches WS2.
+    const fifth = captured(hook('UserPromptSubmit', { prompt: 'home of WS2', cwd: wt2 }));
+    assert.deepEqual(statusJson('WS2').untriaged_messages, [fifth]);
+  });
+
+  it('the hook and workstream say reach the same workstream in every place', () => {
+    const { wt1, wt2 } = twoOpen();
+    for (const bound of [null, 'WS1', 'WS2']) {
+      for (const [start, cwd] of [[wt1, wt1], [wt1, wt2], [wt1, repoDir], [repoDir, wt1],
+        [repoDir, repoDir], [wt2, repoDir]]) {
+        const session = `sess-${bound}-${Math.random().toString(16).slice(2)}`;
+        const envFile = join(root, `${session}.env`);
+        if (bound) bind(bound, session);
+        hook('SessionStart', { source: 'startup', session_id: session, cwd: start },
+          { CLAUDE_ENV_FILE: envFile });
+        const exported = existsSync(envFile) ? readFileSync(envFile, 'utf8') : '';
+        const variable = exported.match(/^export ATOMIC_SKILLS_WORKSTREAM=(.*)$/m);
+        const fromHook = hook('UserPromptSubmit',
+          { prompt: 'x', session_id: session, cwd }).stdout.match(/^workstream (\S+): captured/);
+        const said = ws(['say', '--text', 'x'],
+          { ATOMIC_SKILLS_WORKSTREAM: variable ? variable[1] : undefined }, cwd);
+        const fromSay = said.stdout.match(/^workstream (\S+): captured/);
+        const place = `bound=${bound} start=${start} cwd=${cwd}`;
+        assert.equal(fromSay && fromSay[1], fromHook && fromHook[1], place);
+        if (!fromHook) assert.equal(said.status, 2, place);
+      }
+    }
+  });
+
+  it('asks git for the folder only with several open workstreams', () => {
+    twoOpen();
+    const logger = installGitLogger();
+    assert.equal(hook('Stop', {}, logger.env).stdout, '');
+    const reads = gitCalls(logger.logPath)
+      .filter((line) => !/(rev-parse --git-common-dir|remote get-url origin)$/.test(line));
+    assert.equal(reads.length, 2, reads.join('\n'));
+    assert.match(reads[0], /^-C .+ rev-parse --show-toplevel$/);
+    assert.match(reads[1], /^-C .+ rev-parse --abbrev-ref HEAD$/);
   });
 
   it('binds a session alone when the repository has exactly one open workstream', () => {
