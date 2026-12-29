@@ -176,6 +176,16 @@ def review_left(review):
     return left_findings([review], majors)[1]
 
 
+# The outcomes another command still finishes: no verdict is written for them.
+UNFINISHED = ("review_pending", "fix_needed")
+
+
+def fix_needed_line(task_id, project):
+    """What the orchestrator does with the majors of its own work."""
+    return (f"- fix needed: fix the majors below and nothing else, commit, and run "
+            f"`pipeline --fix-done --id {task_id} --project {project}`; it is the only fix round")
+
+
 def conclude(outcome, first, fix):
     """What a pipeline leaves for the operator: its outcome after the fix round,
     the final state (clean, reviewed_without_execution, delivered_with_findings,
@@ -218,7 +228,8 @@ def conclude(outcome, first, fix):
                        "stopped": "fix_failed",
                        "scope_violation": "scope_violation"}.get(state) or (
                 "open_majors" if open_majors else "fixed")
-    left, findings_left = left_findings(reviews, open_majors)
+    # An open fix leaves nothing yet: the run that ends it carries every finding.
+    left, findings_left = ([], []) if outcome == "fix_needed" else left_findings(reviews, open_majors)
     if outcome in ("reviewed", "fixed", "open_majors"):
         final = "delivered_with_findings" if open_majors or counts["medium"] or counts["minor"] else "clean"
         # "Nothing found" by a reviewer that ran no command is not evidence.
@@ -226,7 +237,7 @@ def conclude(outcome, first, fix):
             final = "reviewed_without_execution"
     else:
         final = {"gate_failed": "gate_failed", "review_pending": "review_pending",
-                 "no_reviewer": "not_reviewed"}.get(outcome, "not_delivered")
+                 "no_reviewer": "not_reviewed", "fix_needed": "fix_needed"}.get(outcome, "not_delivered")
     deviation = None
     if open_majors:
         deviation = "open majors after the fix round, for the operator: " + "; ".join(
@@ -257,6 +268,8 @@ def final_lines(c, fix, error=""):
         text = "gate failed after the fix round" if fix and fix.get("state") == "gate_failed" else "gate failed"
     elif final == "review_pending":
         text = "review pending: no reviewer had quota or a free slot"
+    elif final == "fix_needed":
+        text = f"fix needed: {counts['major']} major(s) the orchestrator has to fix"
     elif final == "not_reviewed":
         text = "not reviewed: no reviewer could read the work"
     else:

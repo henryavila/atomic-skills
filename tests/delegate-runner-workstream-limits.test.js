@@ -389,7 +389,7 @@ describe('delegate.py workstream limits: files, max_parallel and the bound sessi
     assert.match(refusedRun.stderr, /session sess-1 is bound to workstream WS/);
     assert.equal(logRecords().length, afterInside, 'the run never started');
 
-    const reviewRun = run(['--id', 'R2', '--task', 'review', '--role', 'review',
+    const reviewRun = run(['--id', 'R2', '--task', 'review', '--role', 'review', '--author-family', 'anthropic',
       '--profile', 'flash', '--cwd', repoDir, '--card', cardPath, '--confirmed'],
     { ATOMIC_SKILLS_SESSION: 'sess-1' });
     assert.equal(reviewRun.status, 0, reviewRun.stderr);

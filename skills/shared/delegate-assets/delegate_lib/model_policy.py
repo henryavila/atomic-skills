@@ -7,7 +7,7 @@ from delegate_lib.availability import (
 from delegate_lib.config import (
     AGY_MODEL_FAMILIES, CLAUDE_REVIEW, CLAUDE_REVIEWS, FAMILIES_TEXT, FLASH_MODEL, FLASH_PROFILES,
     HY4_FLASH_MODEL, MODELS, MUSE_MODEL, MUSE_WARNING, OPENCODE_FAMILIES, OPENCODE_MODELS,
-    SAVANT_MODEL, SAVANT_WARNING,
+    ORCHESTRATOR, SAVANT_MODEL, SAVANT_WARNING,
 )
 from delegate_lib.core import (
     usage_error,
@@ -118,6 +118,17 @@ def check_one_cheap_reviewer(route):
     if len(named) > 1:
         usage_error("a review route names one cheap reviewer at most, never two: "
                     f"{', '.join(named)}; keep the one `route --risk` names")
+
+
+def check_executor_route(route, role, allow_claude_review):
+    """Every executor profile of a pipeline route may take the role."""
+    for profile in route:
+        if profile == ORCHESTRATOR:
+            continue
+        executor, model, _ = MODELS[profile]
+        check_model_allowed(role, executor, model, profile)
+        check_claude_review(executor, role, allow_claude_review, None)
+        check_agy_claude(executor, model, role, None)
 
 
 def check_savant(model):

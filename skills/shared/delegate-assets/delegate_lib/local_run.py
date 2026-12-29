@@ -14,11 +14,11 @@ from delegate_lib.checkpoint import (
     CheckpointSpec, write_checkpoint,
 )
 from delegate_lib.config import (
-    AGY_GIT_GLOBAL_LIMIT, ATTRIBUTION, CLAUDE_REVIEWS, RUNNING, model_variant, review_method,
+    AGY_GIT_GLOBAL_LIMIT, ATTRIBUTION, CLAUDE_REVIEWS, FAMILIES_TEXT, HOME, RUNNING, model_variant, review_method,
 )
 from delegate_lib.core import (
     append, git, local_machine, now, set_attribution,
-    tree_snapshot,
+    tree_snapshot, usage_error,
 )
 from delegate_lib.failures import (
     FailureInput, agy_denied_permission, check_claude_login, check_claude_sandbox, child_environment,
@@ -34,10 +34,11 @@ from delegate_lib.process import (
     ParentGone, ProgressWatch, Stalled, stop_process, terminate_process,
     wait_for_exit,
 )
+from delegate_lib.review_checkout import ISOLATED_NOTE, checkout_at, resolve_range
 from delegate_lib.run_setup import (
     LocalOutcome, RunOptions, _dispatch_remote, _prepare_local_run, _prepare_prompt,
     _prepare_run_paths, _record_input_failure, _refuse_incompatible_cli, _refuse_no_sandbox,
-    _resolve_run_identity,
+    _resolve_run_identity, review_facts,
 )
 from delegate_lib.slots import (
     SlotLock, SlotTimeoutError, _get_active_slots, check_paused, process_identity,
@@ -301,7 +302,7 @@ def _local_run_record(task, role, run, outcome, outside=None):
         "task": task, "role": role, "executor": identity.executor, "model": identity.model,
         **({"variant": variant} if variant else {}),
         **({"review_method": method} if method else {}),
-        "family": identity.family, "user_confirmed": bool(options.confirmed),
+        "family": identity.family, **review_facts(role, options), "user_confirmed": bool(options.confirmed),
         "started": run.started, "duration_s": round(time.monotonic() - run.t0),
         "exit_code": run.p.returncode, "timed_out": run.timed_out,
         "completed": now().isoformat(timespec="microseconds"),
@@ -332,7 +333,6 @@ def _local_run_record(task, role, run, outcome, outside=None):
         rec["denied_permission"] = agy_denied_permission(setup.stderr)
     if identity.executor == "claude":
         rec["fallback_reviewer"] = True
-        rec["author_family"] = options.author_family
         if rec["failure"] == "error" and claude_login_missing(setup.last_msg):
             rec["hint"] = claude_login_help("Claude Code refused the local login")
             print(f"delegate: {rec['hint']}", file=sys.stderr)
@@ -391,24 +391,48 @@ def execute_run(task_id, task, role, options=None, **fields):
     return _run_local_executor(task, role, setup)
 
 
+def _standalone_review(a, launch):
+    """Run a review of a range in a copy of its tip, so the caller's folder is free.
+
+    A range with no tip compares with the working tree, and a remote run reads
+    its own checkout: both stay in the folder they were given.
+    """
+    if a.role != "review" or not a.diff_range or a.host:
+        return launch(a.cwd, a.card, a.diff_range, None)
+    cwd = str(Path(a.cwd).resolve())
+    diff_range, tip = resolve_range(cwd, a.diff_range)
+    a.project = a.project or Path(git(cwd, "rev-parse", "--show-toplevel") or cwd).name
+    with checkout_at(cwd, tip, always=True) as checkout:
+        if not checkout.isolated:
+            return launch(a.cwd, a.card, a.diff_range, None)
+        out = Path(a.out or HOME / "delegate" / "out" / a.project).resolve()
+        out.mkdir(parents=True, exist_ok=True)
+        card = out / f"{a.id}.isolated-card.md"
+        card.write_text(Path(a.card).read_text(encoding="utf-8") + ISOLATED_NOTE, encoding="utf-8")
+        return launch(checkout.cwd, str(card), diff_range, tip)
+
+
 def cmd_run(a):
     refuse_outside_workstream(a.role, a.cwd)
+    if a.role == "review" and not a.author_family:
+        usage_error("a standalone review needs --author-family <family of the model that wrote the "
+                    f"work> ({FAMILIES_TEXT}): the reviewer is never of that family")
     if (a.profile in CLAUDE_REVIEWS and a.role == "review" and a.allow_claude_review and not a.host
             and a.author_family not in (None, "anthropic")):
         check_claude_sandbox(a.profile)
         check_claude_login()
     set_attribution(a.cwd, a.milestone)
-    rec = execute_run(
+    rec = _standalone_review(a, lambda cwd, card, diff_range, reviewed: execute_run(
         task_id=a.id, task=a.task, role=a.role, profile=a.profile,
-        executor=a.executor, model=a.model, cwd=a.cwd, card=a.card,
+        executor=a.executor, model=a.model, cwd=cwd, card=card,
         out=a.out, project=a.project, timeout=a.timeout,
         wait_s=getattr(a, "wait", 3600), attempt=a.attempt,
-        confirmed=a.confirmed, allow_peak=a.allow_peak, diff_range=a.diff_range, attachments=a.attach,
+        confirmed=a.confirmed, allow_peak=a.allow_peak, diff_range=diff_range, attachments=a.attach,
         access_mode=a.access, host=a.host, idle_timeout=a.idle_timeout, resume=a.resume,
         allow_claude_review=a.allow_claude_review, allow_muse=a.allow_muse,
-        author_family=a.author_family,
+        author_family=a.author_family, reviewed_commit=reviewed,
         diff_exclude=a.diff_exclude,
-    )
+    ))
     print(json.dumps(rec, ensure_ascii=False, indent=1))
     if rec["failure"] == "cli_incompatible":
         sys.exit(2)

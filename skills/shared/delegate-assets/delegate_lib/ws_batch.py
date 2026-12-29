@@ -85,8 +85,8 @@ def members(batch, items):
 def item_fact(item, events, runs, folder):
     """`verdict`, `running` or `pending` for one item, from local facts only.
 
-    A card has its verdict when its last run ended (any outcome) or it was
-    dropped; any other item when its committed state is closed. A run still
+    A card has its verdict when its last run ended (any outcome but a fix the
+    orchestrator still owes) or it was dropped; any other item when its committed state is closed. A run still
     alive wins over a drop: dropping a card does not stop its process.
     """
     item_id = item.get("id")
@@ -99,7 +99,7 @@ def item_fact(item, events, runs, folder):
         return "running"
     if has_item_event(events, "item_dropped", item_id):
         return "verdict"
-    if last is None or last.get("event") == "run_started":
+    if last is None or last.get("event") == "run_started" or last.get("outcome") == "fix_needed":
         return "pending"
     return "verdict"
 

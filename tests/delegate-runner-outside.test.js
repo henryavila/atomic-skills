@@ -82,7 +82,7 @@ describe('delegate.py work outside the executor worktree', () => {
   }
 
   function runArgs(id, cwd, role = 'implement', profile = 'flash') {
-    return ['run', '--id', id, '--task', 'outside', '--role', role,
+    return ['run', '--id', id, '--task', 'outside', '--role', role, '--author-family', 'anthropic',
       '--profile', profile, '--cwd', cwd, '--card', cardPath, '--out', outDir,
       '--confirmed'];
   }

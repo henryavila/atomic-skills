@@ -9,6 +9,7 @@ from pathlib import Path
 from delegate_lib.config import CLAUDE_REVIEWS, MUSE_PROFILES, MUSE_WARNING
 from delegate_lib.model_policy import check_one_cheap_reviewer
 from delegate_lib.core import common_dir_path, git, repo_identity, usage_error
+from delegate_lib.orchestrator import fill_review_route
 from delegate_lib.ws_approval import (
     approval_profiles, latest_approval, message_sha256, message_text, refuse_stale_answer,
 )
@@ -157,6 +158,7 @@ def cmd_add(a, _slug, ws_id, home):
     # Under the lock: the open batch read here is still open when the item is written.
     events, _ = read_events(home, ws_id)
     definition, items = fold_events(events)
+    fill_review_route(a, home)
     problems = item_problems(a, a.item_type, items)
     refusal = milestone_add_refusal(a, definition, home)
     if refusal:

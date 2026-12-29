@@ -9,6 +9,9 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List
 
+from delegate_lib.config import ORCHESTRATOR
+from delegate_lib.review_routes import route_profiles
+
 ITEM_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -226,6 +229,13 @@ def _card_file_problems(a):
     return problems
 
 
+def _card_route_problems(a):
+    route = set(route_profiles(getattr(a, "route", None)))
+    if ORCHESTRATOR in route and len(route) > 1:
+        return ["%s goes alone in a route: %s" % (ORCHESTRATOR, a.route)]
+    return []
+
+
 def item_problems(a, item_type, items):
     """Every reason the item cannot be added; empty when it can."""
     table = ITEM_TYPES.get(item_type)
@@ -240,6 +250,7 @@ def item_problems(a, item_type, items):
         problems.extend(_until_problems(a, items))
     if item_type == "card":
         problems.extend(_card_file_problems(a))
+        problems.extend(_card_route_problems(a))
     return problems
 
 

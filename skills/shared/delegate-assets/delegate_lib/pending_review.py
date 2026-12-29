@@ -1,4 +1,5 @@
 from pathlib import Path
+import contextlib
 import dataclasses
 import json
 import sys
@@ -10,7 +11,7 @@ from delegate_lib.availability import (
 )
 from delegate_lib.config import (
     CLAUDE_REVIEWS, DEFAULT_GATE_TIMEOUT_S, DEFAULT_TIMEOUT_S, MODELS, NO_CAPACITY, OVER_MODEL_CAP,
-    REVIEW_RETRY, FIDELITY_REVIEWERS,
+    ORCHESTRATOR, REVIEW_RETRY, FIDELITY_REVIEWERS,
 )
 from delegate_lib.core import (
     append, git, now, set_attribution, tree_snapshot, usage_error,
@@ -21,6 +22,7 @@ from delegate_lib.failures import (
 from delegate_lib.fix_round import (
     FixRoundRequest, StepRequest, fix_round, observed_gate,
 )
+from delegate_lib.fix_state import open_fix
 from delegate_lib.local_run import (
     execute_run,
 )
@@ -30,8 +32,9 @@ from delegate_lib.model_policy import (
 from delegate_lib.pipeline import (
     VerdictInput, claude_sandbox_ready, not_offered_entries, pipeline_verdict,
 )
+from delegate_lib.orchestrator import review_folder
 from delegate_lib.pipeline_review import (
-    fidelity_no_reviewer_error,
+    _end_run, _start_run, _write_outcome, fidelity_no_reviewer_error,
 )
 from delegate_lib.prompts import (
     read_severity_rubric,
@@ -40,7 +43,7 @@ from delegate_lib.review_routes import (
     first_reviewer_back, pending_files,
 )
 from delegate_lib.review_summary import (
-    conclude, final_lines, fix_record, fix_step_lines, review_findings,
+    UNFINISHED, conclude, final_lines, fix_needed_line, fix_record, fix_step_lines, review_findings,
     review_pipeline_fields, reviewer_ran_line, reviews_summary,
 )
 from delegate_lib.review_walk import (
@@ -89,6 +92,34 @@ class PendingReview:
     review: object = None
     review_file: object = None
     fix: object = None
+    # The folder the reviewers read, set while a review of the orchestrator's
+    # own work runs in a copy of its commit.
+    review_cwd: object = None
+    fix_file: object = None
+    # The workstream card and run the review belongs to, when a card started it.
+    ws: object = None
+    run_token: object = None
+    # Which unfinished run this command finishes.
+    resumed_from: str = "review_pending"
+
+    @property
+    def by_orchestrator(self):
+        return self.p["executor_profile"] == ORCHESTRATOR
+
+
+def pending_review_folder(ctx):
+    """The folder of this review; the orchestrator's own work is read in a copy."""
+    return _set_review_cwd(ctx, ctx.by_orchestrator and not ctx.p["host"])
+
+
+@contextlib.contextmanager
+def _set_review_cwd(ctx, copied):
+    with review_folder(ctx.cwd, ctx.head, copied) as folder:
+        ctx.review_cwd = folder
+        try:
+            yield folder
+        finally:
+            ctx.review_cwd = None
 
 
 def list_pending_reviews(a):
@@ -142,7 +173,8 @@ def pending_context(a, pending_file, p):
     return PendingReview(a=a, pending_file=pending_file, p=p, task_id=task_id, task=task,
                          project=project, cwd=cwd, out=out, attempt_root=attempt_root,
                          snapshot=snapshot, base=base, head=head, executor_family=executor_family,
-                         executor_timeout=p.get("executor_timeout", DEFAULT_TIMEOUT_S), t0=t0)
+                         executor_timeout=p.get("executor_timeout", DEFAULT_TIMEOUT_S), t0=t0,
+                         ws=p.get("ws"))
 
 
 def pending_route(a, ctx):
@@ -183,7 +215,8 @@ def pending_run_step(ctx, request):
     ctx.attempts.append(rec)
     try:
         rec.update(execute_run(
-            task_id=ctx.task_id, task=ctx.task, role=role, profile=profile, cwd=ctx.cwd,
+            task_id=ctx.task_id, task=ctx.task, role=role, profile=profile,
+            cwd=(ctx.review_cwd or ctx.cwd) if role == "review" else ctx.cwd,
             card=card, out=str(ctx.attempt_root / f"{step_number}-{role}-{profile}"),
             project=ctx.project,
             timeout=(ctx.a.review_timeout or ctx.p["timeout"]) if role == "review" else ctx.executor_timeout,
@@ -206,7 +239,9 @@ def run_pending_route(ctx):
                                                  f"{ctx.base}...{ctx.head}", ctx.p["attachments"]))
 
     try:
-        walk = walk_review_route(ctx.route, run_step, ctx.cwd, ctx.snapshot)
+        with pending_review_folder(ctx) as folder:
+            snapshot = ctx.snapshot if folder == ctx.cwd else tree_snapshot(folder)
+            walk = walk_review_route(ctx.route, run_step, folder, snapshot)
     except PausedError:
         ctx.error, ctx.outcome = "paused", "paused"
         return
@@ -243,31 +278,45 @@ def pending_fix(ctx):
     ctx.review = review_findings(ctx.review_file)
     if not ctx.review["counts"]["major"]:
         return
-    card = ctx.p.get("card") or next(iter(ctx.p["attachments"]), None)
+    if ctx.by_orchestrator:
+        ctx.fix_file = open_fix({**ctx.p, "attempts": ctx.p["attempts"] + len(ctx.attempts)}, {
+            "review": ctx.review, "review_file": str(ctx.review_file),
+            "reviewer_profile": ctx.reviewer_profile})
+        ctx.outcome = "fix_needed"
+        return
     ctx.fix = {}
     try:
-        fix_round(ctx.fix, lambda request: pending_run_step(ctx, request),
-                  FixRoundRequest(task_id=ctx.task_id, task=ctx.task, cwd=ctx.cwd, out=ctx.out,
-                                  attempt_root=ctx.attempt_root, card=card,
-                                  route=ctx.p.get("route") or [ctx.p["executor_profile"]],
-                                  executor_profile=ctx.p["executor_profile"], gate=ctx.p["gate"],
-                                  gate_timeout=ctx.p.get("gate_timeout", DEFAULT_GATE_TIMEOUT_S),
-                                  gate_retries=ctx.p.get("gate_retries", 1),
-                                  review_route=ctx.route,
-                                  first=ctx.review, first_reviewer=ctx.reviewer_profile,
-                                  project=ctx.project, base=ctx.base,
-                                  files=ctx.p.get("files") or [],
-                                  forbidden_path=ctx.p.get("forbidden_path") or []))
+        fix_round(ctx.fix, lambda request: pending_run_step(ctx, request), pending_fix_request(ctx))
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         ctx.fix.update(state="paused" if isinstance(exc, PausedError) else "stopped",
                        error=exception_reason(exc))
+
+
+def pending_fix_request(ctx):
+    """The fix round of a review whose pipeline already ended."""
+    return FixRoundRequest(
+        task_id=ctx.task_id, task=ctx.task, cwd=ctx.cwd, out=ctx.out,
+        attempt_root=ctx.attempt_root,
+        card=ctx.p.get("card") or next(iter(ctx.p["attachments"]), None),
+        route=ctx.p.get("route") or [ctx.p["executor_profile"]],
+        executor_profile=ctx.p["executor_profile"], gate=ctx.p["gate"],
+        gate_timeout=ctx.p.get("gate_timeout", DEFAULT_GATE_TIMEOUT_S),
+        gate_retries=ctx.p.get("gate_retries", 1), review_route=ctx.route,
+        first=ctx.review, first_reviewer=ctx.reviewer_profile,
+        project=ctx.project, base=ctx.base, files=ctx.p.get("files") or [],
+        forbidden_path=ctx.p.get("forbidden_path") or [],
+        orchestrator_family=ctx.executor_family)
 
 
 def pending_summary(ctx, c):
     """Print and write the summary of a finished pending review; return its path."""
     outcome = c["outcome"]
     lines = [f"# Pipeline {ctx.task_id}: {ctx.task} — {outcome}", *final_lines(c, ctx.fix, ctx.error),
-             f"- committed: {ctx.base}..{ctx.head}; review finished after a pending review"]
+             f"- committed: {ctx.base}..{ctx.head}; "
+             + ("the fix of the orchestrator" if ctx.resumed_from == "fix_needed"
+                else "review finished after a pending review")]
+    if outcome == "fix_needed":
+        lines.append(fix_needed_line(ctx.task_id, ctx.project))
     if outcome == "review_pending":
         lines.append(f"- still pending: {first_reviewer_back(ctx.executor_family, ctx.p['review_route'], availability())}")
     if ctx.skipped_not_offered:
@@ -293,7 +342,7 @@ def pending_summary(ctx, c):
             ran = reviewer_ran_line(rec)
             if ran:
                 lines.append(ran)
-    lines.append(f"- gate (before the wait): `{ctx.p['gate']}` | exit {ctx.p['gate_exit']}")
+    lines.append(f"- gate (before the {'fix' if ctx.resumed_from == 'fix_needed' else 'wait'}): `{ctx.p['gate']}` | exit {ctx.p['gate_exit']}")
     lines += pending_gate_lines(ctx.p.get("gate_fields") or {})
     lines += fix_step_lines(ctx.fix, ctx.p["gate"])
     lines = [" ".join(str(line).splitlines()) for line in lines]
@@ -332,7 +381,7 @@ def pending_record(ctx, c, summary_file):
     rec = {
         "kind": "pipeline", "id": ctx.task_id, "project": ctx.project, "cwd": ctx.cwd,
         "outcome": outcome, "at": now().isoformat(timespec="seconds"),
-        "final": c["final"], "resumed_from": "review_pending",
+        "final": c["final"], "resumed_from": ctx.resumed_from,
         "executor_profile": ctx.p["executor_profile"], "reviewer_profile": ctx.reviewer_profile,
         "gate_exit": ctx.p["gate_exit"], **(ctx.p.get("gate_fields") or {}),
         "auto_committed": ctx.p["auto_committed"], "findings": findings, "findings_left": c["findings_left"],
@@ -365,7 +414,9 @@ def pending_record(ctx, c, summary_file):
         rec["scope"] = {"files": list(ctx.p.get("files") or []),
                         "forbidden_paths": list(ctx.p.get("forbidden_path") or []),
                         "outside": seen["outside"], "forbidden": seen["forbidden"]}
-    if ctx.pending_file.exists():
+    if ctx.fix_file:
+        rec["fix_file"] = str(ctx.fix_file)
+    if ctx.resumed_from == "review_pending" and ctx.pending_file.exists():
         rec["pending"] = str(ctx.pending_file)
     if ctx.reviewer_profile in CLAUDE_REVIEWS:
         rec["fallback_reviewer"] = True
@@ -419,22 +470,40 @@ def cmd_review_pending(a):
     pending_file, p = load_pending_review(a)
     ctx = pending_context(a, pending_file, p)
     ctx.route = pending_route(a, ctx)
+    c = None
+    if ctx.ws:
+        _start_run(ctx)
+    try:
+        c = _finish_pending(ctx, p)
+        _write_outcome(ctx, c, ctx.head)
+    finally:
+        _end_run(ctx, c)
+    sys.exit(0 if c["outcome"] in ("reviewed", "fixed") else 3 if c["outcome"] == "paused" else 1)
+
+
+def _finish_pending(ctx, p):
+    """Run the pending review to its end and record it."""
     if p.get("review_class", "logic") == "fidelity" and not ctx.route:
         ctx.outcome, ctx.error = "no_reviewer", fidelity_no_reviewer_error()
     else:
         run_pending_route(ctx)
     pending_fix(ctx)
     c = conclude(ctx.outcome, ctx.review, ctx.fix)
-    summary_file = pending_summary(ctx, c)
     # The file stays while the review can still be finished from it.
     if ctx.error.startswith("review_wrote"):
-        pending_file.unlink(missing_ok=True)
-    rec = pending_record(ctx, c, summary_file)
-    if c["outcome"] != "review_pending":
+        ctx.pending_file.unlink(missing_ok=True)
+    finish_review(ctx, c)
+    return c
+
+
+def finish_review(ctx, c):
+    """Write the summary, the verdict of a finished card and the pipeline record."""
+    p = ctx.p
+    rec = pending_record(ctx, c, pending_summary(ctx, c))
+    if c["outcome"] not in UNFINISHED:
         fix_gate = (ctx.fix or {}).get("gate") or {}
         seen = fix_gate or {"ran": True, "exit": p["gate_exit"], "timed_out": False}
         gate_flaky = bool((p.get("gate_fields") or {}).get("gate_flaky") or fix_gate.get("flaky"))
         append(pipeline_verdict(VerdictInput(ctx.task_id, c, observed_gate(seen), ctx.reviewer_profile,
                                              ctx.fix, p["host"], gate_flaky=gate_flaky)))
     append(rec)
-    sys.exit(0 if c["outcome"] in ("reviewed", "fixed") else 3 if c["outcome"] == "paused" else 1)

@@ -26,7 +26,7 @@ import tempfile
 from pathlib import Path
 
 from delegate_lib.config import (
-    ALIASES, EXECUTOR_ROUTES, FAMILIES, HOME, MODELS, OPEN_DESIGN_ROUTE,
+    ALIASES, EXECUTOR_ROUTES, FAMILIES, HOME, MODELS, OPEN_DESIGN_ROUTE, ORCHESTRATOR,
     REVIEW_PROFILES, REVIEW_ROUTES,
 )
 from delegate_lib.core import append, common_dir_path, git, now, usage_error
@@ -165,6 +165,10 @@ def _validate_route(raw, path, key, review):
             errors.append(_error(path, key, f'repeated profile "{profile}"'))
         else:
             seen.add(profile)
+    if ORCHESTRATOR in profiles and not review:
+        if len(seen) > 1:
+            errors.append(_error(path, key, f'"{ORCHESTRATOR}" goes alone in a route'))
+        profiles = [profile for profile in profiles if profile != ORCHESTRATOR]
     for profile in profiles:
         if profile not in MODELS:
             errors.append(_error(path, key, f'unknown profile "{profile}"'))

@@ -109,7 +109,7 @@ describe('delegate.py Codex reviewer scratch', () => {
     assert.equal(seen.tmpdir, scratch);
     assert.equal(seen.delegate_scratch, scratch);
     assert.equal(seen.scratch_is_dir, true, 'the runner made the scratch before the launch');
-    assert.equal(seen.cwd, realpathSync(repoDir), 'the reviewer still starts in the worktree');
+    assert.match(seen.cwd, /\/delegate-review-[^/]+\/tree$/, 'the reviewer starts in a copy of the commit');
     assert.equal(existsSync(scratch), false, 'the scratch is removed with the run');
     assert.equal(rec.access.network, false);
     assert.equal(rec.access.git_write, false);

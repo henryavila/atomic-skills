@@ -131,9 +131,9 @@ describe('delegate.py Claude fallback reviewer', () => {
     const index = argv.indexOf('--settings');
     const settings = JSON.parse(argv[index + 1]);
     const scratch = settings.sandbox.filesystem.allowWrite[0];
-    const copy = [...argv];
-    copy[index + 1] = copy[index + 1].split(scratch).join('<scratch>');
-    return copy;
+    // Every review reads its own temporary checkout.
+    const checkout = argv[argv.indexOf('--add-dir') + 1];
+    return argv.map((arg) => arg.split(scratch).join('<scratch>').split(checkout).join('<checkout>'));
   }
   function pipelineArgs(extra = []) {
     return ['pipeline', '--id', 'P1', '--task', 'fallback case', '--role', 'implement',
@@ -209,7 +209,8 @@ spec.loader.exec_module(d)
     const res = runDelegate(reviewArgs(['--diff-range', range, '--allow-claude-review', '--author-family', 'deepseek']), env());
     assert.equal(res.status, 0, res.stderr);
     const argv = JSON.parse(readFileSync(argvFile, 'utf8'));
-    const worktree = realpathSync(repoDir);
+    const worktree = argv[argv.indexOf('--add-dir') + 1];
+    assert.match(worktree, /\/delegate-review-[^/]+\/tree$/, 'the reviewer reads a copy of the commit');
     assert.deepEqual(argv.slice(1, 9), ['--safe-mode', '-p', '--setting-sources', '', '--model',
       'claude-sonnet-5-5', '--effort', 'high']);
     assert.equal(argv[argv.indexOf('--tools') + 1], 'Read,Grep,Glob,Bash');

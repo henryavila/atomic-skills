@@ -74,6 +74,8 @@ class RunOptions:
     allow_claude_review: bool = False
     allow_muse: bool = False
     author_family: Optional[str] = None
+    # The commit a standalone review read in a temporary copy, None in place.
+    reviewed_commit: Optional[str] = None
     diff_exclude: Optional[str] = None
 
 
@@ -217,6 +219,17 @@ def _resolve_run_identity(role, options):
     return RunIdentity(profile, executor, model, family)
 
 
+def review_facts(role, options):
+    """Whose work a review read, and the commit when it read a copy of it."""
+    if role != "review":
+        return {}
+    return {
+        **({"author_family": options.author_family} if options.author_family else {}),
+        **({"isolated": True, "reviewed_commit": options.reviewed_commit}
+           if options.reviewed_commit else {}),
+    }
+
+
 def _prepare_run_paths(task, role, options, identity, prompt):
     """Resolve the output paths and policy and build the pending record the run starts from."""
     task_id = prompt.task_id
@@ -239,6 +252,7 @@ def _prepare_run_paths(task, role, options, identity, prompt):
         "executor": identity.executor, "model": identity.model,
         **({"variant": variant} if variant else {}),
         **({"review_method": method} if method else {}), "family": identity.family,
+        **review_facts(role, options),
         "attempt": prompt.attempt,
         **({"pipeline_step": options.pipeline_step} if options.pipeline_step is not None else {}),
         "user_confirmed": bool(options.confirmed),

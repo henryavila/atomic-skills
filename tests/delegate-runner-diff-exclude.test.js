@@ -72,7 +72,7 @@ describe('delegate.py --diff-exclude', () => {
     return `${base}...HEAD`;
   }
   function reviewArgs(range, extra = [], profile = 'codex-review') {
-    return ['run', '--id', 'X1', '--task', 'exclude', '--role', 'review', '--profile', profile,
+    return ['run', '--id', 'X1', '--task', 'exclude', '--role', 'review', '--author-family', 'anthropic', '--profile', profile,
       '--cwd', repoDir, '--card', reviewCardPath, '--diff-range', range, '--out', outDir, '--confirmed', ...extra];
   }
   function lastRun() { return readLogRecords(atomicHome).filter((r) => r.kind === 'run').at(-1); }

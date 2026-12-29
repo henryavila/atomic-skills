@@ -111,6 +111,9 @@ from delegate_lib.local_run import (
 from delegate_lib.model_policy import (
     check_model_allowed, check_review_family, check_claude_review, check_agy_claude, claude_last,
 )
+from delegate_lib.orchestrator_fix import (
+    cmd_pipeline_entry,
+)
 from delegate_lib.pending_review import (
     PendingReview, list_pending_reviews, load_pending_review, pending_context, pending_route,
     pending_run_step, run_pending_route, pending_fix, pending_summary, pending_record,
@@ -285,6 +288,12 @@ def add_pipeline_parser(sub):
     pipe.add_argument("--card")
     pipe.add_argument("--route",
                       help="executor route; default: the layered route config (`config show`)")
+    pipe.add_argument("--base", metavar="COMMIT",
+                      help="route orchestrator only: the commit your work starts from; default with "
+                           "--workstream: the merge base with the integration branch")
+    pipe.add_argument("--fix-done", action="store_true",
+                      help="route orchestrator only: the majors of the review of --id are fixed and "
+                           "committed; run the gate and the one follow-up review of the fix")
     pipe.add_argument("--gate")
     pipe.add_argument("--review-card")
     pipe.add_argument("--review-route",
@@ -347,7 +356,7 @@ def add_pipeline_parser(sub):
                         "with `cheap-review allow --scope <name>`; stands for --allow-claude-review")
     pipe.add_argument("--allow-muse", action="store_true", help="the operator asked for Muse by name after seeing its warning (low measured "
                         "quality; Meta trains on the data); without it a Muse run is refused")
-    pipe.set_defaults(f=cmd_pipeline)
+    pipe.set_defaults(f=cmd_pipeline_entry)
 
 
 def add_pause_parser(sub):

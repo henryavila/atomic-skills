@@ -351,7 +351,7 @@ describe('delegate.py Antigravity quota groups', () => {
 
   it('a silent Antigravity review stays alive while its own log grows', () => {
     const range = commitFeature();
-    const res = runDelegate(reviewArgs('agy-argon-review', range, ['--idle-timeout', '4']),
+    const res = runDelegate(reviewArgs('agy-argon-review', range, ['--author-family', 'openai', '--idle-timeout', '4']),
       { ...baseEnv, FAKE_LOG_TICKS: '9' });
     assert.equal(res.status, 0, res.stderr + res.stdout);
     const rec = readLogRecords(atomicHome).find(r => r.kind === 'run');
@@ -364,7 +364,7 @@ describe('delegate.py Antigravity quota groups', () => {
 
   it('an Antigravity run whose log stops growing is still stopped at the idle limit', () => {
     const range = commitFeature();
-    const res = runDelegate(reviewArgs('agy-argon-review', range, ['--idle-timeout', '3']),
+    const res = runDelegate(reviewArgs('agy-argon-review', range, ['--author-family', 'openai', '--idle-timeout', '3']),
       { ...baseEnv, FAKE_LOG_TICKS: '1', FAKE_SLEEP: '120' });
     assert.equal(res.status, 1);
     const rec = readLogRecords(atomicHome).find(r => r.kind === 'run');

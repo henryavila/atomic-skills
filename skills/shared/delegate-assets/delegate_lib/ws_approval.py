@@ -3,7 +3,7 @@ import datetime as dt
 import hashlib
 import json
 
-from delegate_lib.config import MODELS
+from delegate_lib.config import MODELS, ORCHESTRATOR
 from delegate_lib.core import usage_error
 from delegate_lib.review_routes import review_profiles, route_profiles
 
@@ -23,7 +23,8 @@ def approval_profiles(raw, review=False):
     profiles = normalize_profiles(raw, review)
     if not profiles:
         usage_error("route needs at least one profile")
-    unknown = [profile for profile in profiles if profile not in MODELS]
+    unknown = [profile for profile in profiles if profile not in MODELS
+               and (review or profile != ORCHESTRATOR)]
     if unknown:
         usage_error("unknown profile: %s; run `delegate.py profiles` for the list"
                     % ", ".join(unknown))

@@ -69,12 +69,16 @@ def _remove(cwd, folder, tree):
 
 
 @contextlib.contextmanager
-def checkout_at(cwd, tip):
-    """The folder a reviewer of `tip` reads, removed again on every way out."""
+def checkout_at(cwd, tip, always=False):
+    """The folder a reviewer of `tip` reads, removed again on every way out.
+
+    `always` copies even a clean tree that already has the tip: the caller goes
+    on working there, and a commit made meanwhile would read as a write of the
+    reviewer."""
     if tip is None:
         yield ReviewCheckout(cwd)
         return
-    if git(cwd, "rev-parse", "HEAD") == tip and not git_bytes(cwd, "status", "--porcelain"):
+    if not always and git(cwd, "rev-parse", "HEAD") == tip and not git_bytes(cwd, "status", "--porcelain"):
         yield ReviewCheckout(cwd, tip)
         return
     folder = Path(tempfile.mkdtemp(prefix="delegate-review-")).resolve()

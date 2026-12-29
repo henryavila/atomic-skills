@@ -708,6 +708,8 @@ def _remote_run_record(run, meta, outcome):
         "model": request.model, **({"variant": variant} if variant else {}),
         **({"review_method": method} if method else {}),
         "family": request.family,
+        **({"author_family": request.pending["author_family"]}
+           if request.pending.get("author_family") else {}),
         "user_confirmed": bool(request.confirmed), "started": run.started,
         "duration_s": _remote_duration_s(run), "exit_code": outcome.remote_exit,
         **exit_fields,

@@ -73,14 +73,14 @@ def short_review_route(author_family, route, usable_now=None):
             f"{'family' if len(families) == 1 else 'families'}{now} ({named}) before {claude}{advice}")
 
 
-def short_review_routes(executor_route, review_route, usable_now=None, per_family=None):
-    """The warnings of the review route for each executor family of the executor route.
+def short_review_routes(author_families, review_route, usable_now=None, per_family=None):
+    """The warnings of the review route for each family that may write the work.
 
     `per_family` maps a family to its own review route, as `route` prints them;
     without it every family shares `review_route`, as in `pipeline`.
     """
     warnings = []
-    for family in dict.fromkeys(MODELS[p][2] for p in executor_route):
+    for family in dict.fromkeys(author_families):
         reviewers = per_family[family] if per_family is not None else review_route
         warning = short_review_route(family, reviewers, usable_now)
         if warning:
