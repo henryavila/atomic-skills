@@ -235,6 +235,16 @@ def run_state(run):
     return "interrupted"
 
 
+def _was_cleaned(events, item_id):
+    """Whether `advance` proved the branch integrated and then deleted it.
+
+    With the branch gone, only a commit subject naming the card could still
+    prove the integration, and an executor writes its own subjects.
+    """
+    return any(event.get("type") == "advanced" and event_data(event).get("item") == item_id
+               and event_data(event).get("step") == "cleaned" for event in events)
+
+
 def _card_state(item, events, ctx, state_of):
     item_id = item.get("id")
     if has_item_event(events, "item_dropped", item_id):
@@ -248,7 +258,8 @@ def _card_state(item, events, ctx, state_of):
     integrated = is_integrated(
         ctx["home"], item, ctx.get("integration_ref"),
         ctx.get("milestone_map"), ctx.get("subjects"))
-    if integrated and not _path_exists(ctx["home"], item.get("worktree")) \
+    if (integrated or _was_cleaned(events, item_id)) \
+            and not _path_exists(ctx["home"], item.get("worktree")) \
             and not branch_exists(ctx["home"], item.get("branch")):
         return "clean"
     if integrated:
