@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Your own model can write the code of a card.** The executor route `orchestrator` lets the session's model implement and commit, while the runner still checks the scope, runs the gate and asks a reviewer of another family. A major leaves one fix to you: commit it and run `pipeline --fix-done --id <ID>`.
+
 - **Operator workstream control (`/atomic-skills:workstream`).** A new `/atomic-skills:workstream` operator skill reads workstream state and runs operator verbs (`list`, `inbox`, `say`, `decide`, `triage`, `add`, `done`, `drop`, `close`). `delegate.py workstream` adds `workstream list`, `inbox`, `say` (hook-free local capture to `inbox.jsonl`), and `add --next` (backlog items kept outside an open batch until adopted), records fixed `home` + `branch` binding on `init` with read-only resolution, and enforces single-use `--message` ids across `decide`, `approve`, and `triage`.
 
 - **Workstream owner commands.** `workstream policy set` changes the policy with the operator's captured yes, `workstream edit` rewords a decision nobody answered yet (an earlier message can no longer answer it), `workstream overview` shows what waits for you in every open workstream, and `workstream init --create-home` cuts the home worktree. `/atomic-skills:workstream` gains the `edit`, `policy` and `wait-ci` flows.
@@ -19,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Every standalone review names who wrote the code.** `run --role review` needs `--author-family`, locally and with `--host`, and refuses a reviewer of that family.
+- **You can keep committing during a review.** `run --role review --diff-range` reads a temporary checkout of the reviewed commit.
 - **You are asked in one place.** `/atomic-skills:workstream start` shows the batch table, and one yes opens the leva and approves its route; `/atomic-skills:batch` and `/atomic-skills:delegate` then run without asking again, and send you to `start` when nothing was approved. Outside a workstream, `delegate` still shows its own table.
 - **A message goes to the workstream of the folder you typed it in.** With several workstreams open, the hook uses the folder before the session, and says so when it captured nothing.
 - **`review-code` and `review-plan` only delegate now.** A reviewer of another model family reads the diff or the plan through the delegate's review route, and you verify what it found. The modes `local` and `both`, the reviewers `codex|grok|claude|agy` and `--max-iterations` are gone and are refused with a line that says what to use. `review-plan` keeps `--mode=ground-truth`. `--reviewers N` asks for N different families; `--show-route` shows the reviewers before you say yes.

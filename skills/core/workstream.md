@@ -170,7 +170,7 @@ Only when the operator explicitly asks to start or continue a leva. Read `workst
 **No leva is open:**
 
 1. List the cards of the next leva: the items the last leva carried, the ones that wait outside it and what the living state file calls the next leva. A card that is not registered yet, or has no route, is prepared first as `atomic-skills:delegate` says (worktree, `workstream add card`, `workstream card`); preparing launches nothing and needs no yes. With no card at all, say so and stop.
-2. Show the batch table, one row per card. The routes are the ones on the item; the model is that of the first profile of the route:
+2. Show the batch table, one row per card. The routes are the ones on the item; the model is that of the first profile of the route, and for the route `orchestrator` it is the model of the session that runs the leva ("Claude"):
 
    | # | Task | Role | Model | Executor route | Review route | Cheap reviewer |
    |---|---|---|---|---|---|---|

@@ -28,7 +28,7 @@ The workstream's `--home` must be a worktree of its own for the orchestration, n
    - **No open leva**, no `approval`, or `next` asks for `approve_route`: nothing was approved for these cards. Send the owner to `/atomic-skills:workstream start`, which shows the table, and stop. Never show the table, open the leva or approve the route from here.
    - **An open leva with its route approved**: go on. This is so in a new session after `/clear` too.
 2. Read the living state file the leva names (`batch.state_file`); create it when the leva is the first one and the file is missing.
-3. Run the cards as `atomic-skills:delegate` says, from what `next` prints, without a table and without a yes. The runner refuses a card the approval does not cover, and `next` then asks for `approve_route`: send the owner to `/atomic-skills:workstream start` for it, and let the cards already running end.
+3. Run the cards as `atomic-skills:delegate` says, from what `next` prints, without a table and without a yes. A card whose executor route is `orchestrator` is written and committed by you, in its worktree, before its pipeline starts; when it ends as `fix_needed`, fix only the majors, commit and run the `pipeline --fix-done` line `next` prints. Such a card has no verdict until then, so the leva does not close. The runner refuses a card the approval does not cover, and `next` then asks for `approve_route`: send the owner to `/atomic-skills:workstream start` for it, and let the cards already running end.
 
 What waits for the owner while the leva runs (a decision, a push, a merge) is answered in `/atomic-skills:workstream` (`decide`, `pr`), never by a question of this skill.
 
@@ -53,4 +53,4 @@ With several queues in one project, give each queue its own session and leva, or
 
 ## Reading subagents
 
-A subagent that reads, audits or checks images for the leva runs on `model: sonnet` with a narrow brief (the files, the question, the answer's form), or is the same agent continued with `SendMessage`. The orchestrator's own model writes the cards.
+A subagent that reads, audits or checks images for the leva runs on `model: sonnet` with a narrow brief (the files, the question, the answer's form), or is the same agent continued with `SendMessage`. The orchestrator's own model writes the cards, and the code of the cards whose route is `orchestrator`.
