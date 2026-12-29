@@ -16,10 +16,13 @@ import {
 import { join, dirname, resolve, isAbsolute } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { useRunningNode } from './real-node.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const DELEGATE_PY = join(REPO_ROOT, 'skills/shared/delegate-assets/delegate.py');
+
+useRunningNode();
 
 // The runner imports delegate_lib; keep its bytecode cache out of skills/,
 // which the installer counts as skill files, but still reuse it across runs so

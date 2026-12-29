@@ -46,6 +46,9 @@ import {
 } from '../src/recovery-cli.js';
 import { MANIFEST_DIR } from '../src/manifest.js';
 import { isolateHomedir, assertIsolatedHomedir } from './helpers/isolate-homedir.js';
+import { useRunningNode } from './helpers/real-node.js';
+
+useRunningNode();
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const CLI = join(__dirname, '..', 'bin', 'cli.js');
