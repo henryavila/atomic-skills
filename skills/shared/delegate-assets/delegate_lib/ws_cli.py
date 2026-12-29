@@ -12,7 +12,6 @@ from delegate_lib.core import common_dir_path, git, repo_identity, usage_error
 from delegate_lib.ws_approval import (
     approval_profiles, latest_approval, message_sha256, message_text, refuse_stale_answer,
 )
-from delegate_lib.ws_advance import advance_card, advance_step
 from delegate_lib.ws_batch import batch_value, members, open_batch, summary_lines
 from delegate_lib.ws_home import create_home
 from delegate_lib.ws_items import (
@@ -235,7 +234,7 @@ def _item(items, item_id):
     return None
 
 
-def _require_item(items, item_id):
+def require_item(items, item_id):
     item = _item(items, item_id)
     if item is None:
         usage_error('item "%s" names no item in this workstream' % item_id)
@@ -247,7 +246,7 @@ def _triage_destination(a, items):
     if len(chosen) != 1:
         usage_error("triage needs exactly one of --no-demand, --covered-by or --other-workstream")
     if a.covered_by:
-        _require_item(items, a.covered_by)
+        require_item(items, a.covered_by)
         return {"item": a.covered_by}
     if a.other_workstream:
         if not valid_id(a.other_workstream):
@@ -313,7 +312,7 @@ def consume_message(slug, ws_id, events, message_id):
 
 def open_decision(items, states, item_id):
     """The decision `item_id` names, still open; exit 2 when it is anything else."""
-    item = _require_item(items, item_id)
+    item = require_item(items, item_id)
     if item.get("type") != "decision":
         usage_error('item "%s" is not a decision' % item_id)
     state = (states.get(item_id) or {}).get("state")
@@ -380,7 +379,7 @@ def cmd_approve(a, slug, ws_id, home):
 @writes_open_workstream
 def cmd_done(a, slug, ws_id, home):
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
-    item = _require_item(items, a.item)
+    item = require_item(items, a.item)
     if item.get("type") not in ("wait", "operator_task"):
         usage_error('item "%s" is a %s, not a wait or operator_task' % (a.item, item.get("type")))
     if (states.get(a.item) or {}).get("state") in CLOSED_STATES:
@@ -393,7 +392,7 @@ def cmd_done(a, slug, ws_id, home):
 @writes_open_workstream
 def cmd_drop(a, slug, ws_id, home):
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
-    _require_item(items, a.item)
+    require_item(items, a.item)
     if (states.get(a.item) or {}).get("state") in CLOSED_STATES:
         usage_error('item "%s" is already closed' % a.item)
     write_event(home, ws_id, "item_dropped", {"item": a.item, "reason": a.reason},
@@ -434,7 +433,7 @@ def _close(slug, ws_id, home):
 @writes_open_workstream
 def cmd_card(a, slug, ws_id, home):
     events, _, definition, items, states = load_workstream(slug, home, ws_id)
-    item = _require_item(items, a.item)
+    item = require_item(items, a.item)
     if item.get("type") != "card":
         usage_error('item "%s" is a %s, not a card' % (a.item, item.get("type")))
     state = (states.get(a.item) or {}).get("state")
@@ -529,33 +528,6 @@ def cmd_next(a):
     print(render_next_text(result))
     if batch:
         print("\n".join(summary_lines(batch)))
-
-
-def _refuse_advance(message, next_text):
-    print("delegate: " + message, file=sys.stderr)
-    print(next_text, file=sys.stderr)
-    sys.exit(2)
-
-
-def cmd_advance(a):
-    slug = require_slug()
-    ws_id, home = resolve_workstream(slug, a.workstream)
-    home = Path(home)
-    events, skipped, definition, items, states = load_workstream(
-        slug, home, ws_id, with_pr=True)
-    item = _require_item(items, a.item)
-    if item.get("type") != "card":
-        usage_error('item "%s" is a %s, not a card' % (a.item, item.get("type")))
-    info = states.get(a.item) or {}
-    step = advance_step(info, definition)
-    if step is None:
-        next_text = render_next_text(
-            next_payload((slug, ws_id, home), (events, skipped, definition, items), states))
-        _refuse_advance('item "%s" in state %s calls for no step' % (a.item, info.get("state")),
-                        next_text)
-    result = advance_card(step, {"item": item, "info": info, "home": home,
-                                 "ws_id": ws_id, "definition": definition})
-    print("advanced %s: %s %s" % (a.item, step, result))
 
 
 def _add_definition_parsers(commands):
@@ -653,10 +625,7 @@ def add_workstream_parser(sub):
     nxt.add_argument("--json", action="store_true")
     nxt.set_defaults(f=cmd_next)
 
-    advance = commands.add_parser("advance")
-    advance.add_argument("item")
-    advance.add_argument("--workstream")
-    advance.set_defaults(f=cmd_advance)
+    add_advance_parser(commands)
     add_read_parsers(commands)
     add_owner_parsers(commands)
     add_wait_parser(commands)
@@ -667,6 +636,13 @@ def add_workstream_parser(sub):
 def add_read_parsers(commands):
     """Register `list`, `inbox` and `say`; imported here to keep ws_cli.py under its line ceiling."""
     from delegate_lib.ws_cli_read import add_read_parsers as _register
+
+    _register(commands)
+
+
+def add_advance_parser(commands):
+    """Register `advance`; imported here because ws_advance reads this module."""
+    from delegate_lib.ws_advance import add_advance_parser as _register
 
     _register(commands)
 

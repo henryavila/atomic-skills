@@ -1,34 +1,42 @@
 """The one mechanical step `workstream advance` performs for a card.
 
 The state comes from `ws_state`; this module only decides which step that state
-calls for and runs it. It never forces: a dirty worktree or an unmerged branch
-is a refusal from git, not a flag to add here.
+calls for and runs it. The policy says what the agent does alone; the
+operator's captured yes (`--message`) allows that one step once, whatever the
+policy says. It never forces: a dirty worktree or an unmerged branch is a
+refusal from git, not a flag to add here.
 """
 import subprocess
 import sys
 
+from delegate_lib.core import usage_error
+from delegate_lib.ws_approval import message_sha256, message_text
+from delegate_lib.ws_cli import (
+    consume_message, load_workstream, next_payload, require_item, writes_open_workstream,
+)
 from delegate_lib.ws_next import (
-    MERGE_ON_GREEN, REMOVE_INTEGRATED, agent_does, push_always,
+    MERGE_ON_GREEN, REMOVE_INTEGRATED, agent_does, policy, push_always,
 )
 from delegate_lib.ws_pr import gh_executable
-from delegate_lib.ws_render import write_status_file
+from delegate_lib.ws_render import render_next_text, write_status_file
 from delegate_lib.ws_state import branch_exists, worktree_path
-from delegate_lib.ws_store import git_run, last_line, write_event
+from delegate_lib.ws_store import git_run, last_line, write_events
 
 
-def advance_step(info, definition):
+def state_step(info):
     """`opened_pr`, `merged`, `cleaned`, or None when the state calls for no step."""
     state = info.get("state")
     if state == "ci":
-        ci = info.get("ci")
-        if ci == "no_pr" and push_always(definition):
-            return "opened_pr"
-        if ci == "ci_green" and MERGE_ON_GREEN in agent_does(definition):
-            return "merged"
-        return None
-    if state == "integrated" and REMOVE_INTEGRATED in agent_does(definition):
-        return "cleaned"
-    return None
+        return {"no_pr": "opened_pr", "ci_green": "merged"}.get(str(info.get("ci")))
+    return "cleaned" if state == "integrated" else None
+
+
+def policy_allows(step, definition):
+    """Whether the policy lets the agent take this step alone."""
+    if step == "opened_pr":
+        return push_always(definition)
+    needed = {"merged": MERGE_ON_GREEN, "cleaned": REMOVE_INTEGRATED}.get(step)
+    return needed in agent_does(definition)
 
 
 def base_branch(integration_ref):
@@ -119,10 +127,54 @@ def _perform(step, ctx):
     return _clean(ctx["item"], ctx["home"], ctx["definition"].get("integration_ref"))
 
 
-def advance_card(step, ctx):
-    """Run one step, commit one `advanced` event and return its result."""
-    result = _perform(step, ctx)
-    write_event(ctx["home"], ctx["ws_id"], "advanced",
-                {"item": ctx["item"].get("id"), "step": step, "result": result},
-                write_status_file)
-    return result
+def _refuse(message, next_text):
+    print("delegate: " + message, file=sys.stderr)
+    print(next_text, file=sys.stderr)
+    sys.exit(2)
+
+
+def _consent(message, definition):
+    """The fields that bind the step to the operator's captured words."""
+    fields = {"message": {"id": str(message["id"]), "sha256": message_sha256(message)}}
+    if policy(definition).get("store_messages"):
+        fields["text"] = message_text(message)
+    return fields
+
+
+@writes_open_workstream
+def cmd_advance(a, slug, ws_id, home):
+    """Run one step under the event lock and commit its `advanced` event.
+
+    The pull request is read here, so the merge acts on checks that were green
+    in this same command. A failed step exits before the event: the message
+    stays usable.
+    """
+    events, skipped, definition, items, states = load_workstream(
+        slug, home, ws_id, with_pr=True)
+    item = require_item(items, a.item)
+    if item.get("type") != "card":
+        usage_error('item "%s" is a %s, not a card' % (a.item, item.get("type")))
+    message = consume_message(slug, ws_id, events, a.message) if a.message else None
+    info = states.get(a.item) or {}
+    step = state_step(info)
+    if step is None or not (message or policy_allows(step, definition)):
+        next_text = render_next_text(
+            next_payload((slug, ws_id, home), (events, skipped, definition, items), states))
+        _refuse('item "%s" in state %s calls for no step' % (a.item, info.get("state")), next_text)
+    result = _perform(step, {"item": item, "info": info, "home": home,
+                             "ws_id": ws_id, "definition": definition})
+    data = {"item": a.item, "step": step, "result": result}
+    writes = [("advanced", data)]
+    if message:
+        data.update(_consent(message, definition))
+        writes.append(("triaged", {"ids": [a.message], "to": {"advanced": a.item}}))
+    write_events(home, ws_id, writes, write_status_file)
+    print("advanced %s: %s %s" % (a.item, step, result))
+
+
+def add_advance_parser(commands):
+    advance = commands.add_parser("advance")
+    advance.add_argument("item")
+    advance.add_argument("--message", help="the operator's captured yes to this one step")
+    advance.add_argument("--workstream")
+    advance.set_defaults(f=cmd_advance)
