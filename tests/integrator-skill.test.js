@@ -75,6 +75,28 @@ describe('skill /atomic-skills:integrator contract', () => {
     }
   });
 
+  it('hardcodes none of the example file values: labels named apart from their key, gate and regeneration commands', () => {
+    const text = body();
+    const model = example();
+    const section = (name) => {
+      const start = model.indexOf(`## ${name}\n`);
+      assert.ok(start >= 0, `example lacks "## ${name}"`);
+      const rest = model.slice(start + name.length + 4);
+      const end = rest.search(/^## /m);
+      return end < 0 ? rest : rest.slice(0, end);
+    };
+    const rows = (name) => section(name).split('\n').filter((l) => /^\| /.test(l) && !/^\|[- |]+\|$/.test(l)).slice(1)
+      .map((l) => l.split('|').slice(1, -1).map((c) => c.trim().replace(/^`|`$/g, '')));
+    const values = [];
+    for (const [key, label] of rows('Labels')) if (label !== key) values.push(label);
+    for (const cells of rows('Gate')) values.push(cells[cells.length - 1]);
+    for (const [, command] of rows('Generated files')) values.push(command);
+    assert.ok(values.length >= 8, `expected the example tables to yield values, got ${values.length}`);
+    for (const value of values) {
+      assert.ok(!text.includes(value), `skill hardcodes "${value}" from the example; read it from the file`);
+    }
+  });
+
   it('uses the merge subject GitHub and the ci-queue use', () => {
     assert.match(body(), /git merge --no-ff -m "Merge pull request #<N> from <owner>\/<branch>"/);
   });

@@ -76,10 +76,12 @@ More than one open: stop and tell the operator; there must be one. None: go to s
   2. Close the integration pull request, if still open, with the same comment.
   3. Take `ready` and `integrating` off every original whose head is in `<base>` (closed now or shown as merged), and delete the integration branch (`git push origin --delete <branch>`).
   4. Go to step 3: the round can open the next integration.
+To work on an open integration branch, check out its head from GitHub (`git switch -C <branch> origin/<branch>`), and before labelling `queue` again push what the round committed (`git push origin <branch>`): the queue runs the pull request's head, so a fix that was not pushed is not in the batch.
+
 - **Has `queue`**: nothing to do; the round ends. Never push to its branch while the label is on.
-- **Has `queue_failed`**: read the red jobs in the queue's comment and the status `ci-queue` on its head. Fix on the integration branch (step 7), run the gate (step 8), review (step 9), update the pull request body, take `queue_failed` off and label `queue` again.
-- **Has `queue_conflict`**: merge `origin/<base>` into the integration branch, resolve (step 6), regenerate (step 7), run the gate, review, take `queue_conflict` off and label `queue` again.
-- **None of these labels** (a commit took `queue` off, or the land deleted it and the head is not yet in `<base>`): finish what the branch was waiting for, run the gate, review if the round edited anything, and label `queue` again.
+- **Has `queue_failed`**: read the red jobs in the queue's comment and the status `ci-queue` on its head. Fix on the integration branch (step 7), run the gate (step 8), review (step 9), push the branch, update the pull request body, take `queue_failed` off and label `queue` again.
+- **Has `queue_conflict`**: merge `origin/<base>` into the integration branch, resolve (step 6), regenerate (step 7), run the gate, review, push the branch, take `queue_conflict` off and label `queue` again.
+- **None of these labels** (a commit took `queue` off, or the land deleted it and the head is not yet in `<base>`): finish what the branch was waiting for, run the gate, review if the round edited anything, push the branch, and label `queue` again.
 
 A pull request with `ready` that arrives while the integration pull request is open waits for the next integration.
 
@@ -129,15 +131,15 @@ When the round resolved a conflict, regenerated a file or fixed code, a reviewer
 Write the card at `~/.atomic-skills/delegate/cards/INT-<stamp>.md`: the pull requests that went in, each resolution and fix with its commit, and the order to look at those, not at the originals' code. Then:
 
 ```bash
-python3 {{ASSETS_PATH}}/delegate.py run --id INT-<stamp>-R<n> \
+python3 {{ASSETS_PATH}}/delegate.py run --id INT-<stamp>-R<round> \
   --task "Review the integration <stamp>" --role review --profile <profile> \
   --author-family <family> --cwd "$PWD" --card ~/.atomic-skills/delegate/cards/INT-<stamp>.md \
   --project <project> --diff-range origin/<base>...HEAD --confirmed --timeout 40m
-python3 {{ASSETS_PATH}}/delegate.py record --id INT-<stamp>-R<n> --gate-host pass --delivered yes \
-  --review-by <profile> --findings-major <n> --findings-medium <n> --findings-minor <n>
+python3 {{ASSETS_PATH}}/delegate.py record --id INT-<stamp>-R<round> --gate-host pass --delivered yes \
+  --review-by <profile> --findings-major <majors> --findings-medium <mediums> --findings-minor <minors>
 ```
 
-`<profile>` and `<project>` come from **Review**; `<family>` is your own model's family (`anthropic` for Claude), and the runner refuses a reviewer of that family. `<n>` counts the review rounds of this integration from 1. Record every round, a failed one too. A major you confirm is fixed on the integration branch, the gate runs again and the next round of review follows.
+`<profile>` and `<project>` come from **Review**; `<family>` is your own model's family (`anthropic` for Claude), and the runner refuses a reviewer of that family. `<round>` counts the review rounds of this integration from 1; `<majors>`, `<mediums>` and `<minors>` are the counts the review reported (its `severity_counts`). Record every round, a failed one too. A major you confirm is fixed on the integration branch, the gate runs again and the next round of review follows.
 
 ### 10. The integration pull request
 
