@@ -45,7 +45,7 @@ Read `.ci-queue/integrador.md` from the working tree after `git fetch` (step 1).
 | **Forbidden here** | what this repository forbids beyond the list in this skill |
 | **Notice** | how a red queue result reaches the session, and the round interval |
 
-A section that is missing or empty, when the round needs it, stops the round with a message to the operator naming the section. Below, `<base>` is the base branch, `<prefix>` the branch prefix and `` `key` `` a label key, all read from this file.
+A section that is missing or empty, when the round needs it, stops the round with a message to the operator naming the section. Below, `<remote>` is the remote, `<base>` the base branch, `<repo>` the `<owner>/<name>` that every `gh` call takes with `-R <repo>` (labels, comments and closes too), `<prefix>` the branch prefix and `` `key` `` a label key, all read from this file.
 
 ## The round
 
@@ -54,33 +54,33 @@ Run each command with {{BASH_TOOL}}. `gh` reads and writes GitHub; `git` works o
 ### 1. Fetch and read
 
 ```bash
-git fetch origin --prune
+git fetch <remote> --prune
 ```
 
 Read `.ci-queue/integrador.md` as above. Then, every round, look for strays: a pull request with `queue` whose head branch does not start with `<prefix>` is ignored by the queue. Take `queue` off and leave a `stray-queue` comment saying how to enter (draft and `ready`).
 
 ```bash
-gh pr list --state open --limit 200 --label "<queue>" --json number,headRefName
+gh pr list -R <repo> --state open --limit 200 --label "<queue>" --json number,headRefName
 ```
 
 ### 2. The open integration pull request
 
 ```bash
-gh pr list --state open --limit 200 --label "<integration>" --json number,headRefName,headRefOid,labels,isDraft,body
+gh pr list -R <repo> --state open --limit 200 --label "<integration>" --json number,headRefName,headRefOid,labels,isDraft,body
 ```
 
-More than one open: stop and tell the operator; there must be one. None: go to step 3. One: act on its state, in this order.
+More than one open: stop and tell the operator; there must be one. None: go to step 3. One: act on its state, checking in this order; the first that matches wins.
 
-- **Merged** (its head is in `<base>`: `git merge-base --is-ancestor <headRefOid> origin/<base>` exits 0). The queue's land only deletes the label and does not close it.
-  1. For each original in the `included` line, read its current head (`gh pr view <N> --json headRefOid,state`). If `git merge-base --is-ancestor <its head> origin/<base>` exits 0 and GitHub does not show it as merged, close it with a `closed` comment that names the integration pull request and the `<base>` commit. If its head is not in `<base>` (it got commits after the integration), never close it: take `integrating` off and leave `ready`, so the next round takes it again.
+To work on an open integration branch, check out its head from GitHub (`git switch -C <branch> <remote>/<branch>`), and before labelling `queue` again push what the round committed (`git push <remote> <branch>`): the queue runs the pull request's head, so a fix that was not pushed is not in the batch.
+
+- **Has `queue`**: nothing to do; the round ends, even if its head is already in `<base>` (the next round, after the queue takes the label off, does the merged case). Never push to its branch while the label is on.
+- **Merged** (its head is in `<base>`: `git merge-base --is-ancestor <headRefOid> <remote>/<base>` exits 0). The queue's land only deletes the label and does not close it.
+  1. For each original in the `included` line, read its current head (`gh pr view <N> -R <repo> --json headRefOid,state`). If `git merge-base --is-ancestor <its head> <remote>/<base>` exits 0 and GitHub does not show it as merged, close it with a `closed` comment that names the integration pull request and the `<base>` commit. If its head is not in `<base>` (it got commits after the integration), never close it: take `integrating` off and leave `ready`, so the next round takes it again.
   2. Close the integration pull request, if still open, with the same comment.
-  3. Take `ready` and `integrating` off every original whose head is in `<base>` (closed now or shown as merged), and delete the integration branch (`git push origin --delete <branch>`).
+  3. Take `ready` and `integrating` off every original whose head is in `<base>` (closed now or shown as merged), and delete the integration branch (`git push <remote> --delete <branch>`).
   4. Go to step 3: the round can open the next integration.
-To work on an open integration branch, check out its head from GitHub (`git switch -C <branch> origin/<branch>`), and before labelling `queue` again push what the round committed (`git push origin <branch>`): the queue runs the pull request's head, so a fix that was not pushed is not in the batch.
-
-- **Has `queue`**: nothing to do; the round ends. Never push to its branch while the label is on.
 - **Has `queue_failed`**: read the red jobs in the queue's comment and the status `ci-queue` on its head. Fix on the integration branch (step 7), run the gate (step 8), review (step 9), push the branch, update the pull request body, take `queue_failed` off and label `queue` again.
-- **Has `queue_conflict`**: merge `origin/<base>` into the integration branch, resolve (step 6), regenerate (step 7), run the gate, review, push the branch, take `queue_conflict` off and label `queue` again.
+- **Has `queue_conflict`**: merge `<remote>/<base>` into the integration branch, resolve (step 6), regenerate (step 7), run the gate, review, push the branch, take `queue_conflict` off and label `queue` again.
 - **None of these labels** (a commit took `queue` off, or the land deleted it and the head is not yet in `<base>`): finish what the branch was waiting for, run the gate, review if the round edited anything, push the branch, and label `queue` again.
 
 A pull request with `ready` that arrives while the integration pull request is open waits for the next integration.
@@ -88,7 +88,7 @@ A pull request with `ready` that arrives while the integration pull request is o
 ### 3. What is ready
 
 ```bash
-gh pr list --state open --limit 200 --label "<ready>" --json number,baseRefName,headRefName,headRefOid,headRepositoryOwner,isDraft,labels,body,createdAt
+gh pr list -R <repo> --state open --limit 200 --label "<ready>" --json number,baseRefName,headRefName,headRefOid,headRepositoryOwner,isDraft,labels,body,createdAt
 ```
 
 Draft or not, all count, except a pull request that also has `blocked`: it stays out until someone takes `blocked` off. A pull request with `ready` and another base gets a `wrong-base` comment and stays out. A pull request without the delivery note the **Delivery note** section asks for gets `blocked` and a `blocked` comment asking for the note, and stays out. Nothing left: the round ends.
@@ -96,13 +96,13 @@ Draft or not, all count, except a pull request that also has `blocked`: it stays
 ### 4. The integration branch
 
 ```bash
-git switch -c <prefix><stamp> origin/<base>
+git switch -c <prefix><stamp> <remote>/<base>
 ```
 
 `<stamp>` follows the **Integration branch** format (for example `20261230-1415`). Merge the pull requests from the oldest to the newest, each with the subject GitHub and the queue use, which the progress collector and the area locks read:
 
 ```bash
-git fetch origin pull/<N>/head
+git fetch <remote> pull/<N>/head
 git merge --no-ff -m "Merge pull request #<N> from <owner>/<branch>" FETCH_HEAD
 ```
 
@@ -134,7 +134,7 @@ Write the card at `~/.atomic-skills/delegate/cards/INT-<stamp>.md`: the pull req
 python3 {{ASSETS_PATH}}/delegate.py run --id INT-<stamp>-R<round> \
   --task "Review the integration <stamp>" --role review --profile <profile> \
   --author-family <family> --cwd "$PWD" --card ~/.atomic-skills/delegate/cards/INT-<stamp>.md \
-  --project <project> --diff-range origin/<base>...HEAD --confirmed --timeout 40m
+  --project <project> --diff-range <remote>/<base>...HEAD --confirmed --timeout 40m
 python3 {{ASSETS_PATH}}/delegate.py record --id INT-<stamp>-R<round> --gate-host pass --delivered yes \
   --review-by <profile> --findings-major <majors> --findings-medium <mediums> --findings-minor <minors>
 ```
@@ -144,8 +144,8 @@ python3 {{ASSETS_PATH}}/delegate.py record --id INT-<stamp>-R<round> --gate-host
 ### 10. The integration pull request
 
 ```bash
-git push -u origin <prefix><stamp>
-gh pr create --draft --base <base> --head <prefix><stamp> --label "<integration>" \
+git push -u <remote> <prefix><stamp>
+gh pr create -R <repo> --draft --base <base> --head <prefix><stamp> --label "<integration>" \
   --title "Integration <stamp>" --body-file <body>
 ```
 
@@ -171,7 +171,7 @@ Each round is safe to run again: it decides only from GitHub, and does nothing w
 ## What the integrator does not take alone
 
 - A defect that two attempts do not fix, or one that asks for a product decision:
-  1. rebuild the integration branch without that pull request (from `origin/<base>`, merging the others again in the same order, and push with `--force-with-lease`; only while the integration pull request has no `queue`);
+  1. rebuild the integration branch without that pull request (from `<remote>/<base>`, merging the others again in the same order, and push with `--force-with-lease`; only while the integration pull request has no `queue`);
   2. go on with the others;
   3. label that original `blocked`, with a `blocked` comment giving the reason;
   4. tell the operator in the next message.

@@ -97,6 +97,17 @@ describe('skill /atomic-skills:integrator contract', () => {
     }
   });
 
+  it('checks queue before merged, and reads the remote and the repository from the file', () => {
+    const text = body();
+    const queued = text.indexOf('- **Has `queue`**');
+    const merged = text.indexOf('- **Merged**');
+    assert.ok(queued >= 0 && merged >= 0 && queued < merged, 'the queue state must be checked before the merged one');
+    assert.ok(!/\borigin\b/.test(text), 'skill hardcodes the remote "origin"; use <remote>');
+    for (const call of text.match(/\bgh pr (?:list|view|create)\b[^\n]*/g) ?? []) {
+      assert.match(call, /-R <repo>/, `gh call without -R <repo>: ${call}`);
+    }
+  });
+
   it('uses the merge subject GitHub and the ci-queue use', () => {
     assert.match(body(), /git merge --no-ff -m "Merge pull request #<N> from <owner>\/<branch>"/);
   });
