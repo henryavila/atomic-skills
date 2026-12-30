@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>🔀 Integrator — One Integration PR per Repository, Gated and Queued · Atomic Skills</title>
+<meta name="description" content="Merge ready PRs into one gated, reviewed integration PR for the queue">
+<link rel="stylesheet" href="../../assets/ds.css">
+<script>(function(){var K="as-color-scheme";function read(){try{var v=localStorage.getItem(K);return v==='light'||v==='dark'?v:'system'}catch(e){return'system'}}function apply(mode){var r=document.documentElement;if(mode==='light'||mode==='dark')r.setAttribute('data-theme',mode);else r.removeAttribute('data-theme');document.querySelectorAll('[data-theme-set]').forEach(function(b){b.setAttribute('aria-checked',String(b.getAttribute('data-theme-set')===mode))})}apply(read());document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-theme-set]');if(!b)return;var mode=b.getAttribute('data-theme-set');try{localStorage.setItem(K,mode)}catch(err){}apply(mode)});document.addEventListener('DOMContentLoaded',function(){apply(read())})})();</script>
+</head>
+<body>
+<div class="site-shell">
+  <header class="site-header">
+    <a class="site-brand" href="../../index.html">
+      <span class="site-brand-title">Atomic Skills</span>
+      <span class="site-brand-sub">product docs</span>
+    </a>
+    <div class="site-header-tools">
+      <nav class="site-nav" aria-label="Primary">
+        <a href="../../index.html">Home</a>
+      <a href="../../skills/index.html" class="active">Skills</a>
+      <a href="../../modules/index.html">Modules</a>
+      <a href="../../hosts/index.html">Hosts</a>
+      </nav>
+      <div class="theme-switch" role="radiogroup" aria-label="Appearance"><button type="button" role="radio" data-theme-set="system" aria-checked="true">System</button><button type="button" role="radio" data-theme-set="light" aria-checked="false">Light</button><button type="button" role="radio" data-theme-set="dark" aria-checked="false">Dark</button></div>
+    </div>
+  </header>
+  <main class="site-main">
+    <section class="section">
+      <p class="back-link"><a href="../index.html">← All skills</a></p>
+      <div class="meta-row">
+        <span class="eyebrow">integrator</span>
+        <span class="badge badge-module">core</span>
+      </div>
+      <h1>🔀 Integrator — One Integration PR per Repository, Gated and Queued</h1>
+      <p class="lede">Merge ready PRs into one gated, reviewed integration PR for the queue</p>
+      <div class="iron-law">NO QUEUE LABEL WITHOUT A GREEN GATE, AND NO PULL REQUEST CLOSED UNLESS ITS HEAD IS IN THE BASE BRANCH.</div>
+    </section>
+
+    <section class="section card prose">
+      <h2>Why it exists</h2>
+      <p>Pull requests that leave the CI queue with a conflict sit for hours with no owner, and every loose PR burns its own CI run. `integrator` gives each repository one owner after the PR is opened: it merges the ready ones into one integration branch, resolves and regenerates, runs the gate, has another model family review what it edited, and labels one draft PR for the queue. It keeps nothing in the conversation, closes an original only when its head is in the base branch, and never merges, publishes or pushes to the base branch.</p>
+    </section>
+
+    <section class="section">
+      <h2>When to use</h2>
+      <ul class="plain">
+<li>A repository with an integrator file has pull requests marked ready for integration</li>
+<li>The CI queue gave the integration pull request back as failed or in conflict</li>
+<li>The integration pull request reached the base branch and its originals need closing</li>
+<li>Running the integrator on an interval in a session of its own</li>
+</ul>
+    </section>
+
+    <section class="section">
+      <h2>When not to use</h2>
+      <ul class="plain">
+<li>The repository has no .ci-queue/integrador.md (copy the example first)</li>
+<li>Implementing a task or opening its pull request (the implementer does that)</li>
+<li>Merging into the base branch or publishing (the CI queue and the operator do that)</li>
+</ul>
+    </section>
+
+    <section class="section">
+      <h2>Examples</h2>
+      <ul class="list-stack">
+<li><div class="cmd">/atomic-skills:integrator</div><div class="desc">Run one round: read GitHub, act on the integration PR or build the next one</div></li>
+<li><div class="cmd">/loop 20m /atomic-skills:integrator</div><div class="desc">Keep the integrator running in its own session (Claude Code)</div></li>
+</ul>
+    </section>
+  </main>
+  <footer class="site-footer">
+    Generated from <code>meta/catalog.yaml</code>, <code>src/config.js</code>,
+    and optional <code>meta/product/*.yaml</code> datasets.
+    Product HTML is a build view only — not the SSOT.
+  </footer>
+</div>
+</body>
+</html>

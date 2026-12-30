@@ -1090,3 +1090,55 @@ core:
     dependencies: [git, python3]
     schema_version: '0.2'
     iron_law: 'THE OPERATOR SPEAKS; THE AGENT RECORDS; THE RUNNER DECIDES.'
+
+  integrator:
+    name: integrator
+    title: 'Integrator — One Integration PR per Repository, Gated and Queued'
+    description: 'Take every pull request after its implementer opens it: merge the ready ones into one integration branch, resolve conflicts by the delivery notes, regenerate generated files, fix what the gate or the CI refuses, review edits with another model family, and label one draft integration PR for the CI queue. Repository specifics come from .ci-queue/integrador.md; the state lives only in GitHub, so any session can run the next round.'
+    value_pitch: >
+      Pull requests that leave the CI queue with a conflict sit for hours with
+      no owner, and every loose PR burns its own CI run. `integrator` gives
+      each repository one owner after the PR is opened: it merges the ready
+      ones into one integration branch, resolves and regenerates, runs the
+      gate, has another model family review what it edited, and labels one
+      draft PR for the queue. It keeps nothing in the conversation, closes an
+      original only when its head is in the base branch, and never merges,
+      publishes or pushes to the base branch.
+    purpose: >
+      Run one integration round per call, deciding only from GitHub: handle
+      the open integration pull request by its labels, or build the next one
+      from the pull requests marked ready, gate it, review it and queue it.
+      Everything specific to a repository is read from its
+      `.ci-queue/integrador.md`.
+    when_to_use:
+      - 'A repository with an integrator file has pull requests marked ready for integration'
+      - 'The CI queue gave the integration pull request back as failed or in conflict'
+      - 'The integration pull request reached the base branch and its originals need closing'
+      - 'Running the integrator on an interval in a session of its own'
+    when_not_to_use:
+      - 'The repository has no .ci-queue/integrador.md (copy the example first)'
+      - 'Implementing a task or opening its pull request (the implementer does that)'
+      - 'Merging into the base branch or publishing (the CI queue and the operator do that)'
+    examples:
+      - command: '/atomic-skills:integrator'
+        description: 'Run one round: read GitHub, act on the integration PR or build the next one'
+      - command: '/loop 20m /atomic-skills:integrator'
+        description: 'Keep the integrator running in its own session (Claude Code)'
+    related: [delegate, quality-gate, progress]
+    tags: [integration, ci, git, core]
+    ide_compatibility: [claude-code, antigravity, cursor, codex]
+    requires_args: false
+    mutates_repo: true
+    network_required: true
+    one_liner: 'Merge ready PRs into one gated, reviewed integration PR for the queue'
+    emoji: '🔀'
+    version_added: '2.10.0'
+    argument_hint: '[pr number]'
+    args:
+      - name: pr
+        kind: positional
+        required: false
+        description: 'A pull request number to look at first; the round still runs whole.'
+    dependencies: [git, gh, python3]
+    schema_version: '0.2'
+    iron_law: 'NO QUEUE LABEL WITHOUT A GREEN GATE, AND NO PULL REQUEST CLOSED UNLESS ITS HEAD IS IN THE BASE BRANCH.'
