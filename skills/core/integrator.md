@@ -126,7 +126,7 @@ Run the gate of **Gate** for the areas the merged changes touch, on the host, an
 
 ### 9. The review
 
-When the round resolved a conflict, regenerated a file or fixed code, a reviewer of another model family (the **Review** profile, Hy4 by default) reviews the integration branch before `queue`, with the gate already run on the host, and the verdict is recorded. A round that only merged, with no edit, needs no review: each original was reviewed on its own branch.
+When the round resolved a conflict, regenerated a file or fixed code, a reviewer of another model family (the profile the **Review** section names) reviews the integration branch before `queue`, with the gate already run on the host, and the verdict is recorded. A round that only merged, with no edit, needs no review: each original was reviewed on its own branch.
 
 Write the card at `~/.atomic-skills/delegate/cards/INT-<stamp>.md`: the pull requests that went in, each resolution and fix with its commit, and the order to look at those, not at the originals' code. Then:
 
@@ -164,7 +164,7 @@ Label each original `integrating` and leave an `integrating` comment with the li
 ### 12. Notice
 
 {{#if ide.claude-code}}
-If the app offers its pull request monitor, bind the integration pull request to this session and turn the monitor on, so a red `ci-queue` status or a new comment wakes the session. The **Notice** section says whether that was proven in this repository. The round by `/loop` stays the notice that always arrives: start it as `/loop 20m /atomic-skills:integrator`, with the interval the **Notice** section gives.
+If the app offers its pull request monitor, bind the integration pull request to this session and turn the monitor on, so a red `ci-queue` status or a new comment wakes the session. The **Notice** section says whether that was proven in this repository. The round by `/loop` stays the notice that always arrives: start it as `/loop <interval> /atomic-skills:integrator`, where `<interval>` is the round interval of the **Notice** section.
 {{/if}}
 Each round is safe to run again: it decides only from GitHub, and does nothing when the integration pull request waits in the queue. Run it again on the interval the **Notice** section gives.
 

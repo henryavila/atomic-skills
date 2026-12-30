@@ -31,6 +31,14 @@ const FILE_SECTIONS = [
 const LABEL_KEYS = ['ready', 'integrating', 'integration', 'blocked', 'queue', 'queue_failed', 'queue_conflict'];
 
 const body = () => readFileSync(SKILL_PATH, 'utf8');
+// One state bullet of step 2, with its nested lines, up to the next state bullet.
+function bullet(text, head) {
+  const start = text.indexOf(head);
+  assert.ok(start >= 0, `skill lacks the bullet "${head}"`);
+  const rest = text.slice(start + head.length);
+  const end = rest.search(/\n(?:- \*\*|\n)/);
+  return head + (end < 0 ? rest : rest.slice(0, end));
+}
 const example = () => readFileSync(EXAMPLE_PATH, 'utf8');
 
 describe('skill /atomic-skills:integrator contract', () => {
@@ -97,6 +105,13 @@ describe('skill /atomic-skills:integrator contract', () => {
     }
   });
 
+  it('does nothing while the integration PR has queue', () => {
+    const queued = bullet(body(), '- **Has `queue`**');
+    assert.match(queued, /^- \*\*Has `queue`\*\*: nothing to do; the round ends/);
+    assert.ok(!/label `queue` again|push the branch|git push/.test(queued), `the queue bullet acts: ${queued}`);
+    assert.match(queued, /Never push to its branch while the label is on\./);
+  });
+
   it('checks queue before merged, and reads the remote and the repository from the file', () => {
     const text = body();
     const queued = text.indexOf('- **Has `queue`**');
@@ -113,9 +128,16 @@ describe('skill /atomic-skills:integrator contract', () => {
   });
 
   it('closes an original only when its head is in the base branch', () => {
-    const text = body();
-    assert.match(text, /git merge-base --is-ancestor/);
-    assert.match(text, /never clos/i);
+    const merged = bullet(body(), '- **Merged**');
+    const closes = merged.split(/(?<=\.)\s/).filter((sentence) => /\bclose it with\b/i.test(sentence));
+    assert.ok(closes.length >= 1, 'the merged case never says when to close an original');
+    for (const sentence of closes) {
+      assert.ok(
+        /^If `git merge-base --is-ancestor <its head> <remote>\/<base>` exits 0/.test(sentence) || /never close it/.test(sentence),
+        `a close of an original is not guarded by the ancestor check: ${sentence}`,
+      );
+    }
+    assert.match(merged, /If its head is not in `<base>`[^.]*never close it/);
   });
 
   it('lists what the integrator never does', () => {
@@ -146,7 +168,7 @@ describe('skill /atomic-skills:integrator contract', () => {
   it('renders the /loop line only for Claude Code', () => {
     const claude = renderTemplate(body(), {}, 'claude-code', 'user');
     const codex = renderTemplate(body(), {}, 'codex', 'user');
-    assert.match(claude, /\/loop 20m/);
+    assert.match(claude, /\/loop <interval> \/atomic-skills:integrator/);
     assert.ok(!codex.includes('/loop'), 'codex render keeps the Claude Code /loop line');
     assert.ok(!codex.includes('{{'), 'codex render left a template variable');
   });
