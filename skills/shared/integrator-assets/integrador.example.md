@@ -82,9 +82,13 @@ Never resolve one of these by hand: run its command and commit the result.
 - Project (`--project` of the delegate runner): `name`
 - Profile (`--profile`): `hy4-flash-review`
 
+## Hotfix
+
+A production hotfix with the operator's yes goes straight to the base branch, after the gate of the area it touches. The queue rebuilds the running batch on the new base by itself; the integrator acts only on `queue-conflict`.
+
 ## Forbidden here
 
-Beyond what the skill already forbids (publishing, `gh pr merge`, pushing to the base branch, rewriting another session's branch, cancelling a queue run):
+Beyond what the skill already forbids (publishing, `gh pr merge`, pushing to the base branch outside an approved hotfix, rewriting another session's branch, cancelling a queue run):
 
 - Touching the `v1` branches
 - Writing under `production/`
