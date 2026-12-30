@@ -88,6 +88,8 @@ To work on an open integration branch, check out its head from GitHub (`git swit
 
 A pull request with `ready` that arrives while the integration pull request is open waits for the next integration.
 
+A hotfix the operator approved can go straight to `<base>`, outside the queue. That needs nothing from the integrator: when `<base>` moves, the queue rebuilds the batch that was in the CI on the new `<base>` and runs the CI again. Only a `queue_conflict` asks for action, as above; without a conflict, do not run the gate again just because `<base>` moved.
+
 ### 3. What is ready
 
 ```bash
