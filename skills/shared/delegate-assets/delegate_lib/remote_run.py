@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 
+from delegate_lib.access import prompt_needs_file
 from delegate_lib.config import (
     REMOTE_RESULT_PREFIX, REMOTE_RUN_MARKER, REMOTE_WORK_MARKER, model_variant, review_method,
 )
@@ -251,7 +252,8 @@ def _stage_remote_payload(run):
             detail = detail.decode("utf-8", errors="replace")
         raise RemoteError("remote_error", f"cannot create git bundle: {detail or exc}")
     (run.stage / "prompt.md").write_text(request.card_content, encoding="utf-8")
-    exec_script = remote_exec_script(request.executor, request.model, request.role, run.policy)
+    exec_script = remote_exec_script(request.executor, request.model, request.role, run.policy,
+                                     prompt_needs_file(request.executor, request.card_content))
     (run.stage / "exec.sh").write_text(exec_script, encoding="utf-8")
     (run.stage / "remote-run.sh").write_text(
         remote_driver_script(RemoteDriverScript(

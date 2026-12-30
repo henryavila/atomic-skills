@@ -7,8 +7,8 @@ from delegate_lib.access import (
     AccessRequest, access_policy, guard_argv,
 )
 from delegate_lib.config import (
-    REMOTE_BASE_DEFAULT, REMOTE_BASE_PLACEHOLDER, REMOTE_INTEGRATION_IDS, REMOTE_POLICY_ROOT,
-    REMOTE_RESULT_PREFIX, REMOTE_RUN_MARKER, REMOTE_WORK_MARKER, model_with_variant,
+    PROMPT_FILE_MESSAGE, REMOTE_BASE_DEFAULT, REMOTE_BASE_PLACEHOLDER, REMOTE_INTEGRATION_IDS,
+    REMOTE_POLICY_ROOT, REMOTE_RESULT_PREFIX, REMOTE_RUN_MARKER, REMOTE_WORK_MARKER, model_with_variant,
 )
 from delegate_lib.core import (
     append, git, now,
@@ -159,12 +159,13 @@ def _shell_remote_var(name, value):
             f"{name}=\"${{{name}//{REMOTE_BASE_PLACEHOLDER}/$R}}\"\n")
 
 
-def remote_exec_script(executor, model, role, policy):
+def remote_exec_script(executor, model, role, policy, by_file=False):
     """Shell wrapper that runs one executor inside the remote checkout.
 
     `R` is the absolute remote per-task directory exported by the driver. The
     composed prompt is a file under `$R/run`; it reaches the executor from that
-    file, never from this wrapper's argv or the remote-runner argv.
+    file, never from this wrapper's argv or the remote-runner argv. `by_file`
+    hands OpenCode the file itself, for a prompt too long for one argument.
     """
     lines = ["set -e"]
     variables: list[str] = []
@@ -184,12 +185,15 @@ def remote_exec_script(executor, model, role, policy):
             name = "DELEGATE_ENV_" + re.sub(r"[^A-Za-z0-9_]", "_", key)
             variables.append(_shell_remote_var(name, value))
             lines.append(f'export {key}="${{{name}}}"')
-        lines.append('PROMPT=$(cat "$R/run/prompt.md"; printf x)')
-        lines.append('PROMPT=${PROMPT%x}')
+        message = shlex.quote(PROMPT_FILE_MESSAGE) + ' --file "$R/run/prompt.md"'
+        if not by_file:
+            lines.append('PROMPT=$(cat "$R/run/prompt.md"; printf x)')
+            lines.append('PROMPT=${PROMPT%x}')
+            message = '"$PROMPT"'
         argv = ["opencode", "run", "--standalone", "--archived", "-m",
                 model_with_variant(model, role)]
         guard_argv(argv, executor)
-        lines.append("exec " + " ".join(shlex.quote(arg) for arg in argv) + ' "$PROMPT"')
+        lines.append("exec " + " ".join(shlex.quote(arg) for arg in argv) + " " + message)
     elif executor == "agy":
         argv = ["agy", "--model", model, "--output-format", "text"] + policy["argv"]
         guard_argv(argv, executor)

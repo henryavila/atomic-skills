@@ -172,6 +172,7 @@ from delegate_lib.run_setup import (
     RunSetup, LocalRun, LocalOutcome, _resolve_run_identity, _prepare_run_paths,
     _record_input_failure, _prepare_local_run,
 )
+from delegate_lib.scope import split_patterns
 from delegate_lib.severity_data import (
     TOTAL_RE, FINDINGS_RE, FINDING_LINE_RE, FINDING_ID_RE, ANOTHER_FINDING,
     A_QUOTE, SeverityRow, SeverityRubric, SEVERITY_RUBRIC, COUNTED,
@@ -316,12 +317,14 @@ def add_pipeline_parser(sub):
     pipe.add_argument("--review-attach", action="append", default=[])
     pipe.add_argument("--diff-exclude", action="append", default=[], type=diff_exclude_arg, metavar="PATHSPEC",
                       help="leave this git pathspec out of every review diff of the pipeline (repeatable)")
-    pipe.add_argument("--files", action="append", default=[], metavar="PATTERN",
-                      help="a file the card may change (repeatable); when given, every changed file must "
-                           "match one of these patterns or the pipeline ends scope_violation before the gate")
-    pipe.add_argument("--forbidden-path", action="append", default=[], metavar="PATTERN",
-                      help="a file the card must not change (repeatable); a changed file that matches "
-                           "one ends the pipeline scope_violation even when it also matches --files")
+    pipe.add_argument("--files", action="extend", type=split_patterns, default=[], metavar="PATTERN",
+                      help="a file the card may change (repeatable, or several with commas); with a changed "
+                           "file that matches none of them the gate and the review still run and the pipeline "
+                           "ends scope_violation")
+    pipe.add_argument("--forbidden-path", action="extend", type=split_patterns, default=[], metavar="PATTERN",
+                      help="a file the card must not change (repeatable, or several with commas); a changed "
+                           "file that matches one ends the pipeline scope_violation before the gate, even when "
+                           "it also matches --files")
     pipe.add_argument("--timeout", type=duration_arg, default=DEFAULT_TIMEOUT_S,
                       help="cap on each executor run, default 240m; the gate has --gate-timeout (seconds, or a number with a unit: 300, 300s, 90m, 2h)")
     pipe.add_argument("--gate-timeout", type=duration_arg, default=DEFAULT_GATE_TIMEOUT_S,

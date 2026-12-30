@@ -39,9 +39,18 @@ def policy_allows(step, definition):
     return needed in agent_does(definition)
 
 
-def base_branch(integration_ref):
-    """The branch part of an integration ref such as `origin/main`."""
-    return str(integration_ref or "main").rsplit("/", 1)[-1]
+def base_branch(integration_ref, remotes=("origin",)):
+    """The branch an integration ref names: `release/x` for `origin/release/x`.
+
+    Only the name of a remote is taken off, so a branch keeps its own slashes.
+    """
+    ref = str(integration_ref or "main")
+    for prefix in ("refs/heads/", "refs/remotes/"):
+        ref = ref.removeprefix(prefix)
+    for remote in sorted(remotes, key=len, reverse=True):
+        if ref.startswith(remote + "/"):
+            return ref[len(remote) + 1:]
+    return ref
 
 
 def _failed(result):
@@ -70,8 +79,9 @@ def _open_pr(item, home, ws_id, definition):
     pushed = git_run(worktree, ["push", "-u", "origin", branch])
     if pushed.returncode != 0:
         _failed(pushed)
+    remotes = git_run(worktree, ["remote"]).stdout.split()
     return _gh(["pr", "create", "--head", branch,
-                "--base", base_branch(definition.get("integration_ref")),
+                "--base", base_branch(definition.get("integration_ref"), remotes),
                 "--title", str(item.get("title")),
                 "--body", "Workstream %s, item %s." % (ws_id, item.get("id"))], worktree)
 

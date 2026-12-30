@@ -229,17 +229,33 @@ describe('delegate.py workstream batch (leva)', () => {
     assert.match(refused.stdout, /batch 1 cannot close: without verdict: C1/);
     assert.equal(events('WS').some((event) => event.type === 'batch_closed'), false);
 
-    const forced = ok(['batch', 'close', '--weekly-pct', '41', '--force']);
+    const close = ['batch', 'close', '--weekly-pct', '41', '--force'];
+    const kept = capture('a demand for later');
+    const yes = capture('close it anyway');
+    for (const extra of [[], ['--message', yes], ['--reason', 'the card moved'],
+      ['--message', yes, '--reason', '  '], ['--message', 'm-00000000', '--reason', 'the card moved']]) {
+      assert.equal(ws([...close, ...extra]).status, 2, extra.join(' '));
+    }
+    assert.equal(ws(['batch', 'close', '--weekly-pct', '41', '--message', yes]).status, 2);
+    assert.equal(events('WS').some((event) => event.type === 'batch_closed'), false);
+    const forced = ok([...close, '--message', yes, '--reason', 'the card moved']);
     assert.match(forced.stdout, CLOSE_LINE);
     const closeEvent = events('WS').find((event) => event.type === 'batch_closed');
     assert.deepEqual(closeEvent.data.carried, ['C1']);
     assert.equal(closeEvent.data.forced, true);
+    assert.equal(closeEvent.data.reason, 'the card moved');
+    assert.equal(closeEvent.data.message.id, yes);
+    assert.match(closeEvent.data.message.sha256, /^[0-9a-f]{64}$/);
+    assert.deepEqual(closeEvent.data.carried_messages, [kept]);
 
     const next = open('2', ['--item', 'C1']);
     assert.match(next.stdout, /adopted: C1/);
     const second = events('WS').filter((event) => event.type === 'batch_opened')[1];
     assert.deepEqual(second.data.items, ['C1']);
     assert.deepEqual(statusJson().batch.items, ['C1']);
+    const again = ws([...close, '--message', yes, '--reason', 'again']);
+    assert.equal(again.status, 2);
+    assert.match(again.stderr, /was already used/);
   });
 
   it('never refuses to close for items outside the batch or an inbox with untriaged messages', () => {
@@ -477,7 +493,7 @@ describe('delegate.py workstream batch (leva)', () => {
     const notice = stop();
     assert.doesNotMatch(notice.systemMessage, /FECHADA/);
     assert.match(notice.systemMessage, /unreadable events: /);
-    for (const extra of [[], ['--force']]) {
+    for (const extra of [[], ['--force', '--message', 'm-1', '--reason', 'x']]) {
       const refused = ws(['batch', 'close', '--weekly-pct', '41', ...extra]);
       assert.equal(refused.status, 1);
       assert.match(refused.stdout, /batch 1 cannot close: unreadable events: /);

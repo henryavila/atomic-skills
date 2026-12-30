@@ -9,6 +9,7 @@ import os
 import sys
 from pathlib import Path
 
+from delegate_lib.scope import split_patterns
 from delegate_lib.ws_resolve import open_candidates
 from delegate_lib.ws_session import read_binding
 from delegate_lib.ws_state import CLOSED_CARD_STATES
@@ -64,7 +65,7 @@ def _blocks_collision(state, earlier):
 
 def card_blockers(item, items, states):
     """The ids of unintegrated cards whose `files` may overlap this card's."""
-    patterns = item.get("files") or []
+    patterns = split_patterns(item.get("files"))
     if not patterns:
         return []
     found = []
@@ -76,7 +77,7 @@ def card_blockers(item, items, states):
             continue
         if other.get("type") != "card":
             continue
-        other_patterns = other.get("files") or []
+        other_patterns = split_patterns(other.get("files"))
         state = (states.get(other_id) or {}).get("state")
         if not other_patterns or not _blocks_collision(state, earlier):
             continue

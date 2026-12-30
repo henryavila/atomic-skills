@@ -117,17 +117,14 @@ spec.loader.exec_module(d)
     assert.throws(() => readFileSync(argvFile), { code: 'ENOENT' });
     assert.throws(() => readLogRecords(atomicHome), { code: 'ENOENT' });
   });
-  it('D9 R01 lets a pipeline route continue past an oversized executor prompt', () => {
-    writeFileSync(cardPath, 'c'.repeat(140000));
-    const res = runDelegate(pipelineArgs(['--route', 'flash,codex', '--review-route', 'codex-review']),
-      steps([{ FAKE_COMMIT_FILE: 'feature' }, {}]));
+  it('D9 R01 tries every executor of the route when the prompt is above the cap of a run', () => {
+    writeFileSync(cardPath, 'c'.repeat(620000));
+    const res = runDelegate(pipelineArgs(['--route', 'flash,codex', '--review-route', 'codex-review']), baseEnv);
     assert.equal(res.status, 1, res.stderr);
     const records = readLogRecords(atomicHome);
-    const runs = records.filter(r => r.kind === 'run');
-    assert.equal(runs[0].failure, 'input_too_large');
-    assert.equal(runs[1].executor, 'codex');
-    assert.equal(runs[1].failure, 'none');
-    assert.equal(records.at(-1).outcome, 'no_reviewer');
+    assert.deepEqual(records.filter(r => r.kind === 'run').map(r => [r.executor, r.failure]),
+      [['opencode', 'input_too_large'], ['codex', 'input_too_large']]);
+    assert.equal(records.at(-1).outcome, 'no_executor');
   });
   for (const extraAttach of [false, true]) {
     it(`D8 pipeline supplies range and author card automatically (extra=${extraAttach})`, () => {
@@ -295,7 +292,7 @@ spec.loader.exec_module(d)
   });
 
   it('pipeline keeps pipeline_step on a step refused for an oversized prompt', () => {
-    writeFileSync(cardPath, 'c'.repeat(140000));
+    writeFileSync(cardPath, 'c'.repeat(620000));
     const res = runDelegate(pipelineArgs(), baseEnv);
     assert.equal(res.status, 1, res.stderr);
     const runs = readLogRecords(atomicHome).filter((r) => r.kind === 'run');

@@ -486,6 +486,33 @@ describe('delegate.py workstream hook and bind', () => {
     assert.equal(existsSync(localInbox('WS')), false);
   });
 
+  it('captures the words of the operator and never a machine notice', () => {
+    init('WS');
+    const notice = '<task-notification>\n<task-id>b1</task-id>\n</task-notification>';
+    const reminder = '<system-reminder>\nA note of the host.\n</system-reminder>\n';
+    for (const prompt of [notice, reminder, reminder + notice,
+      '<agent-message from="a1">\nreport\n</agent-message>',
+      '<cross-session-message from="s">\nnews\n</cross-session-message>',
+      '<ci-monitor-event>\nred\n</ci-monitor-event>\n']) {
+      const res = hook('UserPromptSubmit', { prompt });
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(res.stdout, '', prompt);
+    }
+    assert.equal(existsSync(localInbox('WS')), false);
+
+    const quoted = '<agent-message from="a1">\nx </agent-message>\nyes, force\n</agent-message>';
+    const kept = [
+      [`${reminder}${reminder}Sim, pode seguir`, 'Sim, pode seguir'],
+      ['<artifact-view-context>\nopen page\n</artifact-view-context>\nedit the event', 'edit the event'],
+      ['why did <task-notification> show up?', 'why did <task-notification> show up?'],
+      ['<pasted_content id="1">\ntext\n</pasted_content id="1">', '<pasted_content id="1">\ntext\n</pasted_content id="1">'],
+      ['<system-reminder>\nnever closed', '<system-reminder>\nnever closed'],
+      [quoted, quoted],
+    ];
+    for (const [prompt] of kept) captured(hook('UserPromptSubmit', { prompt }));
+    assert.deepEqual(inboxMessages('WS').map((message) => message.text), kept.map(([, text]) => text));
+  });
+
   it('lists at most ten untriaged ids and counts the rest as +N', () => {
     init('WS');
     const ids = [];

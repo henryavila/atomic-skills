@@ -9,6 +9,7 @@ from delegate_lib.config import (
 from delegate_lib.findings import (
     finding_lines, parse_review, ran_lines, rename_dup, renumber_finding_line,
 )
+from delegate_lib.scope import scope_error
 from delegate_lib.severity_data import (
     COUNTED,
 )
@@ -248,6 +249,26 @@ def conclude(outcome, first, fix):
             "deviation": deviation}
 
 
+def out_of_scope(scope):
+    """Whether files outside the card were seen: no fix round runs before that is decided."""
+    return bool(scope and scope["outside"])
+
+
+def with_scope(c, scope, review):
+    """`c` with the files the card did not name.
+
+    They never pass for a delivery: a review that ran, or that no reviewer could
+    do, ends `scope_violation`. A failed gate or a pending review keeps its name.
+    """
+    if not out_of_scope(scope):
+        return c
+    c = {**c, "scope": scope_error(scope)}
+    if c["outcome"] in ("reviewed", "no_reviewer"):
+        c.update(outcome="scope_violation", final="not_delivered",
+                 findings_left=review_left(review) if review else [])
+    return c
+
+
 def final_lines(c, fix, error=""):
     """The first lines of a summary: the final state, the majors still open,
     and the mediums and minors left for the batch's cleanup card."""
@@ -275,8 +296,8 @@ def final_lines(c, fix, error=""):
     else:
         text = f"not delivered ({c['outcome']})"
     lines = [f"- final: {text}"]
-    if c["outcome"] == "scope_violation":
-        lines.append(f"- scope: {error or (fix or {}).get('error') or ''}")
+    if c.get("scope") or c["outcome"] == "scope_violation":
+        lines.append(f"- scope: {c.get('scope') or error or (fix or {}).get('error') or ''}")
     for m in c["open_majors"][:10]:
         said = m["line"]
         repeated = f"major | {m['id']} | {m['location']} | "

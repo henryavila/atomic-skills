@@ -30,7 +30,7 @@ from delegate_lib.config import HOME
 from delegate_lib.core import now, repo_identity, usage_error
 from delegate_lib.ws_batch_hook import session_batch_line, stop_notice
 from delegate_lib.ws_cli import current_loose_ends, next_view, status_view
-from delegate_lib.ws_inbox import capture_line, capture_message
+from delegate_lib.ws_inbox import capture_line, capture_message, human_text
 from delegate_lib.ws_loose import pending_loose_ends
 from delegate_lib.ws_render import render_next_text, render_status_text
 from delegate_lib.ws_resolve import INVALID_ID, folder_match, open_candidates, split_registries, valid_id
@@ -203,7 +203,8 @@ def dispatch(payload):
         return session_output(slug, ws_id, home)
     if event == USER_PROMPT:
         prompt = payload.get("prompt")
-        if not candidates or not isinstance(prompt, str) or not prompt.strip():
+        prompt = human_text(prompt) if isinstance(prompt, str) else ""
+        if not candidates or not prompt.strip():
             return ""
         if not ws_id:
             return not_captured(candidates)

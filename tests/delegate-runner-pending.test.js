@@ -436,6 +436,28 @@ print(json.dumps(out))
     assert.match(summary(), /^- scope: forbidden files changed: docs\/b\.md$/m);
   });
 
+  it('review-pending of work outside the card ends scope_violation with the findings', () => {
+    mkdirSync(join(repoDir, 'docs'), { recursive: true });
+    const major = 'RAN | node --test x.test.js | exit 1, the flag is ignored\n'
+      + 'F01 | a.js:1 | origin=diff | dup=none | card=none | kind=behaviour | '
+      + 'reach=normal | proof=shown | the flag is ignored | ran the cli: no effect\nFINDINGS 1\n';
+    const left = runDelegate(pipelineArgs(['--files', 'src/*']),
+      steps([{ FAKE_COMMIT_FILE: 'docs/b.md' }, LIMIT, LIMIT]));
+    assert.equal(left.status, 1, left.stderr);
+    assert.equal(readLogRecords(atomicHome).at(-1).outcome, 'review_pending');
+    assert.match(summary(), /^- scope: files outside the card: docs\/b\.md$/m);
+
+    const res = runDelegate(['review-pending', '--id', 'P1', '--confirmed'],
+      steps([{ FAKE_STDOUT: major, FAKE_LAST_MESSAGE: major }]));
+    assert.equal(res.status, 1, res.stderr);
+    const rec = readLogRecords(atomicHome).at(-1);
+    assert.equal(rec.outcome, 'scope_violation');
+    assert.equal(rec.failed_step, 'scope');
+    assert.equal(rec.fix_round, undefined);
+    assert.equal(rec.findings.major, 1);
+    assert.equal(readLogRecords(atomicHome).filter((r) => r.kind === 'verdict').at(-1).delivered, 'no');
+  });
+
   it('review-pending needs --confirmed and a known id', () => {
     leavePending();
     let res = runDelegate(['review-pending', '--id', 'P1'], baseEnv);
