@@ -25,11 +25,12 @@ A round keeps nothing in the conversation. It reads the labels, the pull request
 What a later round needs is written where the next round reads it:
 
 - The integration pull request body carries a machine line with what went in: `<!-- integrator:included #<N>@<head sha> ... -->`, one entry per original, in merge order.
-- Each comment the integrator writes starts with a hidden marker, `<!-- integrator:<kind> -->` (`wrong-base`, `stray-queue`, `blocked`, `integrating`, `closed`). Before writing one, look for the same marker on that pull request at the same head; if it is there, do not write it again.
+- Each fix of a red queue result is an `attempt` comment on the integration pull request, `<!-- integrator:attempt #<N> <head sha> -->`, naming the original the red job points to. Two `attempt` comments for the same original and the queue still red: that original goes the way of "What the integrator does not take alone".
+- Each comment the integrator writes starts with a hidden marker, `<!-- integrator:<kind> -->` (`wrong-base`, `stray-queue`, `blocked`, `integrating`, `closed`, `attempt`). Before writing one, look for the same marker on that pull request at the same head; if it is there, do not write it again.
 
 ## The repository file
 
-Read `.ci-queue/integrador.md` from the working tree after `git fetch` (step 1). Without it, stop: tell the operator the repository has no integrator file and point at the example. Each section the round uses:
+Read `.ci-queue/integrador.md` from the working tree after the fetch of step 1. Without it, stop: tell the operator the repository has no integrator file and point at the example. Each section the round uses:
 
 | Section | What the round takes from it |
 |---|---|
@@ -54,8 +55,10 @@ Run each command with {{BASH_TOOL}}. `gh` reads and writes GitHub; `git` works o
 ### 1. Fetch and read
 
 ```bash
-git fetch <remote> --prune
+git fetch --all --prune
 ```
+
+`--all` needs no remote name yet: the file, read next, names it.
 
 Read `.ci-queue/integrador.md` as above. Then, every round, look for strays: a pull request with `queue` whose head branch does not start with `<prefix>` is ignored by the queue. Take `queue` off and leave a `stray-queue` comment saying how to enter (draft and `ready`).
 
@@ -79,8 +82,8 @@ To work on an open integration branch, check out its head from GitHub (`git swit
   2. Close the integration pull request, if still open, with the same comment.
   3. Take `ready` and `integrating` off every original whose head is in `<base>` (closed now or shown as merged), and delete the integration branch (`git push <remote> --delete <branch>`).
   4. Go to step 3: the round can open the next integration.
-- **Has `queue_failed`**: read the red jobs in the queue's comment and the status `ci-queue` on its head. Fix on the integration branch (step 7), run the gate (step 8), review (step 9), push the branch, update the pull request body, take `queue_failed` off and label `queue` again.
-- **Has `queue_conflict`**: merge `<remote>/<base>` into the integration branch, resolve (step 6), regenerate (step 7), run the gate, review, push the branch, take `queue_conflict` off and label `queue` again.
+- **Has `queue_failed`**: read the red jobs in the queue's comment and the status `ci-queue` on its head. Count the `attempt` comments for the original the red job points to; at two, take it out as "What the integrator does not take alone" says. Otherwise write the next `attempt` comment, fix on the integration branch (step 7), run the gate (step 8), review (step 9), push the branch, update the pull request body, take `queue_failed` off and label `queue` again.
+- **Has `queue_conflict`**: merge `<remote>/<base>` into the integration branch, resolve (step 6), regenerate (step 7), run the gate, review, push the branch, add what was resolved to the pull request body, take `queue_conflict` off and label `queue` again.
 - **None of these labels** (a commit took `queue` off, or the land deleted it and the head is not yet in `<base>`): finish what the branch was waiting for, run the gate, review if the round edited anything, push the branch, and label `queue` again.
 
 A pull request with `ready` that arrives while the integration pull request is open waits for the next integration.
@@ -146,8 +149,10 @@ python3 {{ASSETS_PATH}}/delegate.py record --id INT-<stamp>-R<round> --gate-host
 ```bash
 git push -u <remote> <prefix><stamp>
 gh pr create -R <repo> --draft --base <base> --head <prefix><stamp> --label "<integration>" \
-  --title "Integration <stamp>" --body-file <body>
+  --title "Integration <stamp>" --body-file "$TMPDIR/integration-<stamp>.md"
 ```
+
+Write the body to that file first, and delete it after the pull request exists.
 
 A draft runs no pull request CI; the queue takes this draft because its target only takes `<prefix>` branches. The body lists:
 
