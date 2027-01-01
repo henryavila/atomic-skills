@@ -274,7 +274,7 @@ def add_run_parser(sub):
     r.add_argument("--allow-muse", action="store_true", help="the operator asked for Muse by name after seeing its warning (low measured "
                         "quality; Meta trains on the data); without it a Muse run is refused")
     r.add_argument("--author-family", choices=FAMILIES,
-                   help="family of the model that wrote the code; required for claude-review")
+                   help="family of the model that wrote the code; required for a review")
     r.set_defaults(f=cmd_run)
 
 

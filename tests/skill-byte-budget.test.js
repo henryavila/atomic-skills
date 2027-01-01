@@ -21,6 +21,9 @@
 //   debate.md                  < 15000  — F3/T3.4
 //   init-memory.md             <  7800  — F3/T3.5
 //   parallel-dispatch.md       < 13000  — F2/T2.4
+//   delegate.md                < 20000  — skills-effectiveness batch 2
+//   workstream.md              < 24000  — skills-effectiveness batch 2
+//   batch.md                   <  8000  — skills-effectiveness batch 2
 //
 // Deliberate raise (2026-06-26): project.md 22000 → 23000. The `depend` verb
 // (plan-dependencies work) added first-class RESIDENT router surface that
@@ -57,6 +60,11 @@ const BUDGETS = [
   ['core/debate.md', 15000, 'F3/T3.4'],
   ['core/parallel-dispatch.md', 13000, 'F2/T2.4'],
   ['core/init-memory.md', 7800, 'F3/T3.5'],
+  // The delegate skill and the two that drive it. New text goes to an asset
+  // (skills/shared/delegate-assets/delegate-*.md), not to a higher ceiling.
+  ['core/delegate.md', 20000, 'skills-effectiveness batch 2'],
+  ['core/workstream.md', 24000, 'skills-effectiveness batch 2'],
+  ['core/batch.md', 8000, 'skills-effectiveness batch 2'],
 ]
 
 describe('skill byte budgets (token-economy invariant)', () => {

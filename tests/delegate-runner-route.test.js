@@ -11,6 +11,7 @@ import {
   makeFakeBin,
   runDelegate,
 } from './helpers/delegate-runner-kit.js';
+import { delegateSkillText } from './helpers/delegate-skill-text.js';
 
 const FLASH = 'opencode-go/deepseek-v4.1-flash';
 const HY4 = 'opencode-go/hy4-flash';
@@ -353,7 +354,7 @@ describe('the delegate documentation follows the default routes', () => {
   });
 
   it('does not call codex-review the first reviewer of Flash work', () => {
-    const skill = readFileSync(join(repo, 'skills/core/delegate.md'), 'utf8');
+    const skill = delegateSkillText();
     const row = skill.split('\n').find(line => line.startsWith('| `codex-review`'));
     assert.ok(row, 'the codex-review row of the profile table is missing');
     assert.match(row, /first default reviewer of `agy` work/);

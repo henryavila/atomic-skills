@@ -26,6 +26,7 @@ import {
   readLogRecords,
   runDelegateAsync,
 } from './helpers/delegate-runner-kit.js';
+import { delegateSkillText } from './helpers/delegate-skill-text.js';
 
 describe('delegate.py runner', () => {
   let root;
@@ -1451,7 +1452,7 @@ print('write-fails', watch.stalled())
   });
 
   it('AS-D10a text: detached processes are ended and host-only gates stay on the host', () => {
-    const skill = readFileSync(join(REPO_ROOT, 'skills/core/delegate.md'), 'utf8');
+    const skill = delegateSkillText();
     const card = readFileSync(join(REPO_ROOT, 'skills/shared/delegate-assets/card-template.md'), 'utf8');
     for (const text of [skill, card]) {
       assert.match(text, /afterEach/);
