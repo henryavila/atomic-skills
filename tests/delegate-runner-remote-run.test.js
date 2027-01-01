@@ -342,27 +342,28 @@ describe('delegate.py remote host', () => {
   });
 
   it('R10 does not count time in the host queue against the idle limit', () => {
+    // The queue outlasts the limit; the limit leaves a loaded machine time to start the executor.
     const started = Date.now();
-    const res = runDelegate(runArgs(['--idle-timeout', '0.5']),
-      remoteEnv({ FAKE_REMOTE_QUEUE_MS: '2000' }));
+    const res = runDelegate(runArgs(['--idle-timeout', '3']),
+      remoteEnv({ FAKE_REMOTE_QUEUE_MS: '4500' }));
     assert.equal(res.status, 0, res.stderr);
     const [rec] = readLogRecords(atomicHome);
     assert.equal(rec.failure, 'none', JSON.stringify(rec));
     assert.equal(rec.idle_s, undefined);
-    assert.ok(rec.run_s >= 2, `run_s should include the queue: ${rec.run_s}`);
+    assert.ok(rec.run_s >= 4.5, `run_s should include the queue: ${rec.run_s}`);
     assert.ok(Date.now() - started < 20000);
   });
 
   it('R10 starts the idle clock only when the host reports the run active', () => {
-    const res = runDelegate(runArgs(['--idle-timeout', '0.5', '--timeout', '20']),
-      remoteEnv({ FAKE_REMOTE_QUEUE_MS: '2000', FAKE_TICKS: '4:0.25', FAKE_SLEEP: '120' }));
+    const res = runDelegate(runArgs(['--idle-timeout', '3', '--timeout', '20']),
+      remoteEnv({ FAKE_REMOTE_QUEUE_MS: '4500', FAKE_TICKS: '4:0.25', FAKE_SLEEP: '120' }));
     assert.equal(res.status, 1, res.stderr);
     const [rec] = readLogRecords(atomicHome);
     assert.equal(rec.failure, 'stalled', JSON.stringify(rec));
     assert.equal(rec.timed_out, false);
-    assert.ok(rec.idle_s >= 0.5, JSON.stringify(rec));
+    assert.ok(rec.idle_s >= 3, JSON.stringify(rec));
     assert.equal(rec.remote_kill, 'ok', JSON.stringify(rec));
-    assert.ok(rec.run_s >= 3, `queue, work and idle all count in run_s: ${rec.run_s}`);
+    assert.ok(rec.run_s >= 8, `queue, work and idle all count in run_s: ${rec.run_s}`);
   });
 
   it('R11 keeps today behaviour with --idle-timeout 0: only the time cap ends a hang', () => {
