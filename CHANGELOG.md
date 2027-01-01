@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`debate` is now `brainstorm debate <topic>`.** Same debate, same flags; the design flow runs the same step.
+- **A bug report opens `fix` first.** It finds the root cause and a failing test, and the code follows your executor route.
+- **"Done" means you can see it.** `verify-claim`, `fix` and `delegate` look at the screen, the command or the file you use, not only at a green test.
+- **Every skill says when to use it at the start of its description,** and `audit-delivery` answers "what is missing?".
 - **The `delegate` skill is ten times smaller to load.** It keeps the rules and the loop; the detail moved, unchanged, to reference files the agent reads when it needs them.
 - **Work outside the card is not thrown away.** A file outside `--files` no longer stops the pipeline: the gate and the review run, and the card still ends `scope_violation` for you to decide. A `--forbidden-path` file stops it at once, as before.
 - **Large diffs reach OpenCode reviewers.** A prompt above 128 KB goes as an attached file, up to the 600 KB cap.
@@ -52,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `parallel-dispatch` and `parallel-dispatch-audit`: use `workstream` and `batch`. An update deletes their files unless you edited them.
 - `audit-delivery --cross` and the cross-model tier of the `brainstorm` critic: no command ever ran them. Use `review-plan` or `review-code` for a reviewer of another family.
 - `skills/shared/codex-bridge-assets/`, `src/cross-model-host-default.js`, `src/external-both-merge.js`, `scripts/merge-external-both.js`, `src/resolve-review-model.js`, `src/review-model-catalog.js`, `scripts/list-review-models.js`, `src/provider-limit-failure.js`, `scripts/classify-provider-limit.js`, `src/review-provider-field.js` and their tests.
 

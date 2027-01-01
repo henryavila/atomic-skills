@@ -58,7 +58,7 @@ The rules here are enough to choose and to run the loop. Before you act on a sub
 
 2. **Isolate.** Commit your own work first. One worktree per task in `<repo>-delegate/<slug>`, cut from the integration branch, with its dependencies installed. Two executors never share a worktree.
 
-3. **Write the card** from `{{ASSETS_PATH}}/card-template.md`, and the review card from `{{ASSETS_PATH}}/review-card-template.md`. One subject per card, at most five numbered requirements, a delivery of about 300 lines at most. State the rule by its result; name files, tests and what must not change. Never tell the reviewer which severity to give.
+3. **Write the card.** A bug opens `atomic-skills:fix` first: it finds the root cause and a test that fails, and the card carries both. Start from `{{ASSETS_PATH}}/card-template.md`, and the review card from `{{ASSETS_PATH}}/review-card-template.md`. One subject per card, at most five numbered requirements, a delivery of about 300 lines at most. State the rule by its result; name files, tests and what must not change. Never tell the reviewer which severity to give.
 
 4. **Pipeline (executor, host gate, cross-family review)**, in one call:
 
@@ -82,6 +82,8 @@ The rules here are enough to choose and to run the loop. Before you act on a sub
 
 6. **The verdict is recorded by the pipeline**, failures included. Use `record` only for a standalone `run` or to correct a verdict. `--gate-host` is what you observed; `--gate-claim` is what the executor said. After you check the majors in the code, record `--majors-confirmed` and `--majors-false`.
 
+   **Done means the user sees it.** Before you call work done, look at the result where the user meets it: the open screen, the answer of the command they type, the file they receive, the version they install. A change with no such surface is checked at the output its caller reads. A green test, an exit 0, a merged pull request or a log line is an indirect sign: report it as what it is, never as the result. If you cannot look, say what nobody has seen yet and who can look.
+
 7. **Hand off.** Push the branch and open the PR. Whether a green PR is merged without asking is the project's rule; ask when there is none.
 
 Answer every `QUESTION |` line of an executor's report with a new card, or take it to the owner; never let one stand as a decision. When a batch ends, nothing stays armed: no `watch`, no background command, no new front.
@@ -91,7 +93,7 @@ Answer every `QUESTION |` line of an executor's report with a new card, or take 
 ## What this skill does not do
 
 - No plan, no phases, no state machine, no dashboard: a card, a run, a gate, a review, at most one fix round, a record.
-- It does not choose the tasks. Bring a list; for several independent tasks see `atomic-skills:parallel-dispatch` for scope isolation, then delegate each one.
+- It does not choose the tasks. Bring a list. Cards that run at the same time have no file in common and do not use what the other changes; search for it before you start them together.
 - It does not let an executor push, merge, touch another worktree, or run destructive git commands. Put that in every card.
 
 ## Red flags

@@ -1,6 +1,6 @@
 # critic — the DESIGN gate verdict (lazy asset)
 
-> **NOT a debate persona; never resolved from `roster.yaml`.** This file is a sibling of `roster.yaml` but is never loaded as a debate voice. The debate roster resolver only globs `.claude/agents/*.md` and `personas/*.md` and falls back to `roster.yaml` (see `skills/core/debate.md` "Resolve the roster") — `critic.md` is none of those, so it is never auto-resolved into a panel. It is invoked explicitly by `skills/core/brainstorm.md` (step B4) and any future stage that needs an evidence-checked binary gate.
+> **NOT a debate persona; never resolved from `roster.yaml`.** This file is a sibling of `roster.yaml` but is never loaded as a debate voice. The debate roster resolver only globs `.claude/agents/*.md` and `personas/*.md` and falls back to `roster.yaml` (see `skills/shared/debate-assets/debate.md` "Resolve the roster") — `critic.md` is none of those, so it is never auto-resolved into a panel. It is invoked explicitly by `skills/core/brainstorm.md` (step B4) and any future stage that needs an evidence-checked binary gate.
 
 The critic is the **gate** in the actor-critic architecture: `debate` is the ACTOR (produces divergence, does not decide); the critic is a **separate, fresh, evidence-checked reviewer** that emits the binary verdict. Gate-pass is read from this verdict — **never** from panel consensus (a panel that agreed can be a panel that conformed). A unanimous panel plus a critic `Issues-Found` does NOT advance.
 

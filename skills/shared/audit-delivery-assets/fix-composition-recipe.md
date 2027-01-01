@@ -3,7 +3,7 @@
 **Purpose:** Close CRITICAL/HIGH findings **outside** the auditor, then prove residual
 closure with a **re-run** of `audit-delivery`. This is the primary fix path.
 `--mode=audit-and-fix` is optional advanced glue that loads this recipe + max rounds
-+ plateau — it does **not** re-implement parallel-dispatch.
++ plateau — it does **not** re-implement `delegate`.
 
 {{READ_TOOL}} this asset after PARTIAL/OPEN (or when operator chooses to fix).
 
@@ -14,7 +14,7 @@ closure with a **re-run** of `audit-delivery`. This is the primary fix path.
 ```text
 1. audit-delivery <intent> [--out=report]     # read-only report + ledger
 2. Partition findings into disjoint fix WPs   # by path / mechanism
-3. fix / parallel-dispatch (or manual WPs)    # close CRITICAL/HIGH outside auditor
+3. fix / delegate (or manual WPs)             # close CRITICAL/HIGH outside auditor
 4. re-run: audit-delivery --mode=reaudit --out=<same report>
    # or fresh audit against the same Intent Package
 5. optional: review-code on the fix range     # blind patch correctness
@@ -37,16 +37,17 @@ From the Findings Ledger (`findings-ledger.md`):
 
 Rules:
 
-- **Disjoint paths** across concurrent WPs (parallel-dispatch discipline).
+- **Disjoint paths** across concurrent WPs: search each pair's paths for the
+  other's names before you start them together.
 - Prefer mechanism clusters (one dual-path family = one WP).
 - MEDIUM/LOW only when operator asks or CRITICAL/HIGH queue is empty.
 
 ### 2. Fix (outside auditor)
 
-- Prefer `atomic-skills:parallel-dispatch` for multi-WP fan-out, or `atomic-skills:fix`
+- Prefer `atomic-skills:delegate` for several WPs, one card and one worktree each (cards
+  of a workstream when the repository has one open), or `atomic-skills:fix`
   / manual commits for small sets.
-- **Do not re-implement parallel-dispatch** inside audit-delivery — invoke or mimic its
-  exclusive-path rules only.
+- **Do not re-implement `delegate`** inside audit-delivery.
 - Each WP: implement → scoped tests ({{BASH_TOOL}}) → mark claim FIXED / STILL OPEN.
 
 ### 3. Re-run audit-delivery
@@ -78,7 +79,7 @@ When operator explicitly passes `--mode=audit-and-fix` (and not `--no-fix`):
 1. Load **this recipe** (partition → fix agents → reaudit)
 2. Honor `--max-fix-rounds` (default 2)
 3. Apply **plateau** stop
-4. Prefer exiting to composition + external parallel-dispatch when WPs exceed skill scope
+4. Prefer exiting to composition + `delegate` when WPs exceed skill scope
 
 Still: Intent Package + residual protocol + verdict gate unchanged. Never skip reaudit
 after claimed fixes.

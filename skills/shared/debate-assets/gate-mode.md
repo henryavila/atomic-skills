@@ -1,15 +1,15 @@
 # debate — gate-mode (`--gate`) lazy asset
 
-Read only when `debate` is invoked with `--gate` (a debate feeding a lifecycle
-stage gate, e.g. `atomic-skills:brainstorm`'s DESIGN gate). Without `--gate`, the
-skill body is unchanged and this file is never read. The Iron Law (every voice a
+Read only when the debate runs with `--gate` (a debate feeding a lifecycle
+stage gate, e.g. `atomic-skills:brainstorm`'s DESIGN gate). Without `--gate`,
+`debate.md` is unchanged and this file is never read. The Iron Law (every voice a
 separately-spawned subagent) holds in full — gate-mode adds rigor, not shortcuts.
 
 ## Gate-mode (`--gate`) — actor for a stage gate, never the judge
 
 Gate-mode is an **opt-in** variant for when a debate feeds a lifecycle stage gate
 (e.g. `atomic-skills:brainstorm`'s DESIGN gate). It is purely additive: without
-`--gate`, the debate skill behaves exactly as its normal flow. In gate-mode
+`--gate`, the debate behaves exactly as its normal flow. In gate-mode
 `debate` is the **ACTOR** —
 it produces divergence and a structured record. **It does not decide.** A
 separate fresh critic (`skills/shared/debate-assets/critic.md`) emits the binary

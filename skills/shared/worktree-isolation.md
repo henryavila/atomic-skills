@@ -1,6 +1,6 @@
 # Worktree isolation — a lazy helper asset
 
-Per-agent / per-task filesystem isolation: a dedicated working tree so one executor's edits, lockfiles, and build artifacts never collide with the primary tree or another agent's. A **helper, not a core skill** — there is no "make me a worktree" user intent; `skills/core/parallel-dispatch.md` uses it when tasks share a lockfile, build dir, or root config. Not in `meta/catalog.yaml`; carries no Iron Law of its own.
+Per-agent / per-task filesystem isolation: a dedicated working tree so one executor's edits, lockfiles, and build artifacts never collide with the primary tree or another agent's. A **helper, not a core skill** — there is no "make me a worktree" user intent; `atomic-skills:delegate` uses it for each card. Not in `meta/catalog.yaml`; carries no Iron Law of its own.
 
 **The portable primitive is raw `git worktree`** via {{BASH_TOOL}} — it runs identically on every host and is the same primitive the Codex workspace-write lane seeds from. The native harness worktree tool is an optional Claude-Code-only accelerator (below), never the only path.
 
@@ -70,6 +70,6 @@ On Claude Code, the native worktree harness tools manage the same lifecycle with
 
 This accelerator block is stripped on every other host, where the portable `git worktree` commands above are the path. Both routes leave identical durable state.
 
-## How parallel-dispatch consumes this
+## Who uses this
 
-- `parallel-dispatch.md` → offer a per-agent worktree when dispatched tasks share a lockfile, build dir, or root config that would collide under concurrent writers. Merge back one worktree at a time and re-run `verify-claim` on the merged tree.
+- `atomic-skills:delegate` → one worktree per card. Cards that run together also must not share a lockfile, build dir, or root config. Merge back one worktree at a time and re-run `verify-claim` on the merged tree.

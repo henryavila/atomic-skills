@@ -58,7 +58,7 @@ abort) in {{READ_TOOL}}
 `skills/shared/review-plan-assets/review-plan-target-resolution.md`.
 Do NOT re-implement plan discovery here.
 
-**Without a TTY** (hook or `parallel-dispatch`) do NOT invoke
+**Without a TTY** (a hook or a background session) do NOT invoke
 {{ASK_USER_QUESTION_TOOL}}: a delegated review then needs `--workstream` for the
 yes and `--cross-ref=` or `--no-cross-ref` for the sources; when one is missing,
 name it and abort. `--mode=ground-truth` asks nothing.

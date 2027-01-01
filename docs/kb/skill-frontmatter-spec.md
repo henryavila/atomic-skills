@@ -175,7 +175,7 @@ core:
 |-------|------|-------------|
 | `name` | string | kebab-case slug. Matches the key in `meta/skills.yaml`. |
 | `title` | string | Human-readable title. Shown in help cards and listings. |
-| `description` | string | Short description. Used by installer for IDE-format frontmatter (existing behavior). |
+| `description` | string | Short description. Used by installer for IDE-format frontmatter (existing behavior). Says when to use the skill (`Use when/before/after/to/for ...`) in its first 130 characters, because hosts cut long skill lists; enforced for root `version: '0.3'`. |
 | `purpose` | string | 1-2 sentence summary. Shown as card subtitle in aiDeck help page. |
 | `when_to_use` | string[] | At least 1 trigger. Shown as bullet list. |
 | `when_not_to_use` | string[] | At least 1 anti-trigger. Helps users avoid misuse. |

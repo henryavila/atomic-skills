@@ -54,7 +54,7 @@ export function defaultFields(name, pkgVersion) {
   const oneLiner = `TODO one-liner for the ${name} skill`.slice(0, ONE_LINER_MAX);
   return {
     title: `${titleCase(name)} — TODO short title`,
-    description: `TODO: describe the ${name} skill and when an agent should reach for it.`,
+    description: `Use when TODO: say when an agent should reach for ${name}, then what it does.`,
     purpose: `TODO: state the purpose of the ${name} skill in one or two sentences.`,
     when_to_use: [`TODO: a situation where ${name} is the right tool`],
     when_not_to_use: [`TODO: a situation where ${name} is the wrong tool`],

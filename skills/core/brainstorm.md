@@ -1,6 +1,8 @@
-Turn an open idea into a committed, approved **design doc**. You interview the user, research the repo into a digest, always run `atomic-skills:debate --gate`, let the user ratify, write `design.md`, and have an independent critic gate it. brainstorm's deliverable is the approved design. It does not write a task list.
+Turn an open idea into a committed, approved **design doc**. You interview the user, research the repo into a digest, always run the debate step with `--gate`, let the user ratify, write `design.md`, and have an independent critic gate it. brainstorm's deliverable is the approved design. It does not write a task list.
 
-If {{ARG_VAR}} was provided, use it as the project goal / problem statement. If not, ask the user: "What are we designing? State the problem and the goal in one or two sentences." Then ask for the `<project-id>` and `<plan-slug>` this design belongs to (the design doc lands at `projects/<project-id>/<plan-slug>/design.md`).
+**Debate only.** When the first word is exactly `debate` in {{ARG_VAR}}, run only the debate: {{READ_TOOL}} `skills/shared/debate-assets/debate.md`, pass it everything after that word (topic and flags) and follow it to its closing. Nothing else in this file applies then: no interview, no `design.md`, no critic, no receipt.
+
+Otherwise, if {{ARG_VAR}} was provided, use it as the project goal / problem statement. If not, ask the user: "What are we designing? State the problem and the goal in one or two sentences." Then ask for the `<project-id>` and `<plan-slug>` this design belongs to (the design doc lands at `projects/<project-id>/<plan-slug>/design.md`).
 
 ## Iron Law
 
@@ -8,7 +10,7 @@ NO PLAN WITHOUT AN APPROVED DESIGN.
 
 Do not author a task list, and do not declare the design done, until a `design.md` exists, has passed the section lint, the critic has returned **Approved**, AND the user has explicitly approved it. A design the panel liked is not an approved design — approval is the critic verdict plus the user's word, never panel agreement.
 
-**Multi-phase always runs the full process:** B0 Interview → B0b research-digest → B1 `debate --gate` → B2 user ratify → B3 write → B4 critic → B5 handoff. There is no skip ladder. Ad-hoc / single-task / `adopt` are DESIGN-exempt (R-ORCH-03) and never force this path.
+**Multi-phase always runs the full process:** B0 Interview → B0b research-digest → B1 debate with `--gate` → B2 user ratify → B3 write → B4 critic → B5 handoff. There is no skip ladder. Ad-hoc / single-task / `adopt` are DESIGN-exempt (R-ORCH-03) and never force this path.
 
 <HARD-GATE>
 Do NOT start implementation until you have presented a design and the user has approved it.
@@ -40,9 +42,9 @@ Before research and before debate: run the **Interview / entrevista** (HALT ques
 
 Produce `projects/<project-id>/<plan-slug>/research-digest.md` (repo-only; **no web**). ≥1 research pass; weak if zero paths, fewer than 3 useful bullets, or filler. A weak/empty digest blocks B1.
 
-### B1 — Diverge (always `debate --gate`)
+### B1 — Diverge (always the debate, with `--gate`)
 
-**Always** invoke `atomic-skills:debate --gate` for multi-phase DESIGN, with B0 decision forks as the bounded agenda. Default 3 heterogeneous voices and a **mandatory contrarian** every round. The panel is the ACTOR — it produces divergence and a machine-readable Synthesis verdict; **it does not decide**. Present every voice unblended (debate's Iron Law).
+**Always** run the debate for multi-phase DESIGN: {{READ_TOOL}} `skills/shared/debate-assets/debate.md` and follow it with `--gate`, with B0 decision forks as the bounded agenda. Default 3 heterogeneous voices and a **mandatory contrarian** every round. The panel is the ACTOR — it produces divergence and a machine-readable Synthesis verdict; **it does not decide**. Present every voice unblended (the debate's Iron Law).
 
 Anti-theater: if ≥2 approaches were framed, require ≥1 `Rejected alternatives` entry or non-empty `dissent[]`; if a single approach remains, still run the contrarian and record `single_approach: true` plus the objection.
 
@@ -126,7 +128,7 @@ Silent application is forbidden; the checkpoint ships in the committed doc.
 
 ## Red Flags
 
-- "There's clearly one right approach, I'll just write it up." → That is premature convergence. Still run Interview, research-digest, and `debate --gate`; the contrarian must still speak.
+- "There's clearly one right approach, I'll just write it up." → That is premature convergence. Still run Interview, research-digest, and the debate with `--gate`; the contrarian must still speak.
 - "I'll skip the Interview — the goal arg is enough." → Interview is HARD. Bare goal text is not a ratified spine.
 - "Research digest can be empty / one filler bullet — we already know the code." → Empty or weak digest fails B0b. ≥3 useful bullets and ≥1 repo path.
 - "I'll run the panel and whatever it agrees on is the design." → Panel consensus is not the gate. The user ratifies (B2); the critic decides (B4).

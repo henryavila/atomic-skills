@@ -151,7 +151,7 @@ fails `check`; a violation made worse fails `check`; a paid item followed by
 
 ## Paying the debt
 
-Not a mode of this skill. Use `delegate`, `parallel-dispatch` or `fix`, in
+Not a mode of this skill. Use `delegate` or `fix`, in
 waves that do not change behaviour. Each paying change runs `lower` with the
 same measures and scope as the gate and commits the smaller files. Code that
 moves keeps its debt through `move`, on a branch whose name starts with `qa/`.

@@ -1,7 +1,7 @@
 # brainstorm — Interview (B0) lazy asset
 
 Read when multi-phase `atomic-skills:brainstorm` runs B0. The Interview is
-**HARD** before research-digest and before `debate --gate`. Content ratified
+**HARD** before research-digest and before the debate. Content ratified
 here lands in `design.md` (`## Interview` plus seeds for Context / Non-goals).
 
 ## Purpose
@@ -48,5 +48,5 @@ audience, success metric for the design conversation.
 ## After Interview
 
 Proceed to B0b (research-digest) per `research.md`, then B1 always
-`atomic-skills:debate --gate`. Ad-hoc / single-task / `adopt` never load this
+the debate of step B1 with `--gate`. Ad-hoc / single-task / `adopt` never load this
 path (DESIGN-exempt lanes).

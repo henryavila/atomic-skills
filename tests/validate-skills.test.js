@@ -102,7 +102,7 @@ describe('validateSkill — v0.2 entries', () => {
 
     const tooLong = validateSkill(
       'demo',
-      baseV02({ one_liner: 'x'.repeat(100) }),
+      baseV02({ one_liner: 'x'.repeat(101) }),
       known()
     );
     assert.ok(tooLong.some((m) => m.includes('one_liner must be 10-80 chars')));
@@ -416,6 +416,26 @@ describe('validateCatalog — cross-checks', () => {
     );
   });
 
+  it('requires the trigger in the first 130 characters of the description', () => {
+    writeFileSync(join(skillsDir, 'core', 'demo.md'), '## Iron Law\n\nLAW.\n');
+    const issuesOf = (description) =>
+      validateCatalog({ core: { demo: baseV02({ description }) } }, { skillsDir, requireTrigger: true })
+        .failures.flatMap((f) => f.issues);
+    const trigger = 'Use when a test fails for no clear reason.';
+
+    assert.deepStrictEqual(issuesOf(`${trigger} Then a long explanation.`), []);
+    assert.deepStrictEqual(issuesOf(`${'x'.repeat(80)} ${trigger}`), []);
+    for (const bad of ['Finds root causes.', 'Use when.', `${'x'.repeat(101)} ${trigger}`]) {
+      assert.ok(issuesOf(bad).some((m) => m.includes('must say when to use the skill')), bad);
+    }
+  });
+
+  it('requires the trigger of every catalog at version 0.3', () => {
+    const data = { version: '0.3', core: { demo: baseV02() } };
+    const issues = validateCatalog(data, { skillsDir }).failures.flatMap((f) => f.issues);
+    assert.ok(issues.some((m) => m.includes('must say when to use the skill')), JSON.stringify(issues));
+  });
+
   it('reports parse error when data is not an object', () => {
     const report = validateCatalog(null, { skillsDir });
     assert.ok(report.parseError);
@@ -511,7 +531,12 @@ describe('validateCatalog — cross-checks', () => {
         docs_url: 'https://atomic-skills.henryavila.com',
         install: { primary: 'npx @henryavila/atomic-skills install' },
       },
-      core: { demo: baseV02({ iron_law: 'NO DEMO WITHOUT LAW.' }) },
+      core: {
+        demo: baseV02({
+          iron_law: 'NO DEMO WITHOUT LAW.',
+          description: 'Use when a unit test needs a valid skill.',
+        }),
+      },
     };
     const report = validateCatalog(data, { skillsDir });
     assert.strictEqual(report.totalIssues, 0, JSON.stringify(report.failures));

@@ -19,7 +19,7 @@ Give a repository a quality regime that agents cannot talk their way around: eve
 **When NOT to use:**
 - Reviewing one change (use review-code)
 - Fixing one bug (use fix)
-- Paying the debt itself (use delegate or parallel-dispatch; this skill only measures and blocks)
+- Paying the debt itself (use delegate; this skill only measures and blocks)
 
 ## Reference
 
@@ -38,7 +38,7 @@ Give a repository a quality regime that agents cannot talk their way around: eve
 
 **Dependencies:** `git`, `python3`
 
-**Related:** `audit-delivery`, `review-code`, `delegate`, `parallel-dispatch`, `fix`
+**Related:** `audit-delivery`, `review-code`, `delegate`, `fix`
 
 **Tags:** `quality`, `enforcement`, `ci`, `core`
 

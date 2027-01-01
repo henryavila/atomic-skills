@@ -20,6 +20,8 @@ const HISTORICAL_ATOMIC_SKILLS_NAMES = new Set([
   'project-status', 'project-plan',
   // Removed: plan lifecycle and the implement driver
   'project', 'implement',
+  // Removed: debate became a mode of brainstorm; workstream and batch do the rest
+  'debate', 'parallel-dispatch', 'parallel-dispatch-audit',
   // Pre-1.x prefix (original `as-` form, deprecated)
   'as-fix', 'as-hunt', 'as-prompt', 'as-save-and-push', 'as-init-memory',
   // Namespace root SKILL.md
