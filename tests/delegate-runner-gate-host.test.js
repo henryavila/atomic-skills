@@ -102,6 +102,47 @@ describe('delegate.py host gate: quiet wait, repeat and script hash', () => {
     assert.match(summary(), /^- gate failed 2 times on the same HEAD \(first exit 3, /m);
   });
 
+  // remote-runner prepare (and `ultron run`) end with 78 and one `ENVIRONMENT: <step>: <reason>`
+  // line when the checkout could not be made ready: the command never ran, so the work was not judged.
+  it('a gate that ends 78 with an ENVIRONMENT line is an environment failure, said in the record and the summary', () => {
+    const line = 'ENVIRONMENT: api-deps: composer install failed (exit 1)';
+    const res = run(`echo ran >> ${gateRuns}; echo noise; echo '${line}' >&2; exit 78`);
+    assert.equal(res.status, 1, res.stderr);
+    assert.equal(gateCount(), 2, 'an environment failure still runs again once');
+    const rec = pipeRec();
+    assert.equal(rec.outcome, 'gate_failed');
+    assert.equal(rec.gate_exit, 78);
+    assert.equal(rec.gate_environment, line);
+    assert.match(rec.error, /environment/);
+    assert.match(summary(), /^- gate stopped on the environment \(exit 78\), not on the work: ENVIRONMENT: api-deps: composer install failed \(exit 1\)/m);
+  });
+
+  it('exit 78 without the ENVIRONMENT line is an ordinary failure', () => {
+    run(`echo ran >> ${gateRuns}; echo 'the ENVIRONMENT: word inside a line'; exit 78`);
+    assert.equal(pipeRec().gate_exit, 78);
+    assert.equal(pipeRec().gate_environment, undefined);
+    assert.doesNotMatch(summary(), /stopped on the environment/);
+  });
+
+  it('the ENVIRONMENT line with another exit code is an ordinary failure', () => {
+    run(`echo 'ENVIRONMENT: api-deps: quoted by a test'; exit 1`);
+    assert.equal(pipeRec().gate_exit, 1);
+    assert.equal(pipeRec().gate_environment, undefined);
+    assert.doesNotMatch(summary(), /stopped on the environment/);
+  });
+
+  it('an environment failure that passes on the repeat is flaky and carries no environment field', () => {
+    const once = `n=$(cat ${gateRuns} 2>/dev/null | wc -l); echo ran >> ${gateRuns}; `
+      + `if [ "$n" -ge 1 ]; then exit 0; fi; echo 'ENVIRONMENT: web-deps: npm ci failed (exit 1)'; exit 78`;
+    const res = run(once);
+    assert.equal(res.status, 0, res.stderr);
+    const rec = pipeRec();
+    assert.equal(rec.outcome, 'reviewed');
+    assert.equal(rec.gate_flaky, true);
+    assert.equal(rec.gate_first_run.exit, 78);
+    assert.equal(rec.gate_environment, undefined);
+  });
+
   it('--gate-retries 2 runs a failed gate up to three times (L4-REV F04)', () => {
     const third = `n=$(cat ${gateRuns} 2>/dev/null | wc -l); echo ran >> ${gateRuns}; test "$n" -ge 2`;
     const res = run(third, ['--gate-retries', '2']);

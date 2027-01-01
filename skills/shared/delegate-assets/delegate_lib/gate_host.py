@@ -76,6 +76,28 @@ def gate_failed(result):
     return bool(result.get("ran")) and (result.get("exit") != 0 or bool(result.get("timed_out")))
 
 
+ENVIRONMENT_EXIT = 78
+ENVIRONMENT_MARK = "ENVIRONMENT: "
+
+
+def gate_environment(result):
+    """The `ENVIRONMENT: <step>: <reason>` line of a gate that ended with exit 78, or None. That is
+    how remote-runner prepare (and a wrapper that runs it before the command) says the checkout
+    could not be made ready: the command never ran, so the work was not judged. Both the exit code
+    and the line are needed; the last such line in the end of the log is the one kept."""
+    if result.get("exit") != ENVIRONMENT_EXIT or result.get("timed_out"):
+        return None
+    try:
+        with open(result["log"], "rb") as log:
+            log.seek(0, 2)
+            log.seek(max(0, log.tell() - 65536))
+            text = log.read().decode("utf-8", "replace")
+    except (OSError, KeyError):
+        return None
+    lines = [line.strip() for line in text.splitlines() if line.startswith(ENVIRONMENT_MARK)]
+    return lines[-1][:400] if lines else None
+
+
 def _env_number(name, default):
     try:
         return float(os.environ.get(name, ""))
@@ -203,6 +225,9 @@ def run_host_gate(spec, result, retries=DEFAULT_GATE_RETRIES):
     left = retries
     while gate_failed(result) and not result["timed_out"] and left > 0 and _repeat(spec, result, head):
         left -= 1
+    environment = gate_environment(result)
+    if environment:
+        result["environment"] = environment
     result["script"] = before
     changed = changed_files(before, gate_fingerprint(spec.command, spec.cwd))
     if changed:
@@ -227,6 +252,10 @@ def gate_note_lines(result, prefix="gate"):
     elif result.get("repeated"):
         lines.append(f"- {prefix} failed {runs} times on the same HEAD (first exit {first['exit']}, "
                      f"log: {first['log']})")
+    if result.get("environment"):
+        lines.append(f"- {prefix} stopped on the environment (exit {ENVIRONMENT_EXIT}), not on the work: "
+                     f"{result['environment']}; make the environment ready and run it again, "
+                     "do not change the code for it")
     if result.get("repeat_skipped"):
         lines.append(f"- {prefix} not run again: {result['repeat_skipped']}")
     if result.get("script_changed"):
@@ -242,7 +271,7 @@ def gate_record_fields(result, prefix="gate"):
     fields = {f"{prefix}_load_wait_s": result.get("load_wait_s", 0)}
     if result.get("script"):
         fields[f"{prefix}_script"] = result["script"]
-    for key in ("script_changed", "busy_at_start", "repeat_skipped"):
+    for key in ("script_changed", "busy_at_start", "repeat_skipped", "environment"):
         if result.get(key):
             fields[f"{prefix}_{key}"] = result[key]
     if result.get("repeated"):
