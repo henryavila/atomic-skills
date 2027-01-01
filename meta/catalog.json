@@ -981,5 +981,50 @@
       "/atomic-skills:batch",
       "/atomic-skills:progress"
     ]
+  },
+  {
+    "id": "/atomic-skills:integrator",
+    "icon": "🔀",
+    "oneLiner": "Merge ready PRs into one gated, reviewed integration PR for the queue",
+    "facets": [
+      "integration",
+      "ci",
+      "git",
+      "core"
+    ],
+    "summary": "Run one integration round per call, deciding only from GitHub: handle the open integration pull request by its labels, or build the next one from the pull requests marked ready, gate it, review it and queue it. Everything specific to a repository is read from its `.ci-queue/integrador.md`.",
+    "pros": [
+      "A repository with an integrator file has pull requests marked ready for integration",
+      "The CI queue gave the integration pull request back as failed or in conflict",
+      "The integration pull request reached the base branch and its originals need closing",
+      "Running the integrator on an interval in a session of its own"
+    ],
+    "cons": [
+      "The repository has no .ci-queue/integrador.md (copy the example first)",
+      "Implementing a task or opening its pull request (the implementer does that)",
+      "Merging into the base branch or publishing (the CI queue and the operator do that)"
+    ],
+    "examples": [
+      "/atomic-skills:integrator",
+      "/loop 20m /atomic-skills:integrator"
+    ],
+    "fields": [
+      {
+        "name": "pr",
+        "kind": "positional",
+        "required": false,
+        "description": "A pull request number to look at first; the round still runs whole."
+      }
+    ],
+    "deps": [
+      "git",
+      "gh",
+      "python3"
+    ],
+    "refs": [
+      "/atomic-skills:delegate",
+      "/atomic-skills:quality-gate",
+      "/atomic-skills:progress"
+    ]
   }
 ]

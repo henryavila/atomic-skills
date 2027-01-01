@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **One integrator per repository (`/atomic-skills:integrator`).** It merges the pull requests marked ready into one integration branch, resolves conflicts, regenerates generated files, runs the gate, has another model family review what it edited, and labels one draft integration pull request for the CI queue. It closes an original only when its head is in the base branch. What belongs to one repository lives in its `.ci-queue/integrador.md`; the example ships with the skill.
+
 - **Your own model can write the code of a card.** The executor route `orchestrator` lets the session's model implement and commit, while the runner still checks the scope, runs the gate and asks a reviewer of another family. A major leaves one fix to you: commit it and run `pipeline --fix-done --id <ID>`.
 
 - **Operator workstream control (`/atomic-skills:workstream`).** A new `/atomic-skills:workstream` operator skill reads workstream state and runs operator verbs (`list`, `inbox`, `say`, `decide`, `triage`, `add`, `done`, `drop`, `close`). `delegate.py workstream` adds `workstream list`, `inbox`, `say` (hook-free local capture to `inbox.jsonl`), and `add --next` (backlog items kept outside an open batch until adopted), records fixed `home` + `branch` binding on `init` with read-only resolution, and enforces single-use `--message` ids across `decide`, `approve`, and `triage`.

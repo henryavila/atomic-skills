@@ -124,6 +124,7 @@ Compact index (name · one-liner · Iron Law).
 | 🚧 | [`quality-gate`](docs/skills/quality-gate.md) | One gate, debt that only goes down, strong confirmed from outside | `A DIMENSION IS STRONG ONLY WHEN IT IS DECLARED, ENFORCED, FOLLOWED AND CONFIRMED FROM OUTSIDE.` |
 | 📦 | [`batch`](docs/skills/batch.md) | Run the approved leva, close it on evidence, then stop for /clear | `NO LEVA STARTS WITHOUT THE OWNER'S YES AND NONE CLOSES WITHOUT THE CHECK; AT THE END, STOP.` |
 | 🎛️ | [`workstream`](docs/skills/workstream.md) | The one place the operator is asked: decisions, leva approval, pull requests | `THE OPERATOR SPEAKS; THE AGENT RECORDS; THE RUNNER DECIDES.` |
+| 🔀 | [`integrator`](docs/skills/integrator.md) | Merge ready PRs into one gated, reviewed integration PR for the queue | `NO QUEUE LABEL WITHOUT A GREEN GATE, AND NO PULL REQUEST CLOSED UNLESS ITS HEAD IS IN THE BASE BRANCH.` |
 [SKILLS_TABLE_END]: #
 
 [SKILL_DETAILS_START]: #
