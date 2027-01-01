@@ -512,9 +512,13 @@ def run_pipeline_gate(st):
         st.error = f"gate timed out after {st.a.gate_timeout} s (--gate-timeout); its processes were killed"
     moved = moved_head(st.cwd, st.gated_head) if st.by_orchestrator and not st.gate_timed_out else None
     st.error = moved or st.error
+    if gate_state.get("environment") and not st.error:
+        st.error = ("the gate stopped on the environment (exit 78), the work was not judged: "
+                    + gate_state["environment"])
     if st.gate_exit != 0 or moved:
         st.outcome = "gate_failed"
-    if st.outcome == "gate_failed" and not moved and not st.gate_timed_out:
+    judged = not (moved or st.gate_timed_out or gate_state.get("environment"))
+    if st.outcome == "gate_failed" and judged:
         st.gate_base = judge_on_base(st)
         if st.gate_base["result"] == "same_failures":
             st.outcome = "gate_failed_on_base"

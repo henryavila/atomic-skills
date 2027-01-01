@@ -83,4 +83,14 @@ describe('a failed gate is tried on the base', () => {
     assert.equal(record.outcome, 'gate_failed');
     assert.match(record.gate_base.reason, /names the worktree/);
   });
+
+  it('does not ask the base when the gate stopped on the environment: the work was not judged', () => {
+    base('old test\n');
+    const stopped = "echo 'not ok 1 - old test'; echo 'ENVIRONMENT: api-deps: composer install failed (exit 1)'; exit 78";
+    const { res, record } = card('old test\n', stopped);
+    assert.equal(record.outcome, 'gate_failed');
+    assert.match(record.gate_environment, /api-deps/);
+    assert.equal(record.gate_base, undefined);
+    assert.doesNotMatch(res.stdout, /gate on the base/);
+  });
 });
