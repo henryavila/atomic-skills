@@ -25,6 +25,7 @@ import {
   runDelegate,
   readLogRecords,
 } from './helpers/delegate-runner-kit.js';
+import { delegateSkillText } from './helpers/delegate-skill-text.js';
 
 const SHELL_DENY_RESOURCES = [
   'git commit*', 'git push*', 'git add*', 'git rm*', 'git mv*', 'git reset*',
@@ -1042,7 +1043,7 @@ print(json.dumps(out))
   });
 
   it('D9 R06 describes the read-only git commands an Antigravity reviewer can run', () => {
-    const skill = readFileSync(join(REPO_ROOT, 'skills/core/delegate.md'), 'utf8');
+    const skill = delegateSkillText();
     const template = readFileSync(
       join(REPO_ROOT, 'skills/shared/delegate-assets/review-card-template.md'), 'utf8');
     for (const text of [skill, template]) {
