@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from delegate_lib.core import usage_error
+from delegate_lib.scope import split_patterns
 from delegate_lib.ws_approval import covers, latest_approval
 from delegate_lib.ws_cli import load_workstream, next_payload, next_view
 from delegate_lib.ws_items import ITEM_ID_RE, flag_name
@@ -131,7 +132,7 @@ def _fill_from_item(a, item, home, ws_id, milestone=None):
     a.route = item.get("route")
     a.gate = item.get("gate")
     a.review_route = item.get("review_route")
-    a.files = list(item.get("files") or [])
+    a.files = split_patterns(item.get("files"))
     if milestone is not None:
         a.milestone = milestone
     a.cwd = str(worktree_path(home, item.get("worktree")))

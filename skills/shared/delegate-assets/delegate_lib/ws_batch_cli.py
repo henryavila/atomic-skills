@@ -10,17 +10,18 @@ from pathlib import Path
 
 from delegate_lib.core import usage_error
 from delegate_lib.records import cmd_usage
+from delegate_lib.ws_approval import message_sha256
 from delegate_lib.ws_batch import (
     CLOSE_MESSAGE, POINT_KEYS, batch_check, batches, carried_items, open_batch,
     refresh_pr_fact,
 )
-from delegate_lib.ws_cli import load_workstream, open_events
+from delegate_lib.ws_cli import consume_message, load_workstream, open_events
 from delegate_lib.ws_items import fold_events
 from delegate_lib.ws_render import write_status_file
 from delegate_lib.ws_resolve import require_slug, resolve_workstream, valid_id
 from delegate_lib.ws_state import untriaged_messages
 from delegate_lib.ws_store import (
-    read_inbox, read_runs, workstream_folder, workstream_lock, write_event,
+    read_inbox, read_runs, workstream_folder, workstream_lock, write_event, write_events,
 )
 
 
@@ -125,6 +126,21 @@ def cmd_batch_usage(a):
     print("recorded usage of batch %s" % batch["id"])
 
 
+def _check_force(a):
+    """`--force` closes on the owner's captured words and a reason, never alone."""
+    a.reason = " ".join((a.reason or "").split())
+    if a.force and not (a.message and a.reason):
+        usage_error("--force needs --message <id> (the owner's captured yes) and --reason <why>")
+    if not a.force and (a.message or a.reason):
+        usage_error("--message and --reason go with --force")
+
+
+def _force_facts(a, slug, ws_id, events):
+    """What the close event says about a forced close; the message is used up by it."""
+    message = consume_message(slug, ws_id, events, a.message)
+    return {"message": {"id": a.message, "sha256": message_sha256(message)}, "reason": a.reason}
+
+
 def _closing(a, target, batch_id, pr_fact):
     """Read the events again, under the lock, and decide; exit 1 when it cannot close.
 
@@ -140,13 +156,17 @@ def _closing(a, target, batch_id, pr_fact):
     if skipped or (not check["can_close"] and not a.force):
         print("batch %s cannot close: %s" % (batch_id, "; ".join(check["reasons"])))
         sys.exit(1)
+    forced = bool(a.force and not check["can_close"])
+    facts = _force_facts(a, slug, ws_id, events) if forced else {}
     messages = [str(message["id"]) for message in
-                untriaged_messages(read_inbox(slug, ws_id), events)]
+                untriaged_messages(read_inbox(slug, ws_id), events)
+                if not forced or str(message["id"]) != a.message]
     return {"batch": batch_id, "carried": carried_items(batch, loaded, states, a.force),
-            "carried_messages": messages, "forced": bool(a.force and not check["can_close"])}
+            "carried_messages": messages, "forced": forced, **facts}
 
 
 def cmd_batch_close(a):
+    _check_force(a)
     slug, ws_id, home, events = _target(a)
     batch = _open_or_refuse(events, a.batch)
     end = _point_values(a)
@@ -156,7 +176,10 @@ def cmd_batch_close(a):
     with workstream_lock(home, ws_id):
         data = _closing(a, (slug, ws_id, home), batch["id"], pr_fact)
         data["end"] = end
-        write_event(home, ws_id, "batch_closed", data, write_status_file)
+        closing = [("batch_closed", data)]
+        if data["forced"]:
+            closing.append(("triaged", {"ids": [a.message], "to": {"batch_closed": batch["id"]}}))
+        write_events(home, ws_id, closing, write_status_file)
     _record_usage(a, batch["id"], "end")
     carried = data["carried"] + data["carried_messages"]
     if carried:
@@ -201,7 +224,10 @@ def add_batch_parser(commands):
     close = actions.add_parser("close")
     close.add_argument("batch", nargs="?")
     close.add_argument("--force", action="store_true",
-                       help="close although the check fails; its open items are carried")
+                       help="close although the check fails; its open items are carried. Needs "
+                            "--message and --reason")
+    close.add_argument("--message", help="id of the captured message where the owner asked to force it")
+    close.add_argument("--reason", help="why the batch closes with its check failing")
     close.add_argument("--source", default="get_usage")
     _point_arguments(close, True)
     close.set_defaults(f=cmd_batch_close)

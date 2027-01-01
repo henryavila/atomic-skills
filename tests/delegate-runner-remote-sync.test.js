@@ -543,6 +543,17 @@ except delegate.RemoteError as exc:
     assert.equal(readFileSync(credential, 'utf8'), 'LOCAL-CREDENTIAL-CANARY\n');
   });
 
+  it('hands the remote OpenCode a long prompt as a file, never as an argument', () => {
+    const script = execFileSync(PYTHON3, ['-c', [
+      'import sys; sys.path.insert(0, sys.argv[1])',
+      'from delegate_lib.remote_protocol import remote_access_policy, remote_exec_script',
+      'policy = remote_access_policy("opencode", "review")',
+      'sys.stdout.write(remote_exec_script("opencode", "opencode-go/hy4-flash", "review", policy, True))',
+    ].join('\n'), join(DELEGATE_PY, '..')], { encoding: 'utf8' });
+    assert.match(script, /-m opencode-go\/hy4-flash 'The attached file .*' --file "\$R\/run\/prompt\.md"$/m);
+    assert.doesNotMatch(script, /\$PROMPT/);
+  });
+
   for (const profile of ['flash', 'codex', 'agy']) {
     for (const access of ['policy', 'strict']) {
       it(`R13 writes the expected remote exec.sh for ${profile} (${access})`, async () => {

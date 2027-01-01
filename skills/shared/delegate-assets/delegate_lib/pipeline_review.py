@@ -38,8 +38,8 @@ from delegate_lib.review_walk import (
     TREE_CHANGED_ERROR, exhausted_outcome, walk_review_route,
 )
 from delegate_lib.review_summary import (
-    UNFINISHED, conclude, final_lines, fix_needed_line, fix_record, fix_step_lines, merge_reviews, review_findings,
-    review_pipeline_fields, reviewer_ran_line, reviews_summary,
+    UNFINISHED, conclude, final_lines, fix_needed_line, fix_record, fix_step_lines, merge_reviews, out_of_scope, review_findings,
+    review_pipeline_fields, reviewer_ran_line, reviews_summary, with_scope,
 )
 from delegate_lib.severity_data import (
     COUNTED,
@@ -200,7 +200,7 @@ def pipeline_fix_round(st):
     st.review = review_findings(st.review_file)
     # Every decision after the review reads the counts computed from the
     # lines: only a computed major opens the one fix round.
-    if not st.review["counts"]["major"]:
+    if not st.review["counts"]["major"] or out_of_scope(st.scope):
         return
     if st.by_orchestrator:
         # The author is this session: it fixes the majors and calls --fix-done.
@@ -384,7 +384,7 @@ def pipeline_record(st, c, head, summary_file):
     if st.fix:
         failed_step = None if st.fix.get("state") == "reviewed" else "fix_" + st.fix.get("stage", "executor")
     else:
-        failed_step = st.step if outcome not in ("reviewed", "no_changes") else None
+        failed_step = {"reviewed": None, "no_changes": None, "scope_violation": "scope"}.get(outcome, st.step)
     rec = {
         "kind": "pipeline", "id": st.task_id, "project": st.project, "cwd": st.cwd, "outcome": outcome,
         "at": now().isoformat(timespec="seconds"),
@@ -491,7 +491,7 @@ def run_pipeline_steps(st):
     pipeline_fix_round(st)
     if st.fix is not None and st.fix.get("state") == "reviewed":
         _step_done(st, "fix")
-    return conclude(st.outcome, st.review, st.fix)
+    return with_scope(conclude(st.outcome, st.review, st.fix), st.scope, st.review)
 
 
 def cmd_pipeline(a):

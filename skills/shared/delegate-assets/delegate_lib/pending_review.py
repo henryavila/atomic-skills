@@ -43,8 +43,8 @@ from delegate_lib.review_routes import (
     first_reviewer_back, pending_files,
 )
 from delegate_lib.review_summary import (
-    UNFINISHED, conclude, final_lines, fix_needed_line, fix_record, fix_step_lines, review_findings,
-    review_pipeline_fields, reviewer_ran_line, reviews_summary,
+    UNFINISHED, conclude, final_lines, fix_needed_line, fix_record, fix_step_lines, out_of_scope,
+    review_findings, review_pipeline_fields, reviewer_ran_line, reviews_summary, with_scope,
 )
 from delegate_lib.review_walk import (
     exhausted_outcome, walk_review_route,
@@ -96,6 +96,8 @@ class PendingReview:
     # own work runs in a copy of its commit.
     review_cwd: object = None
     fix_file: object = None
+    # What the card's file rules saw, when it names files.
+    scope: object = None
     # The workstream card and run the review belongs to, when a card started it.
     ws: object = None
     run_token: object = None
@@ -276,7 +278,7 @@ def pending_fix(ctx):
     ctx.pending_file.unlink()
     ctx.review_file = ctx.review_rec.get("last_message") or ctx.review_rec["stdout"]
     ctx.review = review_findings(ctx.review_file)
-    if not ctx.review["counts"]["major"]:
+    if not ctx.review["counts"]["major"] or out_of_scope(ctx.scope):
         return
     if ctx.by_orchestrator:
         ctx.fix_file = open_fix({**ctx.p, "attempts": ctx.p["attempts"] + len(ctx.attempts)}, {
@@ -377,7 +379,7 @@ def pending_record(ctx, c, summary_file):
     if ctx.fix:
         failed_step = None if ctx.fix.get("state") == "reviewed" else "fix_" + ctx.fix.get("stage", "executor")
     else:
-        failed_step = None if outcome == "reviewed" else "review"
+        failed_step = {"reviewed": None, "scope_violation": "scope"}.get(outcome, "review")
     rec = {
         "kind": "pipeline", "id": ctx.task_id, "project": ctx.project, "cwd": ctx.cwd,
         "outcome": outcome, "at": now().isoformat(timespec="seconds"),
@@ -488,8 +490,10 @@ def _finish_pending(ctx, p):
         ctx.outcome, ctx.error = "no_reviewer", fidelity_no_reviewer_error()
     else:
         run_pending_route(ctx)
+    if p.get("files"):
+        ctx.scope = scope_violations(ctx.cwd, ctx.base, p["files"], p.get("forbidden_path") or [])
     pending_fix(ctx)
-    c = conclude(ctx.outcome, ctx.review, ctx.fix)
+    c = with_scope(conclude(ctx.outcome, ctx.review, ctx.fix), ctx.scope, ctx.review)
     # The file stays while the review can still be finished from it.
     if ctx.error.startswith("review_wrote"):
         ctx.pending_file.unlink(missing_ok=True)

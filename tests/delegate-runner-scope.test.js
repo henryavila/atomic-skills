@@ -103,7 +103,7 @@ describe('delegate.py pipeline scope check', () => {
     assert.equal(verdicts()[0].delivered, 'yes');
   });
 
-  it('ends scope_violation before the gate for a file outside --files', () => {
+  it('still runs the gate and the review for a file outside --files, and ends scope_violation', () => {
     const res = runDelegate(pipelineArgs(['--files', 'src/*']),
       steps([{ FAKE_TOUCH_FILE: 'docs/b.md', FAKE_COMMIT_FILE: 'src/a.js' }, review(CLEAN)]));
     assert.equal(res.status, 1, res.stderr);
@@ -111,12 +111,56 @@ describe('delegate.py pipeline scope check', () => {
     assert.equal(rec.outcome, 'scope_violation');
     assert.deepEqual(rec.scope.outside, ['docs/b.md']);
     assert.deepEqual(rec.scope.forbidden, []);
-    assert.equal(gateCount(), 0);
-    assert.equal(existsSync(join(outDir, 'F1.gate.log')), false);
-    assert.deepEqual(runs().map((r) => r.role), ['implement']);
+    assert.equal(rec.failed_step, 'scope');
+    assert.equal(rec.gate_exit, 0);
+    assert.equal(rec.reviewer_profile, 'codex-review');
+    assert.equal(gateCount(), 1);
+    assert.deepEqual(runs().map((r) => r.role), ['implement', 'review']);
     assert.equal(verdicts()[0].delivered, 'no');
+    assert.equal(verdicts()[0].gate_host, 'pass');
     assert.match(summary(), /^- final: not delivered \(scope_violation\)$/m);
     assert.match(summary(), /^- scope: files outside the card: docs\/b\.md$/m);
+    assert.match(summary(), /^- gate: .* \| exit 0 \|/m);
+  });
+
+  it('keeps the majors of an out-of-scope run and opens no fix round', () => {
+    const res = runDelegate(pipelineArgs(['--files', 'src/*']),
+      steps([{ FAKE_COMMIT_FILE: 'docs/b.md' }, review(WITH_MAJOR)]));
+    assert.equal(res.status, 1, res.stderr);
+    const rec = pipeRec();
+    assert.equal(rec.outcome, 'scope_violation');
+    assert.equal(rec.findings.major, 1);
+    assert.deepEqual(rec.findings_left.map((f) => f.severity), ['major']);
+    assert.deepEqual(runs().map((r) => r.role), ['implement', 'review']);
+    assert.match(summary(), /F01/);
+    assert.match(summary(), /^TOTAL major=1 medium=0 minor=0$/m);
+  });
+
+  it('names a failed gate as gate_failed and still lists the files outside the card', () => {
+    const args = pipelineArgs(['--files', 'src/*', '--gate-retries', '0']);
+    args[args.indexOf('--gate') + 1] = 'false';
+    const res = runDelegate(args, steps([{ FAKE_COMMIT_FILE: 'docs/b.md' }]));
+    assert.equal(res.status, 1, res.stderr);
+    assert.equal(pipeRec().outcome, 'gate_failed');
+    assert.match(summary(), /^- scope: files outside the card: docs\/b\.md$/m);
+  });
+
+  it('never passes an out-of-scope run no reviewer could read for a partial delivery', () => {
+    const res = runDelegate(pipelineArgs(['--files', 'src/*']),
+      steps([{ FAKE_COMMIT_FILE: 'docs/b.md' }, { FAKE_EXIT: '1' }]));
+    assert.equal(res.status, 1, res.stderr);
+    assert.equal(pipeRec().outcome, 'scope_violation');
+    assert.equal(verdicts()[0].delivered, 'no');
+  });
+
+  it('takes several patterns with commas and a file name with an accent', () => {
+    const res = runDelegate(pipelineArgs(['--files', 'src/*, docs/ação.md', '--forbidden-path', 'a.txt,b.txt']),
+      steps([{ FAKE_TOUCH_FILE: 'docs/ação.md', FAKE_COMMIT_FILE: 'src/a.js' }, review(CLEAN)]));
+    assert.equal(res.status, 0, res.stderr);
+    const rec = pipeRec();
+    assert.equal(rec.outcome, 'reviewed');
+    assert.deepEqual(rec.scope.files, ['src/*', 'docs/ação.md']);
+    assert.deepEqual(rec.scope.forbidden_paths, ['a.txt', 'b.txt']);
   });
 
   it('ends scope_violation for a changed file that matches --forbidden-path', () => {
