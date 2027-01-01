@@ -48,6 +48,17 @@ describe('delegate.py workstream plan', () => {
     assert.match(res.stderr, /--plan-review-route/);
   });
 
+  it('refuses a required plan review with no reviewer configured, and says how to name one', () => {
+    const args = ['init', 'WS', '--goal', 'g', '--done-when', 'd', '--home', kit.repo, '--integration-ref', 'main'];
+    const res = kit.ws(args);
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /--plan-review-route <profiles>.*review_routes\.anthropic/);
+    assert.equal(existsSync(kit.folder), false);
+    init(['--plan-review', 'off']);
+    const set = kit.ws(['policy', 'set', '--plan-review', 'required', '--plan-review-route', '', '--message', kit.say('on')]);
+    assert.equal(set.status, 2);
+  });
+
   it('refuses a card whose plan nobody reviewed, and next says what to do', () => {
     init();
     kit.addCard('C1');
@@ -143,7 +154,8 @@ describe('delegate.py workstream plan', () => {
     kit.addCard('C1');
     assert.equal(kit.next().action.kind, 'approve_route');
     assert.equal(approve().status, 0);
-    kit.ok(['policy', 'set', '--plan-review', 'required', '--message', kit.say('review plans')]);
+    kit.ok(['policy', 'set', '--plan-review', 'required', '--plan-review-route', 'codex-review',
+      '--message', kit.say('review plans')]);
     assert.match(runCard().stderr, /no reviewed plan/);
   });
 

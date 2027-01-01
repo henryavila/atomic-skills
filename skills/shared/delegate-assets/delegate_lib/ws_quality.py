@@ -46,7 +46,12 @@ def plan_route(raw, home):
             usage_error("--plan-review-route takes no cheap reviewer and no Muse: " + ", ".join(refused))
         return route
     config = _config(home)
-    return [p for p in config.review_route(config.orchestrator_family()) if p not in special]
+    family = config.orchestrator_family()
+    route = [p for p in config.review_route(family) if p not in special]
+    if not route:
+        usage_error("no reviewer is configured for the plan: pass --plan-review-route <profiles>, or set "
+                    "review_routes.%s in the delegate config; --plan-review off turns the review off" % family)
+    return route
 
 
 def detect(folder, named=None):

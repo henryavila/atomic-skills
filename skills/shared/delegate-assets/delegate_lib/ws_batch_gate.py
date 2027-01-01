@@ -32,7 +32,8 @@ def _package(slug, ws_id, home):
         usage_error("no open batch in this workstream")
     if not batch["package_branch"]:
         usage_error("batch %s was opened without --package-branch" % batch["id"])
-    command = gate_command(definition)
+    # The close judges the leva by the gate in force at its open.
+    command = (batch["quality"] or {}).get("command") or gate_command(definition)
     if not command:
         usage_error("the policy names no quality gate: `workstream policy set --quality-gate <command>`")
     where = _branch_worktree(home, batch["package_branch"])

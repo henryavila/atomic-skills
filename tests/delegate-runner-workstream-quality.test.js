@@ -96,6 +96,14 @@ describe('the quality gate of a workstream', () => {
     assert.equal(close(pull(head, 'OPEN', [])).status, 0);
   });
 
+  it('runs the gate the leva opened with, not one the policy took later', () => {
+    const wt = openPackage();
+    commit({ 'a.txt': 'a', 'b.txt': 'b' }, wt);
+    kit.ok(['policy', 'set', '--quality-gate', 'true', '--message', kit.say('weaker')]);
+    assert.equal(kit.ws(['batch', 'gate']).status, 1);
+    assert.equal(kit.events('batch_gate').at(-1).data.command, `${COMMAND} full`);
+  });
+
   it('a green CI counts only for the final commit, and no check is not a green CI', () => {
     const wt = openPackage();
     const old = commit({ 'a.txt': 'a' }, wt);

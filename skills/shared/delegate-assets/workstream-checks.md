@@ -6,7 +6,7 @@ Read this in `/atomic-skills:workstream init` and `start`, and in `/atomic-skill
 
 `workstream init ... --show` prints the policy it would record and creates nothing. Show it with the other facts; the one yes covers it.
 
-- `plan_review: required`: a card runs only after its plan was reviewed. `plan_review_route` names the reviewers: the configured route of your family, without a cheap reviewer or Muse, or `--plan-review-route <profiles>`. `--plan-review off` only when the operator asks.
+- `plan_review: required`: a card runs only after its plan was reviewed. `plan_review_route` names the reviewers: the configured route of your family, without a cheap reviewer or Muse, or `--plan-review-route <profiles>`. With no route configured, `init` refuses and names the ways out: ask the operator which reviewers. `--plan-review off` only when the operator asks.
 - `quality_gate`: `installed` (the gate script and the `qa/` tables are there), `partial` (`missing` names the files), `absent` or `declined`. Only `installed` is enforced. `--quality-gate "<command>"` names a gate script other than `bash scripts/qa.sh`; it must take `changed` and `full`.
 - `gate_setup` (`--gate-setup "<command>"`, such as `npm ci`): prepares a fresh checkout, used when a failed gate is tried on the base.
 
