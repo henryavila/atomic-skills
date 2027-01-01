@@ -84,7 +84,8 @@ def gate_environment(result):
     """The `ENVIRONMENT: <step>: <reason>` line of a gate that ended with exit 78, or None. That is
     how remote-runner prepare (and a wrapper that runs it before the command) says the checkout
     could not be made ready: the command never ran, so the work was not judged. Both the exit code
-    and the line are needed; the last such line in the end of the log is the one kept."""
+    and the line are needed, and the line must be the last one of the output that is not blank: a
+    gate that printed it and then went on is an ordinary failure."""
     if result.get("exit") != ENVIRONMENT_EXIT or result.get("timed_out"):
         return None
     try:
@@ -94,8 +95,10 @@ def gate_environment(result):
             text = log.read().decode("utf-8", "replace")
     except (OSError, KeyError):
         return None
-    lines = [line.strip() for line in text.splitlines() if line.startswith(ENVIRONMENT_MARK)]
-    return lines[-1][:400] if lines else None
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines or not lines[-1].startswith(ENVIRONMENT_MARK):
+        return None
+    return lines[-1][:400]
 
 
 def _env_number(name, default):

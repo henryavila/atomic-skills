@@ -124,6 +124,30 @@ describe('delegate.py host gate: quiet wait, repeat and script hash', () => {
     assert.doesNotMatch(summary(), /stopped on the environment/);
   });
 
+  it('an ENVIRONMENT line followed by other output is an ordinary failure: the gate went on', () => {
+    run(`echo 'ENVIRONMENT: api-deps: composer install failed (exit 1)'; echo 'then the tests ran and failed'; exit 78`);
+    assert.equal(pipeRec().gate_exit, 78);
+    assert.equal(pipeRec().gate_environment, undefined);
+    assert.doesNotMatch(summary(), /stopped on the environment/);
+  });
+
+  it('the last line decides: of two ENVIRONMENT lines the last is kept, blank lines after it do not count', () => {
+    run(`echo 'ENVIRONMENT: first: one'; echo between; echo 'ENVIRONMENT: second: two'; echo; echo '   '; exit 78`);
+    assert.equal(pipeRec().gate_environment, 'ENVIRONMENT: second: two');
+  });
+
+  it('a long ENVIRONMENT line is kept to 400 characters, and bytes that are not UTF-8 do not break it', () => {
+    run(`printf 'ENVIRONMENT: step: \\377\\376 %s\\n' "$(head -c 1000 /dev/zero | tr '\\0' x)"; exit 78`);
+    const kept = pipeRec().gate_environment;
+    assert.equal(kept.length, 400);
+    assert.match(kept, /^ENVIRONMENT: step: \S* x+$/);
+  });
+
+  it('only the end of a large log is read: the line after 70 KB of output is found', () => {
+    run(`head -c 70000 /dev/zero | tr '\\0' y; echo; echo 'ENVIRONMENT: late: after a long log'; exit 78`);
+    assert.equal(pipeRec().gate_environment, 'ENVIRONMENT: late: after a long log');
+  });
+
   it('the ENVIRONMENT line with another exit code is an ordinary failure', () => {
     run(`echo 'ENVIRONMENT: api-deps: quoted by a test'; exit 1`);
     assert.equal(pipeRec().gate_exit, 1);
