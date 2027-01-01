@@ -27,8 +27,8 @@ def _branch_worktree(home, branch):
 def _package(slug, ws_id, home):
     """`(batch id, gate command, worktree)` of the open leva's package."""
     events, _, definition, _, _ = load_workstream(slug, home, ws_id)
-    batch = open_batch(events)
-    if batch is None:
+    batch = open_batch(events) or {}
+    if not batch:
         usage_error("no open batch in this workstream")
     if not batch["package_branch"]:
         usage_error("batch %s was opened without --package-branch" % batch["id"])

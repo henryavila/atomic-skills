@@ -97,7 +97,7 @@ def debt_at(home, ref):
     commit = git(str(home), "rev-parse", "--verify", "--quiet", "%s^{commit}" % ref) if ref else ""
     if not commit:
         return None
-    metrics = {}
+    metrics: dict = {}
     for line in git(str(home), "grep", "-I", "-e", "", commit, "--", DEBT_DIR).splitlines():
         _, path, entry = line.split(":", 2)
         try:
