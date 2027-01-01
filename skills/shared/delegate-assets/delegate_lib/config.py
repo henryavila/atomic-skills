@@ -212,12 +212,15 @@ REMOTE_BASE_PLACEHOLDER = "__DELEGATE_REMOTE_BASE__"
 REMOTE_RESULT_PREFIX = ".delegate-remote-"
 # Linux rejects any single argv element above MAX_ARG_STRLEN (131072 bytes).
 # OpenCode takes the prompt as an argv element (`opencode run --help`:
-# "[<message...>]"; `--file` only attaches a file to that message), so it is
-# capped at this measured limit. Codex (`codex exec --help`: PROMPT "read from
+# "[<message...>]") up to this measured limit. A longer prompt goes as a file:
+# "--file File to attach to the message", with PROMPT_FILE_MESSAGE as the
+# message; the CLI puts the file's whole text in the message. Codex (`codex exec --help`: PROMPT "read from
 # stdin" when absent or "-") and Antigravity (print mode reads the prompt from
 # stdin when `-p` has no prompt argument) receive it on stdin instead.
 MAX_ARG_BYTES = 131072
 ARGV_PROMPT_EXECUTORS = {"opencode"}
+PROMPT_FILE_MESSAGE = ("The attached file is your whole task: the instructions, the material and the "
+                       "answer format. Read all of it and do what it says.")
 # Approval/sandbox bypass flags. The runner never places one in an argv, in any
 # mode; guard_argv enforces that invariant before a child is launched.
 FORBIDDEN_ARGV_FLAGS = (

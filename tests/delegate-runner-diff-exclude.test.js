@@ -99,12 +99,12 @@ describe('delegate.py --diff-exclude', () => {
     assert.equal(rec.diff_excluded, undefined);
   });
 
-  it('names --diff-exclude when a review prompt is too large for OpenCode', () => {
-    const range = commitWithLockfile(140000);
+  it('names --diff-exclude when a review prompt is too large', () => {
+    const range = commitWithLockfile(620000);
     let res = runDelegate(reviewArgs(range, [], 'flash-review'), baseEnv);
     assert.equal(res.status, 1, res.stderr);
     assert.equal(lastRun().failure, 'review_input_too_large');
-    assert.match(res.stderr, /^delegate: the review prompt is \d+ bytes, above the 131072 bytes OpenCode takes; .*--diff-exclude <pathspec>/m);
+    assert.match(res.stderr, /^delegate: the review prompt is \d+ bytes, above the 614400 bytes a review input may have; .*--diff-exclude <pathspec>/m);
     assert.match(lastRun().hint, /--diff-exclude/);
     res = runDelegate(reviewArgs(range, ['--diff-exclude', 'package-lock.json'], 'flash-review'), baseEnv);
     assert.equal(res.status, 0, res.stderr);

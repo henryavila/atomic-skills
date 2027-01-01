@@ -2,12 +2,38 @@
 import fcntl
 import json
 import os
+import re
 
 from delegate_lib.core import now
 from delegate_lib.ws_state import untriaged_messages
 from delegate_lib.ws_store import local_folder, read_events, read_inbox
 
 UNTRIAGED_SHOWN = 10
+# The blocks the host writes into a prompt: notices of tasks, agents, other
+# sessions and CI, and the context it puts before the operator's words. A
+# `<pasted_content>` is not one: the operator pasted it.
+MACHINE_TAGS = ("task-notification", "agent-message", "cross-session-message", "ci-monitor-event",
+                "side-sessions-event", "system-reminder", "artifact-view-context")
+MACHINE_BLOCK_RE = re.compile(r"\s*<(%s)(?:\s[^>]*)?>.*?</\1>\s*" % "|".join(MACHINE_TAGS), re.DOTALL)
+
+
+def human_text(prompt):
+    """The operator's words in a prompt, without the machine blocks before them.
+
+    "" when the prompt is only machine blocks. In doubt the whole prompt comes
+    back: a block that never closes, or one whose text quotes its own closing
+    tag, so what follows the first one may still be the machine's.
+    """
+    rest, tags = prompt, set()
+    while True:
+        block = MACHINE_BLOCK_RE.match(rest)
+        if not block:
+            break
+        tags.add(block[1])
+        rest = rest[block.end():]
+    if any("</%s>" % tag in rest for tag in tags):
+        return prompt
+    return rest
 
 
 def capture_message(slug, ws_id, session, text, source):

@@ -28,22 +28,11 @@ from delegate_lib.orchestrator import (
     moved_head, profile_family,
 )
 from delegate_lib.scope import (
-    scope_violations,
+    scope_error, scope_violations,
 )
 from delegate_lib.slots import (
     check_paused,
 )
-
-
-def scope_error(result):
-    """The one-line reason a scope check ends a pipeline or a fix round."""
-    parts = []
-    for key, label in (("outside", "files outside the card"),
-                       ("forbidden", "forbidden files changed")):
-        names = result.get(key) or []
-        if names:
-            parts.append(f"{label}: " + ", ".join(names[:10]) + (", …" if len(names) > 10 else ""))
-    return "; ".join(parts)
 
 
 def observed_gate(gate):

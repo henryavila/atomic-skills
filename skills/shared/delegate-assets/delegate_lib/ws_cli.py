@@ -10,6 +10,7 @@ from delegate_lib.config import CLAUDE_REVIEWS, MUSE_PROFILES, MUSE_WARNING
 from delegate_lib.model_policy import check_one_cheap_reviewer
 from delegate_lib.core import common_dir_path, git, repo_identity, usage_error
 from delegate_lib.orchestrator import fill_review_route
+from delegate_lib.scope import split_patterns
 from delegate_lib.ws_approval import (
     approval_profiles, latest_approval, message_sha256, message_text, refuse_stale_answer,
 )
@@ -565,7 +566,7 @@ def _add_definition_parsers(commands):
     add.add_argument("--review-card")
     add.add_argument("--branch")
     add.add_argument("--worktree")
-    add.add_argument("--files", action="append")
+    add.add_argument("--files", action="extend", type=split_patterns)
     add.add_argument("--milestone-card")
     add.add_argument("--option", action="append")
     add.add_argument("--recommendation")

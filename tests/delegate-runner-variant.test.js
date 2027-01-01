@@ -162,7 +162,7 @@ spec.loader.exec_module(d)
 
   it('records the variant on a run refused before the executor starts', () => {
     const hugeCard = join(root, 'huge-card.md');
-    writeFileSync(hugeCard, '# Task VARIANT-BIG\n' + 'x'.repeat(140 * 1024) + '\n');
+    writeFileSync(hugeCard, '# Task VARIANT-BIG\n' + 'x'.repeat(700 * 1024) + '\n');
     const res = runDelegate([
       'run', '--id', 'V4', '--task', 'muse implement', '--role', 'implement',
       '--profile', 'muse', '--allow-muse', '--cwd', repoDir, '--card', hugeCard,
@@ -277,7 +277,7 @@ spec.loader.exec_module(d)
 
   it('records the method on a Muse review refused before the executor starts', () => {
     const hugeCard = join(root, 'huge-review-card.md');
-    writeFileSync(hugeCard, '# Review VARIANT-BIG\n' + 'x'.repeat(140 * 1024) + '\n');
+    writeFileSync(hugeCard, '# Review VARIANT-BIG\n' + 'x'.repeat(700 * 1024) + '\n');
     const res = runDelegate([
       'run', '--id', 'V7', '--task', 'muse review', '--role', 'review',
       '--profile', 'muse', '--allow-muse', '--author-family', 'deepseek',

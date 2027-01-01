@@ -100,6 +100,31 @@ if [ "$1" = "-p" ]; then echo "${shim}"; else echo v22.18.0; fi
     refuses(/lacks the pinned ruff — run scripts\/qa\.sh setup/);
   });
 
+  it('names the folder of QA_VENV when that one is not pinned', () => {
+    write(join(repo, 'qa/requirements.txt'), 'ruff==0.8.4\n');
+    const venv = join(tmp, 'other-venv');
+    write(join(venv, 'bin/python'), '#!/bin/sh\necho \'{"ruff": "0.1.0"}\'\n', 0o755);
+    const result = check('full', { QA_VENV: venv });
+    refuses(/lacks the pinned ruff/, result);
+    assert.ok(result.stderr.includes(`environment: ${venv} lacks`), result.stderr);
+    assert.ok(result.stderr.includes(`run ${venv}/bin/python -m pip install -r qa/requirements.txt`), result.stderr);
+  });
+
+  it('refuses a disk with less than 1 GB free', () => {
+    const probe = `import runpy, shutil, sys, collections
+free = float(sys.argv[2])
+shutil.disk_usage = lambda folder: collections.namedtuple('Usage', 'free')(free)
+sys.argv = [sys.argv[1], 'changed']
+runpy.run_path(sys.argv[0], run_name='__main__')`;
+    const withFree = (bytes) => spawnSync('python3', ['-c', probe, join(repo, 'qa/environment.py'), bytes], {
+      encoding: 'utf8', env: { ...process.env, TMPDIR: repo, QA_VENV: '', PATH: `${bin}${delimiter}${process.env.PATH}` },
+    });
+    assert.equal(withFree('2e9').status, 0);
+    const low = withFree('5e8');
+    assert.equal(low.status, 2, low.stderr);
+    assert.match(low.stderr, /has 0\.5 GB free, below 1 GB — free some space/);
+  });
+
   it('ignores a notice on stderr of a tool that works', () => {
     write(join(bin, 'node'), `#!/bin/sh\necho "notice: default node" >&2\nexec "${process.execPath}" "$@"\n`, 0o755);
     write(join(repo, 'qa/requirements.txt'), 'mypy==1.13.0\n');

@@ -6,7 +6,7 @@ import sys
 import time
 
 from delegate_lib.access import (
-    AccessRequest, BuildRequest, access_policy, build_argv,
+    AccessRequest, BuildRequest, access_policy, build_argv, prompt_needs_file,
 )
 from delegate_lib.availability import (
     agy_claude_model, run_output_paths,
@@ -15,9 +15,9 @@ from delegate_lib.checkpoint import (
     find_resume,
 )
 from delegate_lib.config import (
-    AGY_MODEL_PATTERNS, AGY_OPUS_MAX_INPUT_BYTES, ALIASES, ARGV_PROMPT_EXECUTORS,
+    AGY_MODEL_PATTERNS, AGY_OPUS_MAX_INPUT_BYTES, ALIASES,
     DEFAULT_IDLE_TIMEOUT_S, DEFAULT_TIMEOUT_S,
-    EXECUTOR_FLAGS, HOME, MAX_ARG_BYTES, MAX_REVIEW_INPUT_BYTES, MODELS,
+    EXECUTOR_FLAGS, HOME, MAX_REVIEW_INPUT_BYTES, MODELS,
     OVER_MODEL_CAP, REMOVED_PROFILES, REMOVED_PROFILE_MESSAGE, RESUME_SECTION, REVIEW_CHECKS,
     REVIEW_METHODS, REVIEW_PROFILES, model_variant, review_method,
 )
@@ -339,7 +339,8 @@ def _prepare_local_run(setup):
     """Build the executor argv and the local slot state, before any process starts."""
     executor = setup.identity.executor
     argv = build_argv(BuildRequest(executor, setup.identity.model, setup.role, setup.cwd,
-                                   setup.card_content, setup.last_msg, setup.policy))
+                                   setup.card_content, setup.last_msg, setup.policy,
+                                   setup.prompt if prompt_needs_file(executor, setup.card_content) else None))
     progress_files: tuple = (setup.stdout, setup.stderr)
     agy_log = None
     if executor == "agy":
@@ -355,7 +356,7 @@ def _prepare_local_run(setup):
     if executor == "codex":
         setup.last_msg.unlink(missing_ok=True)
     # Codex and Antigravity read the prompt from stdin; OpenCode takes it as an
-    # argv element (see ARGV_PROMPT_EXECUTORS).
+    # argv element, or as a file when it is too long (see prompt_needs_file).
     si = open(setup.prompt, "rb") if executor in ("codex", "agy", "claude") else None
     return LocalRun(setup=setup, argv=argv, progress_files=progress_files, agy_log=agy_log,
                     peak=peak, deadline=time.time() + setup.options.wait_s,
@@ -403,10 +404,6 @@ def _prepare_prompt(task_id, role, options, identity):
     too_large = None
     if input_sizes["prompt_bytes"] > MAX_REVIEW_INPUT_BYTES:
         input_failure, too_large = size_failure, f"the {MAX_REVIEW_INPUT_BYTES} bytes a review input may have"
-    elif identity.executor in ARGV_PROMPT_EXECUTORS and input_sizes["prompt_bytes"] >= MAX_ARG_BYTES:
-        # OpenCode takes the prompt as one argv element and would fail with
-        # E2BIG at or above the kernel limit; it has no stdin prompt.
-        input_failure, too_large = size_failure, f"the {MAX_ARG_BYTES} bytes OpenCode takes"
     elif (not input_failure and role == "review" and identity.executor == "agy"
           and str(identity.model).startswith("claude-opus")
           and input_sizes["prompt_bytes"] > AGY_OPUS_MAX_INPUT_BYTES):

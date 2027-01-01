@@ -25,6 +25,7 @@ import {
   runDelegate,
   readLogRecords,
 } from './helpers/delegate-runner-kit.js';
+import { delegateSkillText } from './helpers/delegate-skill-text.js';
 
 const SHELL_DENY_RESOURCES = [
   'git commit*', 'git push*', 'git add*', 'git rm*', 'git mv*', 'git reset*',
@@ -124,25 +125,33 @@ spec.loader.exec_module(d)
       env: { ...process.env, ...baseEnv, ...env }, encoding: 'utf8', timeout: 60000, detached: true,
     });
   }
-  it('D9 R01 refuses an argv prompt above the Linux per-argument limit before launch', () => {
+  it('D9 R01 gives OpenCode a prompt above the Linux per-argument limit as a file', () => {
     writeFileSync(cardPath, 'a'.repeat(140000));
     const res = runDelegate([
       'run', '--id', 'T-ARGMAX', '--task', 'arg limit', '--role', 'implement',
       '--profile', 'flash', '--cwd', repoDir, '--card', cardPath,
       '--out', outDir, '--confirmed',
     ], baseEnv);
-    assert.equal(res.status, 1, res.stderr);
+    assert.equal(res.status, 0, res.stderr);
     const [rec] = readLogRecords(atomicHome);
-    assert.equal(rec.failure, 'input_too_large');
+    assert.equal(rec.failure, 'none');
     assert.ok(rec.prompt_bytes > 131072);
-    assert.throws(() => readFileSync(argvFile), { code: 'ENOENT' });
+    const argv = JSON.parse(readFileSync(argvFile, 'utf8'));
+    assert.deepEqual(argv.slice(-2), ['--file', rec.prompt]);
+    assert.ok(Math.max(...argv.map((arg) => Buffer.byteLength(arg))) < 1024, 'no long argument');
+    assert.ok(readFileSync(rec.prompt, 'utf8').includes('a'.repeat(140000)));
   });
-  it('D9 R01/R08 keeps the review name for an OpenCode review above the argv limit', () => {
+  it('D9 R01/R08 reviews with OpenCode above the argv limit and keeps the cap of a review', () => {
     const range = reviewRange();
     writeFileSync(reviewCardPath, 'b'.repeat(140000));
-    const res = runDelegate(reviewArgs(['--diff-range', range], 'flash-review'), baseEnv);
+    let res = runDelegate(reviewArgs(['--diff-range', range], 'flash-review'), baseEnv);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(readLogRecords(atomicHome)[0].failure, 'none');
+    rmSync(argvFile);
+    writeFileSync(reviewCardPath, 'b'.repeat(620000));
+    res = runDelegate(reviewArgs(['--diff-range', range], 'flash-review'), baseEnv);
     assert.equal(res.status, 1, res.stderr);
-    assert.equal(readLogRecords(atomicHome)[0].failure, 'review_input_too_large');
+    assert.equal(readLogRecords(atomicHome).at(-1).failure, 'review_input_too_large');
     assert.throws(() => readFileSync(argvFile), { code: 'ENOENT' });
   });
   it('D9 R05 sends an Antigravity prompt above the argv limit on stdin', () => {
@@ -1034,7 +1043,7 @@ print(json.dumps(out))
   });
 
   it('D9 R06 describes the read-only git commands an Antigravity reviewer can run', () => {
-    const skill = readFileSync(join(REPO_ROOT, 'skills/core/delegate.md'), 'utf8');
+    const skill = delegateSkillText();
     const template = readFileSync(
       join(REPO_ROOT, 'skills/shared/delegate-assets/review-card-template.md'), 'utf8');
     for (const text of [skill, template]) {

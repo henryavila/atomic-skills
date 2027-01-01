@@ -17,6 +17,8 @@ CARD_ACTION_TEXT = {
     "no_changes": "the executor changed nothing: inspect the card and run the pipeline again",
     "open_majors": "the review left major findings: fix them and run the pipeline again",
     "fix_needed": "the review of your work left major findings: fix only them, commit and run --fix-done",
+    "scope_violation": "the work changed files the card does not allow: read the gate and the findings "
+                       "in the summary and decide whether they stay before running the pipeline again",
     "no_reviewer": "no reviewer was available: run the pipeline again when one is",
     "review_pending": "the review is pending: wait for it and record the verdict",
     "paused": "the run is paused: resume it with `delegate.py resume`",

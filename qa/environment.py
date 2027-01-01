@@ -120,7 +120,8 @@ def venv_problems():
     requirements = ROOT / "qa/requirements.txt"
     if not requirements.exists():
         return []
-    python = Path(os.environ.get("QA_VENV") or ROOT / "qa/.venv") / "bin/python"
+    other = os.environ.get("QA_VENV")
+    python = Path(other or ROOT / "qa/.venv") / "bin/python"
     wanted = dict(line.strip().split("==") for line in requirements.read_text().splitlines() if "==" in line)
     code, output = run([str(python), "-I", "-c",
                         "import importlib.metadata as m, json; "
@@ -130,7 +131,9 @@ def venv_problems():
     have = {distribution(name): version for name, version in json.loads(output).items()}
     wrong = sorted(name for name, version in wanted.items() if have.get(distribution(name)) != version)
     if wrong:
-        return [f"qa/.venv lacks the pinned {', '.join(wrong)} — run scripts/qa.sh setup"]
+        # setup writes qa/.venv and no other folder.
+        fix = f"{python} -m pip install -r qa/requirements.txt" if other else "scripts/qa.sh setup"
+        return [f"{other or 'qa/.venv'} lacks the pinned {', '.join(wrong)} — run {fix}"]
     return []
 
 

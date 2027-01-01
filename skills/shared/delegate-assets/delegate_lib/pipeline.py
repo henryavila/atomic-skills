@@ -19,7 +19,7 @@ from delegate_lib.failures import (
     attempt_failure, check_claude_login,
 )
 from delegate_lib.fix_round import (
-    StepRequest, runner_commit, scope_error,
+    StepRequest, runner_commit,
 )
 from delegate_lib.gate_host import (
     DEFAULT_GATE_RETRIES, GateSpec, gate_record_fields, run_host_gate,
@@ -50,7 +50,7 @@ from delegate_lib.slots import (
 )
 from delegate_lib.review_coverage import short_review_routes
 from delegate_lib.scope import (
-    scope_violations,
+    scope_error, scope_violations,
 )
 
 
@@ -476,12 +476,17 @@ def run_pipeline_commit(st):
 
 
 def run_pipeline_scope(st):
-    """Refuse a run whose changed files leave the card's file rules."""
+    """Compare the changed files with the card's file rules.
+
+    A forbidden file ends the run here. A file outside `--files` does not: the
+    work is done, so the gate and the review still read it and the run ends
+    `scope_violation` with both attached (review_summary.with_scope).
+    """
     st.step = "scope"
     if not (st.a.files or st.a.forbidden_path):
         return
     st.scope = scope_violations(st.cwd, st.base_commit, st.a.files, st.a.forbidden_path)
-    if st.scope["outside"] or st.scope["forbidden"]:
+    if st.scope["forbidden"]:
         st.outcome = "scope_violation"
         st.error = scope_error(st.scope)
 

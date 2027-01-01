@@ -25,6 +25,7 @@ import {
   runDelegate,
   readLogRecords,
 } from './helpers/delegate-runner-kit.js';
+import { delegateSkillText } from './helpers/delegate-skill-text.js';
 
 // What Antigravity prints on stderr when print mode denied a tool it could not ask about.
 const AGY_DENIED = 'jetski: no output produced — a tool required the "command" permission that headless mode '
@@ -1450,7 +1451,7 @@ finally:
     ['D3 R02', /retry once only[\s\S]*neither `flash` nor `provider_limit`/],
   ]) {
     it(`${id} delegate instructions are consistent`, () => {
-      const skill = readFileSync(join(REPO_ROOT, 'skills/core/delegate.md'), 'utf8');
+      const skill = delegateSkillText();
       assert.match(skill, pattern);
       if (id === 'D4 R16') assert.match(skill, /fallback is outside the approved route/);
       assert.doesNotMatch(skill, /verdict` records by step 8/);

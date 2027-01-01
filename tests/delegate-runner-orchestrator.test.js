@@ -172,7 +172,7 @@ describe('delegate.py route orchestrator', () => {
 
     it('ends at the scope check or at a red gate without a review', () => {
       const base = work();
-      assert.equal(run(pipelineArgs(base, ['--files', 'docs/*'])).status, 1);
+      assert.equal(run(pipelineArgs(base, ['--forbidden-path', 'work.txt'])).status, 1);
       assert.equal(run(pipelineArgs(base, ['--gate-retries', '0'])
         .map((v) => (v === 'test -f work.txt' ? 'false' : v))).status, 1);
       assert.equal(run(pipelineArgs(base)

@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The `delegate` skill is ten times smaller to load.** It keeps the rules and the loop; the detail moved, unchanged, to reference files the agent reads when it needs them.
+- **Work outside the card is not thrown away.** A file outside `--files` no longer stops the pipeline: the gate and the review run, and the card still ends `scope_violation` for you to decide. A `--forbidden-path` file stops it at once, as before.
+- **Large diffs reach OpenCode reviewers.** A prompt above 128 KB goes as an attached file, up to the 600 KB cap.
+- **`--files a,b` means two patterns,** and a file name with an accent no longer counts as outside the card.
+- **The workstream inbox keeps only your words.** The hook skips task, agent and CI notices.
+- **`workstream batch close --force` needs `--message <id>` and `--reason`.**
+- **`workstream advance` opens the pull request on the right base** when the integration branch has a slash (`origin/release/x`).
 - **Every standalone review names who wrote the code.** `run --role review` needs `--author-family`, locally and with `--host`, and refuses a reviewer of that family.
 - **No more surprise Google logins.** The runner asks Antigravity for its quota only when its CLI is signed in; signed out, the question used to open a login in the browser.
 - **The quality gate checks the machine first.** `scripts/qa.sh` stops before measuring anything when Node, npm, Python, `node_modules`, `qa/.venv` or disk space is not ready, and prints the command that fixes it.

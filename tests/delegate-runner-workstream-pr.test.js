@@ -373,6 +373,24 @@ describe('delegate.py workstream pull request facts, next and advance', () => {
     assert.ok(git(origin, 'rev-parse', '--verify', 'refs/heads/feat/C1'));
   });
 
+  it('advance names the integration branch as the base, with its slashes', () => {
+    makeOrigin();
+    makeWorktree('feat/C1', join(root, 'wt-C1'));
+    git(repoDir, 'remote', 'add', 'up/stream', join(root, 'nowhere'));
+    for (const [ref, base] of [['origin/main', 'main'], ['origin/release/x', 'release/x'],
+      ['release/x', 'release/x'], ['up/stream/release/x', 'release/x'], ['refs/heads/rel/y', 'rel/y'],
+      ['refs/remotes/origin/rel/y', 'rel/y']]) {
+      const id = `WS-${ref.replaceAll('/', '-')}`;
+      init(id, ['--push', 'always', '--integration-ref', ref]);
+      addCard(id, 'C1');
+      delivered(id, 'C1');
+      ok(['advance', 'C1', '--workstream', id],
+        { FAKE_GH_LIST_JSON: '[]', FAKE_GH_CREATE_URL: 'https://example.test/pr/9' });
+      const args = ghCalls('pr create').at(-1);
+      assert.equal(args[args.indexOf('--base') + 1], base, ref);
+    }
+  });
+
   it('advance merges a green pull request when the policy allows it', () => {
     init('WS', ['--agent-does', 'merge_on_green_ci']);
     addCard('WS', 'C1');

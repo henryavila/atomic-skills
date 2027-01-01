@@ -2,7 +2,7 @@ import dataclasses, json, os, re, secrets, subprocess, sys, tempfile
 from pathlib import Path
 
 from delegate_lib.config import (
-    FORBIDDEN_ARGV_FLAGS, HOME, model_with_variant,
+    ARGV_PROMPT_EXECUTORS, FORBIDDEN_ARGV_FLAGS, HOME, MAX_ARG_BYTES, PROMPT_FILE_MESSAGE, model_with_variant,
 )
 from delegate_lib.codex_version import codex_version
 from delegate_lib.core import (
@@ -508,6 +508,8 @@ class BuildRequest:
     card: str
     last_msg: object
     policy: object = None
+    # The file that holds `card`, for a prompt too long for one argv element.
+    prompt_file: object = None
 
 
 def _access_context(request):
@@ -544,6 +546,11 @@ def access_policy(request):
     return _policy_access(context)
 
 
+def prompt_needs_file(executor, prompt):
+    """Whether this prompt is too long for the one argv element `executor` takes it in."""
+    return executor in ARGV_PROMPT_EXECUTORS and len(prompt.encode("utf-8")) >= MAX_ARG_BYTES
+
+
 def build_argv(request):
     executor, model, role, cwd = request.executor, request.model, request.role, request.cwd
     card, last_msg = request.card, request.last_msg
@@ -553,12 +560,14 @@ def build_argv(request):
         # global "--standalone Run with a private server instead of the
         # background service". The policy needs its own server so the
         # OPENCODE_CONFIG_CONTENT permission rules are read; a background
-        # service started earlier would ignore them. The message stays an argv
-        # element: the CLI has no stdin prompt, only "--file File to attach to
-        # the message". The runner never passes an auto-approve flag.
+        # service started earlier would ignore them. The message is an argv
+        # element; a prompt above the argv limit goes by "--file File to attach
+        # to the message". The runner never passes an auto-approve flag.
+        message = ([PROMPT_FILE_MESSAGE, "--file", str(request.prompt_file)]
+                   if request.prompt_file else [card])
         return guard_argv(
             [find("opencode"), "run", "--standalone", "--archived", "-m",
-             model_with_variant(model, role), card],
+             model_with_variant(model, role), *message],
             executor)
     if executor == "claude":
         # The shape proven for headless Claude reviews:
