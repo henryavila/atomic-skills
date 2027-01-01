@@ -334,7 +334,7 @@ describe('delegate.py route orchestrator', () => {
       '--worktree', tree, '--card', card, '--review-card', reviewCard, ...extra];
     function open() {
       config({ review_routes: { anthropic: ['codex-review'] } });
-      ws(['init', 'WS', '--goal', 'g', '--done-when', 'd', '--home', repoDir, '--integration-ref', 'main']);
+      ws(['init', 'WS', '--goal', 'g', '--done-when', 'd', '--plan-review', 'off', '--home', repoDir, '--integration-ref', 'main']);
       ok(addArgs());
       ws(['batch', 'open', '1', '--state', 'STATE.md', '--weekly-pct', '1', '--item', 'C1']);
       const said = JSON.parse(ws(['say', '--text', 'yes', '--json']).stdout);
@@ -343,7 +343,7 @@ describe('delegate.py route orchestrator', () => {
     const pipeline = (env) => run(['pipeline', '--workstream', 'WS', '--item', 'C1'], env);
 
     it('takes its review route from the config, or says which key is missing', () => {
-      ws(['init', 'WS', '--goal', 'g', '--done-when', 'd', '--home', repoDir, '--integration-ref', 'main']);
+      ws(['init', 'WS', '--goal', 'g', '--done-when', 'd', '--plan-review', 'off', '--home', repoDir, '--integration-ref', 'main']);
       const missing = run(addArgs());
       assert.equal(missing.status, 2);
       assert.match(missing.stderr, /set review_routes\.anthropic/);

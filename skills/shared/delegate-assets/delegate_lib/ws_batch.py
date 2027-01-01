@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 
 from delegate_lib.core import now
 from delegate_lib.ws_pr import pull_request_fact
+from delegate_lib.ws_quality import add_package_facts, debt_line, leva_summary, package_reasons
 from delegate_lib.ws_state import (
     ACTIVE_RUN_STATES, CLOSED_CARD_STATES, CLOSED_STATES, committed_state, event_data,
     has_item_event, last_run, run_state,
@@ -45,6 +46,9 @@ def _opened(data, at):
         "adopted": [str(value) for value in data.get("items") or []],
         "points": [_point(data.get("start") or {}, "start", at)],
         "closed": None,
+        # The project's quality gate in force at the open, and its runs since.
+        "quality": data.get("quality"),
+        "gates": [],
     }
 
 
@@ -59,6 +63,8 @@ def batches(events) -> List[Dict[str, Any]]:
             found[batch_id] = _opened(data, event.get("at"))
         elif kind == "batch_usage" and batch_id in found:
             found[batch_id]["points"].append(_point(data, "usage", event.get("at")))
+        elif kind == "batch_gate" and batch_id in found:
+            found[batch_id]["gates"].append(data)
         elif kind == "batch_closed" and batch_id in found:
             found[batch_id]["closed"] = data
             found[batch_id]["points"].append(_point(data.get("end") or {}, "end", event.get("at")))
@@ -163,6 +169,7 @@ def batch_check(batch, loaded, pr_fact=None, background=None, unreadable=None):
     pr_reason = _pr_reason(batch, pr_fact)
     if pr_reason:
         reasons.append(pr_reason)
+    reasons.extend(package_reasons(batch, pr_fact))
     return {
         "items": list(facts),
         "with_verdict": len(facts) - len(pending),
@@ -209,6 +216,8 @@ def summary(batch, check):
         "over_budget": over_budget(batch),
     }
     value.update(check)
+    if batch["quality"]:
+        value["quality"] = leva_summary(batch, check["package_pr"])
     if batch["closed"] is not None:
         value["carried"] = batch["closed"].get("carried") or []
         value["carried_messages"] = batch["closed"].get("carried_messages") or []
@@ -228,6 +237,8 @@ def summary_lines(value):
     lines = ["batch %s (%s): %d/%d items with verdict; living state: %s" % (
         value["id"], state, value["with_verdict"], len(value["items"]),
         value["state_file"] or "-")]
+    if value.get("quality"):
+        lines.append(debt_line(value["quality"]))
     if value["over_budget"]:
         lines.append(budget_line(value))
     if value["open"]:
@@ -264,6 +275,8 @@ def refresh_pr_fact(slug, ws_id, home, batch):
     if batch["closed"] is not None:
         return cached_pr_fact(slug, ws_id, batch)
     fact = pull_request_fact(home, branch)
+    if batch["quality"]:
+        fact = add_package_facts(fact, home, branch)
     path = _cache_path(slug, ws_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     record = {"batch": batch["id"], "branch": branch, "fact": fact, "at": now().isoformat()}

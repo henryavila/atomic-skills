@@ -100,7 +100,7 @@ describe('delegate.py workstream limits: files, max_parallel and the bound sessi
   }
 
   function init(id = 'WS', extra = []) {
-    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass',
+    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass', '--plan-review', 'off',
       '--home', repoDir, '--integration-ref', 'main', ...extra]);
   }
 

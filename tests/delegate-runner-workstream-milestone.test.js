@@ -87,7 +87,7 @@ describe('delegate.py workstream card linked to a milestone map card', () => {
   }
 
   function init(cwd = repoDir, id = 'WS') {
-    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass',
+    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass', '--plan-review', 'off',
       '--home', cwd, '--integration-ref', 'main'], {}, cwd);
   }
 

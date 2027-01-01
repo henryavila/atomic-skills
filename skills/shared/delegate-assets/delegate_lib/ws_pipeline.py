@@ -17,6 +17,7 @@ from delegate_lib.ws_items import ITEM_ID_RE, flag_name
 from delegate_lib.ws_limits import (
     card_blockers, max_parallel, refuse_outside_workstream, running_cards,
 )
+from delegate_lib.ws_next import policy
 from delegate_lib.ws_render import render_next_text
 from delegate_lib.ws_resolve import open_candidates, require_slug, resolve_workstream
 from delegate_lib.ws_state import (
@@ -88,6 +89,14 @@ def _parallel_refusal(item, definition, items, states):
         return None
     return 'card "%s" is blocked: %d running card(s), max_parallel is %d' % (
         item["id"], running, maximum)
+
+
+def _plan_refusal(item, state):
+    """Why the card waits for a review of the plan, or None."""
+    if state.get("plan_review") != "waiting":
+        return None
+    return ('card "%s" has no reviewed plan, or changed after its review: run `workstream plan`, '
+            "its review and `workstream plan --reviewed <id>` first" % item["id"])
 
 
 def _open_next_text(slug):
@@ -178,6 +187,8 @@ def prepare_workstream_pipeline(a):
         reason = _collision_refusal(item, items, states)
     if reason is None:
         reason = _parallel_refusal(item, definition, items, states)
+    if reason is None:
+        reason = _plan_refusal(item, info)
     if reason:
         _refuse(reason, next_text)
     approval = latest_approval(events)
@@ -192,6 +203,7 @@ def prepare_workstream_pipeline(a):
     _expect_card(a.card, a.review_card)
     _ensure_worktree(home, item, definition.get("integration_ref"))
     a.integration_ref = definition.get("integration_ref")
+    a.gate_setup = policy(definition).get("gate_setup")
     a.ws_context = {"slug": slug, "ws_id": ws_id, "home": str(home), "item": item["id"]}
 
 

@@ -175,7 +175,7 @@ describe('delegate.py workstream pull request facts, next and advance', () => {
       git(repoDir, 'worktree', 'add', '-q', '-b', `ws-branch/${id}`, home);
     }
     homes.set(id, home);
-    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass',
+    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass', '--plan-review', 'off',
       '--home', home, '--integration-ref', 'main', ...extra]);
   }
 

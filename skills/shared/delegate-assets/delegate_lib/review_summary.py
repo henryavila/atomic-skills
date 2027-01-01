@@ -190,7 +190,7 @@ def fix_needed_line(task_id, project):
 def conclude(outcome, first, fix):
     """What a pipeline leaves for the operator: its outcome after the fix round,
     the final state (clean, reviewed_without_execution, delivered_with_findings,
-    gate_failed, review_pending, not_reviewed or not_delivered), the counts
+    gate_failed, gate_failed_on_base, review_pending, not_reviewed or not_delivered), the counts
     every later step reads, the majors still open, the mediums and minors left
     and the findings still open as the record carries them."""
     counts = dict.fromkeys(COUNTED, 0)
@@ -237,7 +237,7 @@ def conclude(outcome, first, fix):
         if final == "clean" and any(not review.get("ran") for review in reviews):
             final = "reviewed_without_execution"
     else:
-        final = {"gate_failed": "gate_failed", "review_pending": "review_pending",
+        final = {"gate_failed": "gate_failed", "gate_failed_on_base": "gate_failed_on_base", "review_pending": "review_pending",
                  "no_reviewer": "not_reviewed", "fix_needed": "fix_needed"}.get(outcome, "not_delivered")
     deviation = None
     if open_majors:
@@ -287,6 +287,9 @@ def final_lines(c, fix, error=""):
                 else "reviewed without execution: the reviewer ran no command, so finding nothing is not evidence")
     elif final == "gate_failed":
         text = "gate failed after the fix round" if fix and fix.get("state") == "gate_failed" else "gate failed"
+    elif final == "gate_failed_on_base":
+        text = ("gate failed on the base too, in the same tests: the card did not break it; repair the base, "
+                "then run the card again")
     elif final == "review_pending":
         text = "review pending: no reviewer had quota or a free slot"
     elif final == "fix_needed":

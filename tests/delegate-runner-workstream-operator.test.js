@@ -88,7 +88,7 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
   }
 
   function initWs(id, home, extra = []) {
-    return ok(['init', id, '--goal', `goal ${id}`, '--done-when', `done ${id}`,
+    return ok(['init', id, '--goal', `goal ${id}`, '--done-when', `done ${id}`, '--plan-review', 'off',
       '--home', home, '--integration-ref', 'main', ...extra], {}, home);
   }
 
@@ -131,7 +131,7 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
     // Detached HEAD refusal before writing registry.
     const wtDetached = join(root, 'wt-detached');
     git(repoDir, 'worktree', 'add', '--detach', '-q', wtDetached);
-    const detachedRes = ws(['init', 'WS-DET', '--goal', 'g', '--done-when', 'd',
+    const detachedRes = ws(['init', 'WS-DET', '--goal', 'g', '--done-when', 'd', '--plan-review', 'off',
       '--home', wtDetached], {}, wtDetached);
     assert.equal(detachedRes.status, 2, detachedRes.stderr);
     assert.equal(existsSync(registryFile('WS-DET')), false);
@@ -141,26 +141,26 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
     const unbornRepo = join(root, 'unborn');
     mkdirSync(unbornRepo, { recursive: true });
     git(unbornRepo, 'init', '-q', '-b', 'main');
-    const unbornRes = ws(['init', 'WS-UNBORN', '--goal', 'g', '--done-when', 'd',
+    const unbornRes = ws(['init', 'WS-UNBORN', '--goal', 'g', '--done-when', 'd', '--plan-review', 'off',
       '--home', unbornRepo], {}, unbornRepo);
     assert.equal(unbornRes.status, 2, unbornRes.stderr);
 
     // Duplicate resolved home refused (even via relative path).
-    const dupHome = ws(['init', 'WS-DUP-HOME', '--goal', 'g', '--done-when', 'd',
+    const dupHome = ws(['init', 'WS-DUP-HOME', '--goal', 'g', '--done-when', 'd', '--plan-review', 'off',
       '--home', '.'], {}, wt1);
     assert.equal(dupHome.status, 2, dupHome.stderr);
     assert.equal(existsSync(registryFile('WS-DUP-HOME')), false);
 
     // Closed workstream still blocks duplicate home and duplicate branch.
     ok(['close', '--workstream', 'WS1'], {}, repoDir);
-    const dupClosedHome = ws(['init', 'WS-DUP-CLOSED', '--goal', 'g', '--done-when', 'd',
+    const dupClosedHome = ws(['init', 'WS-DUP-CLOSED', '--goal', 'g', '--done-when', 'd', '--plan-review', 'off',
       '--home', wt1], {}, wt1);
     assert.equal(dupClosedHome.status, 2, dupClosedHome.stderr);
 
     git(repoDir, 'worktree', 'remove', wt1);
     const wtReusedBranch = join(root, 'wt-reused');
     git(repoDir, 'worktree', 'add', '-q', wtReusedBranch, 'feat/one');
-    const dupBranch = ws(['init', 'WS-DUP-BRANCH', '--goal', 'g', '--done-when', 'd',
+    const dupBranch = ws(['init', 'WS-DUP-BRANCH', '--goal', 'g', '--done-when', 'd', '--plan-review', 'off',
       '--home', wtReusedBranch], {}, wtReusedBranch);
     assert.equal(dupBranch.status, 2, dupBranch.stderr);
     assert.equal(existsSync(registryFile('WS-DUP-BRANCH')), false);
@@ -172,7 +172,7 @@ describe('delegate.py workstream fixed binding, list and inbox', () => {
       home: wtLegacy,
       created: '2026-01-01T00:00:00+00:00',
     }));
-    const dupLegacy = ws(['init', 'WS-DUP-LEG', '--goal', 'g', '--done-when', 'd',
+    const dupLegacy = ws(['init', 'WS-DUP-LEG', '--goal', 'g', '--done-when', 'd', '--plan-review', 'off',
       '--home', wtLegacy], {}, wtLegacy);
     assert.equal(dupLegacy.status, 2, dupLegacy.stderr);
 

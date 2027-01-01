@@ -19,6 +19,9 @@ import {
   runDelegate,
 } from './helpers/delegate-runner-kit.js';
 
+// What init records of the plan review and of the project's quality gate.
+const CHECKS = { plan_review: 'off', quality_gate: { state: 'absent', command: null } };
+
 describe('delegate.py workstream store', () => {
   let root;
   let atomicHome;
@@ -93,7 +96,7 @@ describe('delegate.py workstream store', () => {
   }
 
   function initArgs() {
-    return ['init', 'WS1', '--goal', 'ship it', '--done-when', 'tests pass',
+    return ['init', 'WS1', '--goal', 'ship it', '--done-when', 'tests pass', '--plan-review', 'off',
       '--home', repoDir];
   }
 
@@ -123,7 +126,7 @@ describe('delegate.py workstream store', () => {
       goal: 'ship it',
       done_when: 'tests pass',
       integration_ref: 'origin/trunk',
-      policy: { max_parallel: 3, push: 'manual', store_messages: false, agent_does: [] },
+      policy: { max_parallel: 3, push: 'manual', store_messages: false, agent_does: [], ...CHECKS },
     });
 
     const touched = git(repoDir, 'show', '--name-only', '--format=', 'HEAD')
@@ -142,7 +145,7 @@ describe('delegate.py workstream store', () => {
     assert.equal(status.goal, 'ship it');
     assert.equal(status.done_when, 'tests pass');
     assert.equal(status.integration_ref, 'origin/trunk');
-    assert.deepEqual(status.policy, { max_parallel: 3, push: 'manual', store_messages: false, agent_does: [] });
+    assert.deepEqual(status.policy, { max_parallel: 3, push: 'manual', store_messages: false, agent_does: [], ...CHECKS });
     assert.equal(status.home, repoDir);
     assert.deepEqual(status.items, []);
     assert.deepEqual(status.skipped_events, []);
@@ -156,30 +159,30 @@ describe('delegate.py workstream store', () => {
     assert.equal(duplicate.status, 2);
     assert.equal(duplicate.stderr.trim().split('\n').length, 1);
 
-    const badId = ws(['init', 'bad/id', '--goal', 'g', '--done-when', 'd', '--home', repoDir]);
+    const badId = ws(['init', 'bad/id', '--goal', 'g', '--done-when', 'd', '--plan-review', 'off', '--home', repoDir]);
     assert.equal(badId.status, 2);
     assert.equal(badId.stderr.trim().split('\n').length, 1);
 
-    const badParallel = ws(['init', 'WS2', '--goal', 'g', '--done-when', 'd',
+    const badParallel = ws(['init', 'WS2', '--goal', 'g', '--done-when', 'd', '--plan-review', 'off',
       '--home', repoDir, '--max-parallel', '0']);
     assert.equal(badParallel.status, 2);
     assert.equal(badParallel.stderr.trim().split('\n').length, 1);
 
     const wtRel = join(root, 'wt-rel');
     git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/rel', wtRel);
-    const relative = ws(['init', 'WSR', '--goal', 'g', '--done-when', 'd', '--home', '.'],
+    const relative = ws(['init', 'WSR', '--goal', 'g', '--done-when', 'd', '--plan-review', 'off', '--home', '.'],
       {}, wtRel);
     assert.equal(relative.status, 0, relative.stderr);
 
     const otherRepo = join(root, 'other-repo');
     mkdirSync(otherRepo, { recursive: true });
     initGitRepo(otherRepo);
-    const otherRepoRes = ws(['init', 'WSX', '--goal', 'g', '--done-when', 'd',
+    const otherRepoRes = ws(['init', 'WSX', '--goal', 'g', '--done-when', 'd', '--plan-review', 'off',
       '--home', otherRepo]);
     assert.equal(otherRepoRes.status, 2);
     assert.equal(otherRepoRes.stderr.trim().split('\n').length, 1);
 
-    const missingHome = ws(['init', 'WSY', '--goal', 'g', '--done-when', 'd',
+    const missingHome = ws(['init', 'WSY', '--goal', 'g', '--done-when', 'd', '--plan-review', 'off',
       '--home', join(root, 'missing')]);
     assert.equal(missingHome.status, 2);
     assert.equal(missingHome.stderr.trim().split('\n').length, 1);
@@ -407,9 +410,9 @@ describe('delegate.py workstream store', () => {
     const wt2 = join(root, 'wt2');
     git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/ws1', wt1);
     git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/ws2', wt2);
-    assert.equal(ws(['init', 'WS1', '--goal', 'ship it', '--done-when', 'tests pass',
+    assert.equal(ws(['init', 'WS1', '--goal', 'ship it', '--done-when', 'tests pass', '--plan-review', 'off',
       '--home', wt1]).status, 0);
-    assert.equal(ws(['init', 'WS2', '--goal', 'g2', '--done-when', 'd2',
+    assert.equal(ws(['init', 'WS2', '--goal', 'g2', '--done-when', 'd2', '--plan-review', 'off',
       '--home', wt2]).status, 0);
 
     const ambiguous = ws(['add', 'inbox', '--id', 'A1', '--title', 't', '--text', 'x']);

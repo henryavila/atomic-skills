@@ -162,7 +162,7 @@ describe('delegate.py workstream batch (leva)', () => {
   }
 
   function init(id, home = repoDir) {
-    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass',
+    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass', '--plan-review', 'off',
       '--home', home, '--integration-ref', 'main']);
   }
 

@@ -21,6 +21,7 @@ from delegate_lib.failures import (
 from delegate_lib.fix_round import (
     StepRequest, runner_commit,
 )
+from delegate_lib.gate_base import judge_on_base
 from delegate_lib.gate_host import (
     DEFAULT_GATE_RETRIES, GateSpec, gate_record_fields, run_host_gate,
 )
@@ -155,6 +156,8 @@ class PipelineState:
     # The folder the reviewers read: the worktree, or a copy of its commit.
     review_cwd: object = None
     review_card: object = None
+    # What the base said about a gate that failed (gate_base.judge_on_base).
+    gate_base: object = None
     # The commit the gate and the review judged.
     gated_head: object = None
     # The fix the orchestrator still has to make, when its review found a major.
@@ -511,6 +514,10 @@ def run_pipeline_gate(st):
     st.error = moved or st.error
     if st.gate_exit != 0 or moved:
         st.outcome = "gate_failed"
+    if st.outcome == "gate_failed" and not moved and not st.gate_timed_out:
+        st.gate_base = judge_on_base(st)
+        if st.gate_base["result"] == "same_failures":
+            st.outcome = "gate_failed_on_base"
 
 
 def gate_retries(a):
