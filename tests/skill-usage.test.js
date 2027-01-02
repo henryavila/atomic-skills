@@ -61,7 +61,7 @@ describe('skill usage log', () => {
       assert.match(file.content, new RegExp(`skill-usage\\.js.{1,6}start ${name} `), file.path);
     }
     for (const file of files.filter((entry) => entry.source.startsWith('_assets/'))) {
-      assert.doesNotMatch(file.content, /skill-usage\.js/, file.path);
+      assert.doesNotMatch(file.content, /^> Local usage log/m, file.path);
     }
   });
 });
