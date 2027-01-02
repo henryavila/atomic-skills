@@ -2,16 +2,23 @@
 import json
 
 from delegate_lib.availability import (
-    availability, config_lines, configured_review_routes, cmd_route, load_route_config,
+    availability, cheap_reviewer, chosen_family, cmd_route, config_lines, configured_review_routes,
+    load_route_config,
     print_cooling,
 )
+from delegate_lib.config import MODELS
 
 
 def _print_review_route(a):
     cfg = load_route_config(a.cwd)
     avail = availability()
-    routes = configured_review_routes(cfg, avail, a.review_class, None,
+    cheap = cheap_reviewer(chosen_family(a.orchestrator_family, cfg),
+                           "high" if a.review_class == "fidelity" else a.risk)
+    routes = configured_review_routes(cfg, avail, a.review_class, cheap,
                                       [a.author_family] if a.author_family else [])
+    # The cheap reviewer is of the orchestrator's family: never for that family's work.
+    routes = {family: [name for name in route if MODELS[name][2] != family]
+              for family, route in routes.items()}
     if a.author_family:
         routes = {a.author_family: routes[a.author_family]}
     if a.json:

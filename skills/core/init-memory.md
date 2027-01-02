@@ -96,7 +96,7 @@ ensures safety and removal comes at the end.
   files grouped by affinity. Descriptive names matching the domain.
   Only mandatory file: `MEMORY.md` as the index.
 
-Add index entries, and check the size, only with this script (call it `$INDEX`):
+Add index entries, and check the size, only with this script:
 ```bash
 node "$(cat "$HOME/.atomic-skills/package-root" 2>/dev/null || echo .)/scripts/memory-index.js" check {{memory_path}}MEMORY.md
 ```
@@ -139,7 +139,7 @@ Run `{{GREP_TOOL}} -r` on the old memory paths throughout the entire project.
 Verify by running each command (not just "verify"):
 
 - Run `ls {{memory_path}}` — should show the migrated files
-- Run `$INDEX check {{memory_path}}MEMORY.md` — exit 0
+- Run the script above with `check` — exit 0
 - Verify the Claude Code connection:
   - If autoMemoryDirectory: `{{GREP_TOOL}} autoMemoryDirectory .claude/settings*.json ~/.claude/settings.json`
   - If redirect: `cat "$AUTO_MEMORY_DIR/MEMORY.md" 2>/dev/null | head -5`

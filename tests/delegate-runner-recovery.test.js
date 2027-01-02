@@ -115,6 +115,15 @@ print(json.dumps(parse_review("F01 | open | wrong\\nFINDINGS 1")["complete"]))`)
     assert.ok(json.review_routes.deepseek.length > 0);
   });
 
+  it('route --role review --review-class mechanical agrees with the executor route, and never offers an author its own family', () => {
+    const ask = (role) => JSON.parse(runDelegate(['route', '--role', role, '--review-class', 'mechanical', '--json', '--cwd', repoDir], baseEnv).stdout).review_routes;
+    assert.deepEqual(ask('review').deepseek, ask('implement').deepseek);
+    assert.match(ask('review').deepseek[0], /^claude-/);
+    const own = JSON.parse(runDelegate(['route', '--role', 'review', '--author-family', 'anthropic',
+      '--review-class', 'mechanical', '--json', '--cwd', repoDir], baseEnv).stdout).review_routes.anthropic;
+    assert.ok(own.every((name) => !name.startsWith('claude-')), own.join());
+  });
+
   describe('a second correction of the same card', () => {
     const done = { kind: 'pipeline', id: 'CARD-1-FIX', project: 'repo', outcome: 'reviewed', base: 'a', head: 'b' };
 
