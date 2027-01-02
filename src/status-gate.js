@@ -15,12 +15,14 @@ const TEXT = {
     found: (path) => `${path} ainda tem o bloco "status-gate" de uma skill removida; ele manda o agente ler arquivos que não existem mais.`,
     how: 'Para remover só esse bloco: npx @henryavila/atomic-skills install --remove-status-gate',
     unpaired: (path) => `${path}: os marcadores do bloco não formam um par; remova à mão.`,
+    ask: 'Remover esse bloco agora?',
     removed: (path) => `${path}: bloco "status-gate" removido.`,
   },
   en: {
     found: (path) => `${path} still has the "status-gate" block of a removed skill; it tells the agent to read files that no longer exist.`,
     how: 'To remove only that block: npx @henryavila/atomic-skills install --remove-status-gate',
     unpaired: (path) => `${path}: the markers of the block do not pair; remove it by hand.`,
+    ask: 'Remove that block now?',
     removed: (path) => `${path}: "status-gate" block removed.`,
   },
 };
@@ -53,23 +55,24 @@ function cut({ text, from, to }) {
 
 /**
  * Tell the operator about each leftover block and remove it only with a yes:
- * the `--remove-status-gate` flag, or the answer of `confirm`.
+ * the `--remove-status-gate` flag, or the answer to `prompt` (a cancelled one is a no).
  *
  * @param {object} options
  * @param {string} options.root
  * @param {string} options.lang
  * @param {boolean} [options.remove]
- * @param {() => Promise<boolean>} [options.confirm]
+ * @param {(question: { message: string, initialValue: boolean }) => Promise<boolean | symbol>} [options.prompt]
  * @param {(line: string) => void} [options.log]
  */
-export async function reviewStatusGates({ root, lang, remove = false, confirm, log = console.log }) {
+export async function reviewStatusGates({ root, lang, remove = false, prompt, log = console.log }) {
   const gates = findStatusGates(root);
   if (gates.length === 0) return;
   const text = lang === 'pt' ? TEXT.pt : TEXT.en;
   for (const gate of gates) log(`  ${gate.paired ? text.found(gate.path) : text.unpaired(gate.path)}`);
   const removable = gates.filter((gate) => gate.paired);
   if (removable.length === 0) return;
-  if (!remove && !(confirm && await confirm())) {
+  const agreed = remove || (prompt && await prompt({ message: text.ask, initialValue: false })) === true;
+  if (!agreed) {
     log(`  ${text.how}`);
     return;
   }

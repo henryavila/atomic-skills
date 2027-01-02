@@ -30,9 +30,13 @@ describe('leftover status-gate block', () => {
 
   it('removes only the block after a yes, and keeps it after a no', async () => {
     writeFileSync(file(), `# Project\r\n\r\n${BLOCK}\r\nRule.\r\n`);
-    await review({ confirm: async () => false });
-    assert.match(readFileSync(file(), 'utf8'), /status-gate/);
-    await review({ confirm: async () => true });
+    for (const answer of [false, Symbol('cancel')]) {
+      await review({ prompt: async () => answer });
+      assert.match(readFileSync(file(), 'utf8'), /status-gate/);
+    }
+    const asked = [];
+    await review({ prompt: async (question) => { asked.push(question); return true; } });
+    assert.deepEqual(asked, [{ message: 'Remove that block now?', initialValue: false }]);
     assert.equal(readFileSync(file(), 'utf8'), '# Project\r\n\r\nRule.\r\n');
   });
 

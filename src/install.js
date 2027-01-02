@@ -486,10 +486,9 @@ function executeInstall(context, language, ides, globalInstructions) {
  * Notice the leftover block of the removed `project` skill in the current repo.
  * `--yes` accepts the install defaults; it is not a yes to edit the project's own files.
  */
-async function reviewProjectStatusGates(context, lang, confirm) {
-  const { projectTarget, options } = context;
+async function reviewProjectStatusGates({ projectTarget, options }, lang, prompt) {
   if (!projectTarget.ok) return;
-  await reviewStatusGates({ root: projectTarget.path, lang, remove: options.removeStatusGate === true, confirm });
+  await reviewStatusGates({ root: projectTarget.path, lang, remove: options.removeStatusGate === true, prompt });
 }
 
 /** Non-interactive (`--yes`) install: clean legacy orphans, install, report. */
@@ -632,12 +631,7 @@ async function runInteractiveInstall(context) {
   if (global.cancelled) return;
   const result = executeInstall(context, config.lang, config.ides, global.value);
   showPostInstall(result, config.ides, config.lang, context.isFirstInstall, context.scope);
-  await reviewProjectStatusGates(context, config.lang, async () => {
-    const answer = await p.confirm({
-      message: config.lang === 'pt' ? 'Remover esse bloco agora?' : 'Remove that block now?', initialValue: false,
-    });
-    return answer === true;
-  });
+  await reviewProjectStatusGates(context, config.lang, p.confirm);
   await ensureClaudeSandboxDeps({
     lang: config.lang,
     confirm: async (state) => {
