@@ -20,9 +20,8 @@ executes them.
 
 ## MEMORY.md Limits
 
-- Only the first **200 lines** (or 25KB) are loaded at startup
+- Only the first **200 lines** or **25000 bytes** load at startup; the rest is **silently cut**
 - Topic files are read on demand
-- Content beyond line 200 is **silently truncated**
 
 ## Process
 
@@ -97,8 +96,12 @@ ensures safety and removal comes at the end.
   files grouped by affinity. Descriptive names matching the domain.
   Only mandatory file: `MEMORY.md` as the index.
 
-Verify that `MEMORY.md` has **less than 200 lines**. If over, move detailed
-content to topic files and keep only links in the index.
+Add index entries, and check the size, only with this script (call it `$INDEX`):
+```bash
+node "$(cat "$HOME/.atomic-skills/package-root" 2>/dev/null || echo .)/scripts/memory-index.js" check {{memory_path}}MEMORY.md
+```
+`set <MEMORY.md> '- [Title](file.md) — text'` writes one entry. Exit 3 means over
+the limit, and names the lines whose detail belongs in topic files.
 
 ### 5. Connect to Claude Code
 
@@ -136,7 +139,7 @@ Run `{{GREP_TOOL}} -r` on the old memory paths throughout the entire project.
 Verify by running each command (not just "verify"):
 
 - Run `ls {{memory_path}}` — should show the migrated files
-- Run `wc -l {{memory_path}}MEMORY.md` — should be < 200 lines
+- Run `$INDEX check {{memory_path}}MEMORY.md` — exit 0
 - Verify the Claude Code connection:
   - If autoMemoryDirectory: `{{GREP_TOOL}} autoMemoryDirectory .claude/settings*.json ~/.claude/settings.json`
   - If redirect: `cat "$AUTO_MEMORY_DIR/MEMORY.md" 2>/dev/null | head -5`
@@ -153,7 +156,7 @@ For each directory to remove, list the full path and ask for confirmation:
 
 Present report:
 - Files migrated: [count] from [origin(s)]
-- MEMORY.md: [lines] (limit: 200)
+- MEMORY.md: [lines and bytes, from `check`]
 - Claude Code connection: [autoMemoryDirectory / redirect / not configured]
 - Project instructions: [created/updated/not needed]
 - References updated: [which files]
@@ -181,4 +184,4 @@ If you thought any of the above: STOP. Run the verification you were skipping.
 | "Relative path works in autoMemoryDirectory" | Absolute path only. Run `realpath` to obtain it |
 | "I'll create settings.local.json without checking if it exists" | If it exists, add the key. If not, create. Always check |
 | "The redirect is good enough" | Redirect breaks when new files are created. autoMemoryDirectory is definitive |
-| "200 lines is plenty, I won't reach that" | Active projects reach it fast. Check and prevent now |
+| "The index is short, I won't reach the limit" | Long lines pass 25000 bytes first. Run `check` |

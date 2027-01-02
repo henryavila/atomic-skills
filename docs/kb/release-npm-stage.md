@@ -81,7 +81,20 @@ re-staging it.
 4. **stage approve** the staged version with **2FA on the npm UI** (browser).
    Do not treat CLI `npm stage approve` as the handoff the agent should run
    for the human.
-5. Confirm the version is live (`npm view @henryavila/atomic-skills version`).
+5. Merge the release branch into the default branch, then confirm everything
+   with `release.js --root "$PWD" --status`: GitHub Release, default branch,
+   lockfile, Action and npm, including the commit npm published. Exit 0 means
+   the release is finished.
+
+### A build still waiting in the stage
+
+npm does not list staged packages without a maintainer login, so `--ship` infers
+them: a run of `publish.yml` that succeeded for a version newer than npm's latest
+and missing from the registry. It refuses until the version is published, or
+until the operator rejected it in the Versions tab and the command gets
+`--stage-rejected <version>`. Re-cutting a version while its old build waits
+makes the new stage fail with E409, and approving the old one publishes the old
+commit.
 
 ## Trusted Publisher setup (one-time)
 

@@ -3,7 +3,7 @@ staging rides the Release via a Trusted Publisher Action — never invent the bu
 and never `npm publish` from the agent.
 
 If {{ARG_VAR}} was provided, treat it as a subcommand hint (`plan` | `apply` |
-`ship` | `adopt`). If omitted, start with **plan**.
+`ship` | `status` | `adopt`). If omitted, start with **plan**.
 
 ## Iron Law
 
@@ -86,8 +86,9 @@ Run the repo's test/typecheck suite. Fix failures before apply.
 node "$(cat "$HOME/.atomic-skills/package-root" 2>/dev/null || echo .)/scripts/release/release.js" --root "$PWD" --apply
 ```
 
-Rewrites `package.json` version and, when `CHANGELOG.md` with `## [Unreleased]`
-is present, moves Unreleased into `## [next] - date`. Commit the bump
+Rewrites the version in `package.json` and in `package-lock.json`, and, when
+`CHANGELOG.md` with `## [Unreleased]` is present, moves Unreleased into
+`## [next] - date`. Refuses an empty Unreleased: write what changed first. Commit the bump
 (`chore: release X.Y.Z`) on a **non-default** branch per
 `skills/shared/release-assets/default-branch.md` / `save-and-push` PR-only rules.
 
@@ -110,6 +111,18 @@ default branch cannot be resolved (`default-branch.md`; the name may contain
 `/`), npm is in scope without a stage-only Action, or `--no-npm` / no package
 still has a workflow that runs `stage publish` or `npm publish`.
 
+It also refuses, and the message says what to do:
+
+- **A build may be pending in the npm stage** (or the publish workflow is still
+  running). A pending build keeps its version number, and approving it publishes
+  the old commit. Give the operator the version, its commit and the Versions
+  tab, and wait. Only after they say they **rejected** it, add
+  `--stage-rejected <version>`; never add it on your own.
+- **`package-lock.json` is on another version.**
+- **The notes are empty, copied from another version, left in Unreleased, or
+  older than a later `feat`/`fix`/`perf` commit.** `--notes-reviewed` is for
+  when you read those commits and none of them changes anything for users.
+
 ### 5. After GitHub Release (npm in scope)
 
 The adopted `.github/workflows/publish.yml` (stage template) runs
@@ -121,7 +134,21 @@ handoff:
 https://www.npmjs.com/package/<name>?activeTab=versions
 ```
 
-### 6. Adopt / init templates (when needed)
+### 6. Finish
+
+A release is not done at `--ship`. Open the pull request of the release branch
+(merging it follows the repository's rules), so the version reaches the default
+branch. Then run:
+
+```sh
+node "$(cat "$HOME/.atomic-skills/package-root" 2>/dev/null || echo .)/scripts/release/release.js" --root "$PWD" --status
+```
+
+It reads the GitHub Release, the default branch, the lockfile, the Action and
+npm (version and commit). Exit 3 means something is `MISSING`: fix it, or tell
+the operator what waits for them. Say "released" only with exit 0.
+
+### 7. Adopt / init templates (when needed)
 
 If npm is in scope and the stage Action is missing or wrong, follow
 `skills/shared/release-assets/adopt.md`:
@@ -140,6 +167,7 @@ Installer / `reconcileFileSet` must **not** write consumer `.github` workflows.
 - Reusing a version tag that points at a different commit
 - Direct `npm publish` as the happy path
 - `--no-npm` while `publish.yml` still stages or publishes
+- `--ship` with a build pending in the npm stage, or with empty or old notes
 - Weakening `save-and-push` PR-only on the default branch
 
 ## Red Flags
@@ -149,6 +177,8 @@ Installer / `reconcileFileSet` must **not** write consumer `.github` workflows.
 - "I'll npm publish from the laptop to save time"
 - "kind is none but the user wants a release anyway — invent 0.0.1"
 - "Skip adopt check/diff; just copy the workflow"
+- "The GitHub Release exists, so the release is done"
+- "The stage is probably empty, I'll pass --stage-rejected"
 
 If you thought any of the above: STOP. Run the chooser or adopt flow you were skipping.
 
@@ -158,4 +188,5 @@ Report:
 - Plan: kind, next, reasons
 - Apply: whether package.json / CHANGELOG were rewritten
 - Ship: tag + release URL (or refusal reason)
+- Status: the `--status` output, with every `MISSING` line
 - npm: stage Action status + Versions tab URL for human 2FA (or GH-only / adopt offer)

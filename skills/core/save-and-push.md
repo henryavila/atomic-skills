@@ -43,7 +43,15 @@ discarded attempts, corrected typos).
 
 If `{{memory_path}}` does not exist, run `as-init-memory` first.
 Update existing files instead of creating duplicates.
-Keep `MEMORY.md` as an up-to-date index.
+
+Write the index only through the script, after the topic file exists. It changes
+your entries and no other line, even when another session writes at the same time:
+```bash
+node "$(cat "$HOME/.atomic-skills/package-root" 2>/dev/null || echo .)/scripts/memory-index.js" set {{memory_path}}MEMORY.md '- [Title](file.md) — one short line'
+```
+`remove <MEMORY.md> <file.md>` takes an entry out. Exit 3: the index would pass
+what Claude Code loads (200 lines or 25000 bytes). Move the detail of the lines
+it names to their topic files, shorten them with `set`, then try again.
 
 ### 2. Save work in progress
 
@@ -126,6 +134,7 @@ Report:
 
 ## Red Flags
 
+- "I'll rewrite MEMORY.md by hand, it's one line"
 - "I'll push without checking, I already know it's fine"
 - "It's just a small file, no need for git status"
 - "I'll include the .env because the user didn't mention secrets"

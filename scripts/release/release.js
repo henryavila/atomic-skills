@@ -7,6 +7,7 @@
  *   node scripts/release/release.js --apply      bump package.json + CHANGELOG.md (when present)
  *   node scripts/release/release.js --notes      print GH notes for package.json version
  *   node scripts/release/release.js --ship       tag + push + GitHub Release (tree must be clean)
+ *   node scripts/release/release.js --status     is the release finished? (exit 3 when not)
  *   node scripts/release/release.js --ship --no-npm
  *     GH-only opt-out when package is public but stage Action is intentionally unused
  *
@@ -38,12 +39,21 @@ import {
   isStageOnly,
   assertNoRegistryPublish,
 } from './release-workflow.js';
+import { buildWarnings, formatPlanHeader, formatWarnings } from './release-plan-text.js';
+import {
+  assertFreshNotes,
+  assertNoPendingStage,
+  assertUnreleasedNotes,
+  lockProblems,
+  syncLockfiles,
+} from './release-guards.js';
+import { formatStatus, releaseStatus } from './release-status.js';
 
 const RELEASE_BIN =
   'node "$(cat "$HOME/.atomic-skills/package-root" 2>/dev/null || echo .)/scripts/release/release.js"';
 
 const RELEASE_USAGE = [
-  'Usage: node scripts/release/release.js [--json] [--apply] [--notes] [--ship] [--no-npm] [--dry-run] [--root <dir>]',
+  'Usage: node scripts/release/release.js [--json] [--apply] [--notes] [--ship] [--status] [--no-npm] [--stage-rejected <version>] [--notes-reviewed] [--dry-run] [--root <dir>]',
   'plan prints next version; --apply rewrites package.json (+ CHANGELOG when present);',
   '--ship tags + gh release (refuses kind=none, default branch, and npm-without-stage unless --no-npm).',
 ].join('\n') + '\n';
@@ -60,6 +70,11 @@ const RELEASE_USAGE = [
  * @property {string | null} [since]
  * @property {string} [remoteUrl]
  * @property {boolean} [dirty]
+ * @property {string[]} [commitsAfterNotes]
+ * @property {import('./release-guards.js').StageRun[]} [stageRuns]
+ * @property {string} [defaultBranchVersion]
+ * @property {string} [tagCommit]
+ * @property {string} [npmGitHead]
  */
 
 /**
@@ -81,15 +96,22 @@ const RELEASE_USAGE = [
 function parseArgs(argv) {
   const args = new Set();
   let root = null;
+  const stageRejected = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--root') {
       root = argv[++i];
       continue;
     }
+    if (a === '--stage-rejected') {
+      const version = argv[++i];
+      if (!version || version.startsWith('-')) throw new Error('--stage-rejected needs a version');
+      stageRejected.push(version.replace(/^v/, ''));
+      continue;
+    }
     args.add(a);
   }
-  return { args, root };
+  return { args, root, stageRejected };
 }
 
 function defaultSh(root) {
@@ -354,27 +376,6 @@ function resolveUnreleased(changelog, { hasChangelog, pkgVersion, baseline }) {
   return unreleased;
 }
 
-function buildWarnings({ npmLatest, ghTags, alreadyBumped, pkgVersion, plan }) {
-  const ghLatest = maxVersion(ghTags);
-  const warnings = [];
-  if (npmLatest && ghLatest && cmpVersion(npmLatest, ghLatest) > 0) {
-    warnings.push(
-      `npm is at ${npmLatest} but GitHub latest release is ${ghLatest}. Do not backfill a GH release for ${npmLatest} — that retriggers OIDC stage of a version already on the registry.`,
-    );
-  }
-  if (alreadyBumped) {
-    warnings.push(
-      `package.json already at ${pkgVersion} (ahead of npm ${npmLatest}). Classifier next from npm baseline is ${plan.next}.`,
-    );
-    if (pkgVersion !== plan.next) {
-      warnings.push(
-        `Refusing to keep package.json ${pkgVersion}: classifier wants ${plan.next} (${plan.kind}).`,
-      );
-    }
-  }
-  return warnings;
-}
-
 /** @param {ReleaseContext} ctx */
 function collectRelease(ctx, { noNpm = false } = {}) {
   const hasPackage = ctx.exists(ctx.pkgPath);
@@ -389,7 +390,7 @@ function collectRelease(ctx, { noNpm = false } = {}) {
     tags,
     ghTags,
   });
-  const { npmVersions, npmLatest } = resolveNpmFacts(ctx, pkg, noNpm);
+  const { npmInScope, npmVersions, npmLatest } = resolveNpmFacts(ctx, pkg, noNpm);
 
   assertPackageNotBehindNpm(pkgVersion, npmLatest);
 
@@ -405,6 +406,7 @@ function collectRelease(ctx, { noNpm = false } = {}) {
   return {
     name: pkg.name,
     packageVersion: pkgVersion,
+    npmInScope,
     npmLatest,
     npmVersions,
     gitTags: [...tags].sort(cmpVersion),
@@ -421,32 +423,6 @@ function collectRelease(ctx, { noNpm = false } = {}) {
     hasChangelog,
     pkg,
   };
-}
-
-function formatPlanHeader(facts) {
-  const { plan } = facts;
-  return [
-    `${facts.name}`,
-    `  package.json : ${facts.packageVersion}`,
-    `  npm latest   : ${facts.npmLatest ?? '(unpublished)'}`,
-    `  git tags     : ${facts.gitTags.map((v) => 'v' + v).join(', ') || '(none)'}`,
-    `  gh releases  : ${facts.githubReleases.map((v) => 'v' + v).join(', ') || '(none)'}`,
-    `  baseline     : ${facts.baseline}`,
-    `  commits since ${facts.since}: ${facts.commits.length}`,
-    '',
-    `  bump         : ${plan.kind}`,
-    `  next         : ${plan.next}`,
-    `  breaking     : ${plan.breaking ? 'yes' : 'no'}`,
-    '  reasons:',
-    ...(plan.reasons.length ? plan.reasons.map((r) => `    · ${r}`) : ['    · (none)']),
-  ];
-}
-
-function formatWarnings(warnings) {
-  if (!warnings.length) return [];
-  const lines = ['', '  warnings:'];
-  for (const w of warnings) lines.push(`    ! ${w}`);
-  return lines;
 }
 
 /** @param {ReleaseContext} ctx */
@@ -507,6 +483,7 @@ function applyRelease(ctx, facts) {
   }
 
   if (facts.hasChangelog) {
+    assertUnreleasedNotes(facts.changelog);
     const changelog = rewriteChangelog(facts.changelog, {
       next: plan.next,
       date,
@@ -519,8 +496,9 @@ function applyRelease(ctx, facts) {
     const pkg = { ...facts.pkg, version: plan.next };
     ctx.writeFile(ctx.pkgPath, JSON.stringify(pkg, null, 2) + '\n');
   }
+  const lockfiles = syncLockfiles(ctx, plan.next);
 
-  return { version: plan.next, date, changelogRewritten: facts.hasChangelog };
+  return { version: plan.next, date, changelogRewritten: facts.hasChangelog, lockfiles };
 }
 
 /** @param {ReleaseContext} ctx */
@@ -536,7 +514,7 @@ function assertCleanTree(ctx) {
 }
 
 /** Validate every ship precondition, in the order the CLI has always used. */
-function assertShippable(ctx, facts, noNpm) {
+function assertShippable(ctx, facts, { noNpm = false, stageRejected = [] }) {
   if (facts.plan.kind === 'none') {
     throw new Error('nothing to ship (kind=none) — refuse inventing a release');
   }
@@ -561,16 +539,19 @@ function assertShippable(ctx, facts, noNpm) {
   if (facts.githubReleases.includes(version)) {
     throw new Error(`GitHub release v${version} already exists.`);
   }
+  const locks = lockProblems(ctx, version);
+  if (locks.length) {
+    throw new Error(`${locks.join(', ')}, not ${version}. Run npm install --package-lock-only and commit it.`);
+  }
+  if (distribution.npmInScope) assertNoPendingStage(ctx, facts, stageRejected);
   return { version, branch, distribution };
 }
 
-function resolveReleaseNotes(facts, version) {
+/** @param {ReleaseContext} ctx */
+function resolveReleaseNotes(ctx, facts, version, wants) {
   if (!facts.hasChangelog) return `Release ${version}`;
-  const notes = extractReleaseNotes(facts.changelog, version);
-  if (!notes.trim()) {
-    throw new Error(`CHANGELOG.md has no ## [${version}] body. Run --apply first.`);
-  }
-  return notes;
+  assertFreshNotes(ctx, facts.changelog, version, wants);
+  return extractReleaseNotes(facts.changelog, version);
 }
 
 /** @param {ReleaseContext} ctx */
@@ -599,9 +580,9 @@ function publishTag(ctx, { tag, version, branch, notes }) {
 }
 
 /** @param {ReleaseContext} ctx */
-function shipRelease(ctx, facts, { dryRun = false, noNpm = false } = {}) {
-  const { version, branch, distribution } = assertShippable(ctx, facts, noNpm);
-  const notes = resolveReleaseNotes(facts, version);
+function shipRelease(ctx, facts, { dryRun = false, ...wants } = {}) {
+  const { version, branch, distribution } = assertShippable(ctx, facts, wants);
+  const notes = resolveReleaseNotes(ctx, facts, version, wants);
   const tag = `v${version}`;
 
   if (dryRun) {
@@ -620,6 +601,8 @@ function parseCommandFlags(args) {
     apply: args.has('--apply'),
     notes: args.has('--notes'),
     ship: args.has('--ship'),
+    status: args.has('--status'),
+    notesReviewed: args.has('--notes-reviewed'),
     dry: args.has('--dry-run') || args.has('-n'),
     noNpm: args.has('--no-npm'),
   };
@@ -642,6 +625,7 @@ function formatApplied(ctx, facts, applied, noNpm) {
   if (applied.changelogRewritten) {
     lines.push(`CHANGELOG.md → ## [${applied.version}] - ${applied.date}`);
   }
+  for (const name of applied.lockfiles) lines.push(`${name} → ${applied.version}`);
   const npmInScope = isNpmInScope(facts.pkg, noNpm);
   const stageAdopted = isStageActionAdopted(ctx);
   if (npmInScope && !stageAdopted) {
@@ -675,7 +659,7 @@ function runApply(ctx, facts, wants, io) {
 /** @param {ReleaseContext} ctx */
 function runShip(ctx, facts, wants, io) {
   if (wants.dry) {
-    const preview = shipRelease(ctx, facts, { dryRun: true, noNpm: wants.noNpm });
+    const preview = shipRelease(ctx, facts, { ...wants, dryRun: true });
     io.stdout.write(`dry-run: would tag+release v${facts.packageVersion}\n`);
     if (preview.distribution?.npmInScope && preview.distribution?.stageAdopted) {
       io.stdout.write(
@@ -684,8 +668,9 @@ function runShip(ctx, facts, wants, io) {
     }
     return 0;
   }
-  const result = shipRelease(ctx, facts, { noNpm: wants.noNpm });
+  const result = shipRelease(ctx, facts, wants);
   io.stdout.write(`shipped ${result.tag}\n${facts.repoUrl}/releases/tag/${result.tag}\n`);
+  io.stdout.write(`\nNot finished yet: merge ${result.branch} into the default branch, then run --status.\n`);
   if (result.distribution?.npmInScope && result.distribution?.stageAdopted) {
     io.stdout.write(
       `\nNext (human, 2FA — npm UI only):\n  https://www.npmjs.com/package/${facts.name}?activeTab=versions\n`,
@@ -703,15 +688,20 @@ function runPlan(ctx, facts, wants, io) {
 
 /** @param {ReleaseContext} ctx */
 function runRelease(ctx, argv = process.argv.slice(2), io = process) {
-  const { args } = parseArgs(argv);
+  const { args, stageRejected } = parseArgs(argv);
   if (args.has('-h') || args.has('--help')) {
     io.stdout.write(RELEASE_USAGE);
     return 0;
   }
-  const wants = parseCommandFlags(args);
+  const wants = { ...parseCommandFlags(args), stageRejected };
   const facts = collectRelease(ctx, { noNpm: wants.noNpm });
 
   if (wants.notes) return runNotes(facts, io);
+  if (wants.status) {
+    const items = releaseStatus(ctx, facts, resolveDefaultBranch(ctx));
+    io.stdout.write(formatStatus(items));
+    return items.every((item) => item.ok) ? 0 : 3;
+  }
   if (wants.apply) return runApply(ctx, facts, wants, io);
   if (wants.ship) return runShip(ctx, facts, wants, io);
   return runPlan(ctx, facts, wants, io);
