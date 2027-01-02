@@ -9,6 +9,8 @@
 
 > Convenção de evidência: afirmações sobre código existente levam `verified_by: <arquivo:linha|comando>`; afirmações ainda não verificáveis levam `unverified: <motivo>`. Requisitos e decisões de produto não são afirmações sobre código existente. Caminhos de `ws_*.py` abaixo são relativos a `skills/shared/delegate-assets/delegate_lib/`.
 
+> **Mudou depois deste plano:** a tabela da leva e o sim do operador passaram do `/atomic-skills:batch` para o `/atomic-skills:workstream start`, que também registra o `approve`. O `batch` só executa a leva já aprovada. Onde o texto abaixo dá a aprovação ao `/batch`, vale esta nota.
+
 ## Problema
 
 O workstream já tem um backend de controle completo e auditável (event store, estados derivados, `next`, aprovação ligada à mensagem, hooks e leva; `verified_by: ws_store.py:1-7,187-225`; `ws_next.py:339-357`; `ws_approval.py:41-61`), mas hoje o único cliente desse backend é o **agente orquestrador**. As skills `delegate` e `batch` dão ao operador apenas o ritual da leva (tabela + sim) e a linha fixa de fechamento (`verified_by: skills/core/batch.md:1-9`; `skills/core/delegate.md:303-357`). O operador não tem uma superfície para ver a fila que o `next` já classifica como do operador (entradas `operator`: `decision`, `operator_task` sem `actor`; `action` pode ter `actor: "operator"`, como `approve_route`; `parallel` só tem ações de agente; `inbox` sem triagem; `verified_by: ws_next.py:192-194,205-250,307-330,339-357`; `ws_cli.py:475-482`) nem para responder, triar, adicionar/remover demanda ou fechar o workstream sem digitar flags de CLI.

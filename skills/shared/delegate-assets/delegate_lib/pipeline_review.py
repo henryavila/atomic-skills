@@ -21,6 +21,7 @@ from delegate_lib.fix_round import (
     FixRoundRequest, StepRequest, fix_round, observed_gate,
 )
 from delegate_lib.gate_base import base_line
+from delegate_lib.gate_failure import gate_failure
 from delegate_lib.gate_host import (
     gate_note_lines, gate_record_fields,
 )
@@ -269,7 +270,7 @@ def trim_pipeline_lines(st, lines, head_count, fix_lines):
               + bool(st.skipped_cooling) + bool(st.skipped_not_offered)
               + bool(st.skipped_no_sandbox)
               + (st.reviewer_profile in CLAUDE_REVIEWS)
-              + bool(st.executor_error_after_commit))
+              + bool(st.executor_error_after_commit or st.executor_stopped_after_commit))
     tail = 2 + len(fix_lines)
     keep = set(range(prefix)) | {prefix + i for i in decisive} | set(range(len(lines) - tail, len(lines)))
     for i in reversed(range(prefix, len(lines) - tail)):
@@ -340,6 +341,9 @@ def pipeline_summary(st, c, head):
     if st.executor_error_after_commit:
         lines.append("- executor exited with an error after committing; the tree was clean, "
                      "so the gate and the review ran. Read its stderr before trusting the result.")
+    if st.executor_stopped_after_commit:
+        lines.append(f"- executor was stopped ({st.executor_stopped_after_commit}) after committing: the gate "
+                     "and the review judged its commits. Check that nothing of the card is missing.")
     lines += pipeline_attempt_lines(st.attempts, _reviewer_ran(st.review_rec))
     if st.review_second_line:
         lines.append(st.review_second_line)
@@ -434,6 +438,10 @@ def pipeline_record(st, c, head, summary_file):
     rec.update(route_skip_fields(st))
     if st.executor_error_after_commit:
         rec["executor_error_after_commit"] = True
+    rec.update({key: value for key, value in (
+        ("executor_stopped_after_commit", st.executor_stopped_after_commit),
+        ("operator_reason", getattr(st.a, "operator_reason", None)),
+        ("gate_failure", gate_failure(st.gate_result, st.cwd))) if value})
     if st.a.host:
         rec["host"] = st.a.host
     return rec

@@ -85,6 +85,10 @@ def model_with_variant(model, role):
 
 
 LIMIT_RE = re.compile(r"usage limit|rate limit|quota|too many requests|\b429\b", re.IGNORECASE)
+# The provider took the model off for now: like a limit, trying again at once
+# fails the same way. Anchored to the CLI's own error line, past its colours.
+MODEL_UNAVAILABLE_RE = re.compile(
+    r"^(?:\x1b\[[0-9;]*m|\s)*Error:(?:\x1b\[[0-9;]*m|\s)*Model unavailable:", re.MULTILINE)
 # Antigravity's stderr line when print mode denied a tool it could not ask about.
 AGY_DENIED_RE = re.compile(r"required the \W*([\w-]+)\W* permission that headless mode cannot prompt for"
                            r".{0,40}?auto-denied")

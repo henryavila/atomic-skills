@@ -221,6 +221,7 @@ describe('delegate.py work outside the executor worktree', () => {
   it('a run with nothing outside keeps exactly the keys it had before DG-8', () => {
     const res = runDelegate(runArgs('OUT8', linkedDir), {
       ...baseEnv,
+      ATOMIC_SKILLS_SESSION: 's-1',
       FAKE_COMMIT_FILE: 'work.txt',
     });
     assert.equal(res.status, 0, res.stderr);
@@ -232,7 +233,8 @@ describe('delegate.py work outside the executor worktree', () => {
       'files_changed', 'dirty_before', 'dirty_after', 'uncommitted', 'card',
       'stdout', 'stderr', 'attempt', 'prompt', 'access', 'diff_bytes',
       'diff_decoded_replaced', 'attached', 'attached_bytes', 'card_bytes',
-      'prompt_bytes', 'orphans', 'machine', 'repo', 'milestone', 'runner',
+      'prompt_bytes', 'orphans', 'machine', 'repo', 'milestone', 'task_id', 'session',
+      'runner',
     ]);
   });
 

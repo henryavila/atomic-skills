@@ -82,7 +82,8 @@ def _run_ends(records, identity, created, closed):
     reviews = _last_reviews(records, identity, ("reviewed", *UNFINISHED_REVIEWS))
     found = []
     for index, record in enumerate(records):
-        if record.get("kind") != "run" or record.get("repo") != identity:
+        if (record.get("kind") != "run" or record.get("repo") != identity
+                or record.get("launched") is False):
             continue
         run_id, started = record.get("id"), _parse_time(record.get("started"))
         if not run_id or started is None or not _not_before(started, created):

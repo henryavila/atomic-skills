@@ -44,6 +44,8 @@ from delegate_lib.run_setup import (
 from delegate_lib.slots import (
     SlotLock, SlotTimeoutError, _get_active_slots, check_paused, process_identity,
 )
+from delegate_lib.fix_cards import refuse_repeated_fix
+from delegate_lib.telemetry import codex_usage
 from delegate_lib.ws_limits import refuse_outside_workstream
 
 
@@ -326,6 +328,8 @@ def _local_run_record(task, role, run, outcome, outside=None):
         rec["last_message"] = str(setup.last_msg)
     if run.claude_usage is not None:
         rec["usage"] = run.claude_usage
+    elif identity.executor == "codex" and codex_usage(setup.stderr):
+        rec["usage"] = codex_usage(setup.stderr)
     if role == "review" and outcome.failure == "none":
         rec.update(review_severity_fields(answer_file(setup)))
     if run.agy_log is not None:
@@ -416,6 +420,9 @@ def _standalone_review(a, launch):
 
 def cmd_run(a):
     refuse_outside_workstream(a.role, a.cwd)
+    if a.role != "review":
+        project = a.project or Path(git(a.cwd, "rev-parse", "--show-toplevel") or a.cwd).name
+        refuse_repeated_fix(a.id, project, a.operator_reason)
     if a.role == "review" and not a.author_family:
         usage_error("a standalone review needs --author-family <family of the model that wrote the "
                     f"work> ({FAMILIES_TEXT}): the reviewer is never of that family")

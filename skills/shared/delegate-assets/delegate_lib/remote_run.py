@@ -37,6 +37,7 @@ from delegate_lib.remote_staging import (
 from delegate_lib.slots import (
     RemoteActiveSpec, exception_reason, new_remote_active, publish_remote_active, remove_remote_active,
 )
+from delegate_lib.telemetry import codex_usage
 
 
 @dataclass
@@ -594,6 +595,7 @@ def execute_remote_run(request):
     # every record of this run, including a refusal, names that moment.
     started = now()
     pending["started"] = started.isoformat(timespec="microseconds")
+    pending.pop("launched", None)
     pending["_started_monotonic"] = time.monotonic()
     # Checks, sync and pull are each bounded by the timeout plus two minutes.
     active_file, active = new_remote_active(RemoteActiveSpec(
@@ -760,6 +762,8 @@ def _remote_run_record(run, meta, outcome):
             rec["remote_work_kept"] = kept
     if request.executor == "codex":
         rec["last_message"] = str(request.last_msg)
+        usage = codex_usage(request.stderr)
+        rec.update({"usage": usage} if usage else {})
     if request.role == "review" and outcome.failure == "none":
         rec.update(review_severity_fields(outcome.review_output))
     return rec

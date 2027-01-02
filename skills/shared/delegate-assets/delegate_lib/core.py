@@ -4,6 +4,7 @@ from pathlib import Path
 from delegate_lib.config import (
     ATTRIBUTION, DEFAULT_PEAK_WINDOWS, LOG, MILESTONE_RE, REPO_PART_RE,
 )
+from delegate_lib.telemetry import link_fields
 
 
 def now():
@@ -140,6 +141,7 @@ def set_attribution(cwd, milestone):
 
 
 RUNNER_KINDS = ("run", "pipeline", "verdict", "exception")
+LINKED_KINDS = (*RUNNER_KINDS, "review", "usage", "pending_dropped")
 
 
 def append(rec):
@@ -150,6 +152,8 @@ def append(rec):
         # And what it worked for; a record that names its own keeps them.
         for key, value in ATTRIBUTION.items():
             rec.setdefault(key, value)
+    if rec.get("kind") in LINKED_KINDS:
+        rec.update(link_fields(rec))
     if rec.get("kind") in RUNNER_KINDS and "runner" not in rec:
         # Which runner code wrote it, and whether it is a published release (A3.4).
         from delegate_lib.runner_version import runner_info

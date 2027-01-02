@@ -171,8 +171,8 @@ describe('delegate.py route and availability', () => {
       ['flash-review', 'savant-review', 'codex-review']);
     const res = runDelegate(['route', '--role', 'mechanical', '--json'], baseEnv);
     assert.deepEqual(JSON.parse(res.stdout).route, ['hy4-flash', 'flash', 'savant', 'codex', 'agy']);
-    const review = runDelegate(['route', '--role', 'review'], baseEnv);
-    assert.notEqual(review.status, 0);
+    const unknown = runDelegate(['route', '--role', 'nobody'], baseEnv);
+    assert.notEqual(unknown.status, 0);
   });
 
   it('reads the Codex reset time as local wall-clock time after the limit', () => {

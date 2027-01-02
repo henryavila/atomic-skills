@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`workstream card` changes the files, dependencies and gate of a card** that was not delivered yet.
 
+- **`workstream show <item>` and `route --role review`.** One item with its state and last run; and who reviews the work of each model family.
+- **The log answers more.** A card, its corrections and its reviews share a task id and a session; the log also keeps why a gate failed, what became of each finding (`record --finding F01=confirmed`) and the tokens Codex reports.
+- **Local log of skill use.** Each skill records its start, end and result in `~/.atomic-skills/skill-usage.jsonl`. It never leaves your machine; `ATOMIC_SKILLS_NO_USAGE_LOG=1` turns it off.
+- **The installer warns about the old `status-gate` block** in `CLAUDE.md` and similar files, and removes it only with your yes (`--remove-status-gate`).
+
 ### Changed
 
 - **`debate` is now `brainstorm debate <topic>`.** Same debate, same flags; the design flow runs the same step.
@@ -52,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A review ends in at most one fix.** Confirmed majors go into one fix card, with one follow-up review of the fix; mediums and minors are recorded. A reviewed plan is edited once, with the findings you accept.
 - **A plan review reads the source documents.** `review-plan --cross-ref=<files>` now sends the PRD or spec to the reviewer (`delegate.py review --source`), together with the full task detail of each initiative.
 - **A review reads the commit it is about.** When your checkout is on another branch or has edits, the reviewer works in a temporary checkout of the reviewed commit and your files are not touched.
+- **`release` follows the version to the end.** It brings the release commit to `main`, checks the publish Action, updates `package-lock.json`, and refuses empty or old notes and a build still waiting in npm's stage.
+- **Memory indexes are written by a script.** `save-and-push` and `init-memory` change only their own lines, so two sessions no longer erase each other's entries, and the size limit is enforced.
+- **A second correction of a card needs your reason** (`--operator-reason`).
 - **Delegate: one review loop.** `pipeline` and `review-pending` share `delegate_lib/review_walk.py` with `review`; the loop that existed twice is gone.
 
 ### Removed
@@ -63,6 +71,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A closed workstream takes no more writes.** `workstream add`, `edit`, `card`, `triage`, `decide`, `policy set`, `approve`, `done`, `drop`, `say` and `batch open|usage|close` exit 2 on a closed workstream instead of recording a demand nobody would read. They and `close` also exit 2 when the `home` worktree was removed or is on another branch.
+- **A model the provider took offline no longer stops a card.** It cools down and the next model runs.
+- **A long run stopped after committing is not lost.** Its commits go to the gate and the review.
+- **"F04 fixed" in a review is no longer counted as a new finding.**
 - **A cleaned card stays closed.** After `workstream advance` removed the worktree and the branch of a merged card, `workstream close` could still list it as open when no commit subject named the card.
 - **The ground-truth detector runs from a path with a space.** `find-plans-missing-ground-truth.js` decided whether it was the entrypoint by comparing its URL with `file://` plus the raw path, so from a package root such as `/Users/me/My Projects/atomic-skills` (or on Windows) it printed nothing and exited 0. `review-plan` then read a missing ground-truth receipt as present. The scripts now share one entrypoint check that encodes the path.
 - **`generate-readme.js` exits 2 on a YAML parse error, as documented.** It looked for the word "parse" in the message, which the YAML parser's error does not contain, and exited 1.

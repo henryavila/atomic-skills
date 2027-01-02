@@ -2,7 +2,7 @@ import re
 
 from delegate_lib.severity_data import (
     AGAINST_SOURCE, ANOTHER_FINDING, ANSWER_RE, A_QUOTE, COUNTED, FINDINGS_RE,
-    FINDING_ID_RE, FINDING_LINE_RE, QUOTE_MARKS, RAN_LINE_RE, SEVERITY_RUBRIC, TOTAL_RE,
+    FINDING_ID_RE, FINDING_LINE_RE, QUOTE_MARKS, RAN_LINE_RE, SEVERITY_RUBRIC, STATUS_RE, TOTAL_RE,
 )
 from delegate_lib.config import (
     RAN_COMMAND_CHARS,
@@ -243,15 +243,29 @@ def parse_ran(lines):
     return commands, why
 
 
-def finding_lines(text):
-    """(id, raw line) of each finding line of an answer, in order, read with the
-    same pattern parse_review uses (never a second reading of the format)."""
-    found = []
-    for line in text.splitlines():
+def finding_rows(lines):
+    """(findings, statuses) of an answer: each finding as (id, parts, raw line),
+    and the word a reviewer gave an earlier finding (`F04 | fixed | …`) by id."""
+    rows, statuses = [], {}
+    for line in lines:
         match = FINDING_LINE_RE.match(line)
-        if match:
-            found.append((match.group(1), line))
-    return found
+        if not match:
+            continue
+        parts = [part.strip() for part in match.group(2).split("|")]
+        while parts and not parts[-1]:
+            parts.pop()
+        status = STATUS_RE.match(parts[0]) if parts else None
+        if status and not any(ANSWER_RE.match(part) for part in parts):
+            statuses[match.group(1)] = status.group(1).lower()
+        else:
+            rows.append((match.group(1), parts, line))
+    return rows, statuses
+
+
+def finding_lines(text):
+    """(id, raw line) of each finding line of an answer, in order, read as
+    parse_review reads them (never a second reading of the format)."""
+    return [(fid, line) for fid, _, line in finding_rows(text.splitlines())[0]]
 
 
 def ran_lines(text):
@@ -288,14 +302,7 @@ def parse_review(text):
     that cannot be classified is "unclassified" and counted as medium.
     """
     lines = text.splitlines()
-    rows = []
-    for line in lines:
-        match = FINDING_LINE_RE.match(line)
-        if match:
-            parts = [part.strip() for part in match.group(2).split("|")]
-            while parts and not parts[-1]:
-                parts.pop()
-            rows.append((match.group(1), parts, line))
+    rows, statuses = finding_rows(lines)
     marks = [int(m.group(1)) for m in map(FINDINGS_RE.match, lines) if m]
     totals = [dict(zip(COUNTED, map(int, m.groups()))) for m in map(TOTAL_RE.match, lines) if m]
     computed = bool(marks) or any(ANSWER_RE.match(part) for _, parts, _ in rows for part in parts)
@@ -340,7 +347,7 @@ def parse_review(text):
         "findings": findings, "counts": counts, "findings_mismatch": mismatch,
         "summary_lines": summary,
         "total_line": "TOTAL major={major} medium={medium} minor={minor}".format(**counts),
-        "ran": ran, "ran_none": ran_none,
+        "ran": ran, "ran_none": ran_none, "statuses": statuses,
     }
     if mismatch:
         review["findings_claimed"] = claimed

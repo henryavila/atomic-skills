@@ -8,6 +8,10 @@ FINDINGS_RE = re.compile(r"^[ \t`*]*FINDINGS (\d+)[ \t`*]*$")
 # A finding line, with leading markdown decoration tolerated as TOTAL_RE does:
 # `F01 |`, `- F01 |`, `**F01** |`, `` `F01` | ``.
 FINDING_LINE_RE = re.compile(r"^\W*([FR]\d+)[\s`*_]*\|(.*)$")
+# A status of an earlier finding (`F04 | fixed | what shows it`), not a finding.
+STATUS_RE = re.compile(
+    r"^[\W_]*((?:(?:not|partially|still|already) )?(?:fixed|open|resolved|unresolved|addressed|unaddressed"
+    r"|closed|verified|confirmed))[\W_]*$", re.IGNORECASE)
 FINDING_ID_RE = re.compile(r"[FR]\d+")
 # The line where the reviewer says what it ran, with the same tolerance for
 # markdown decoration: `RAN | <command> | <result>`, or `RAN none | <why>`.
