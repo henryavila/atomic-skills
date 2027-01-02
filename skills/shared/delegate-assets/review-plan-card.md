@@ -30,6 +30,15 @@ Skip this section when the plan is the only attached file. A source is a require
 5. Schema and API: migrations and endpoints match the architecture document.
 6. UX: components, states, tokens and responsive behaviour match the UX document.
 
+## When the plan is a workstream plan
+
+Skip this section when the plan has no `<!-- workstream plan -->` line. The attached cards are part of the plan, not sources to check it against. Judge the cards together and cite the card for each finding:
+
+1. End: every card has an end someone can verify, and its gate proves it.
+2. Coverage: the cards together reach "Done when"; name what no card delivers.
+3. Dependencies: a card that needs what another one makes names it in "depends on".
+4. Shared code: a card uses a symbol, file or contract that another card changes outside "files it may change", or that nobody declared. Search the code for the references.
+
 ## When the plan carries initiative blocks
 
 Skip this section when the attached plan has no `---INITIATIVE` line. Each block is the task detail of one phase, copied from the file its first line names; open that file for its line numbers. Never edit an initiative file. Cite the line of the plan and of the initiative for each finding:

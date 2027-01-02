@@ -99,7 +99,7 @@ describe('delegate.py workstream findings left by a pipeline', () => {
   }
 
   function init() {
-    return ok(['init', 'WS', '--goal', 'ship it', '--done-when', 'tests pass',
+    return ok(['init', 'WS', '--goal', 'ship it', '--done-when', 'tests pass', '--plan-review', 'off',
       '--home', repoDir, '--integration-ref', 'main']);
   }
 

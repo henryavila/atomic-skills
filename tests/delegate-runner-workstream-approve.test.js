@@ -88,7 +88,7 @@ describe('delegate.py workstream approve and the route it covers', () => {
   }
 
   function init(id = 'WS') {
-    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass',
+    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass', '--plan-review', 'off',
       '--home', repoDir, '--integration-ref', 'main']);
   }
 
@@ -445,7 +445,7 @@ describe('delegate.py workstream approve and the route it covers', () => {
     git(repoDir, 'worktree', 'add', '-q', '-b', 'feat/other', other);
     init();
     approveReviews(['codex-review']);
-    ok(['init', 'WS2', '--goal', 'other', '--done-when', 'x', '--home', other,
+    ok(['init', 'WS2', '--goal', 'other', '--done-when', 'x', '--plan-review', 'off', '--home', other,
       '--integration-ref', 'main'], {}, other);
     const found = 'F01 | README.md:1 | origin=diff | dup=none | card=none | kind=behaviour '
       + '| reach=normal | proof=shown | broken | ran it\nRAN | x | exit 1\nFINDINGS 1\n';

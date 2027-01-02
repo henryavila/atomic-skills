@@ -18,6 +18,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { git, initGitRepo, runDelegate } from './helpers/delegate-runner-kit.js';
 
+// What init records of the plan review and of the project's quality gate.
+const CHECKS = { plan_review: 'off', quality_gate: { state: 'absent', command: null } };
+
 describe('delegate.py workstream owner commands', () => {
   let root;
   let atomicHome;
@@ -66,7 +69,7 @@ describe('delegate.py workstream owner commands', () => {
   }
 
   function init(id = 'WS', home = repoDir) {
-    ok(['init', id, '--goal', `goal ${id}`, '--done-when', 'done', '--home', home,
+    ok(['init', id, '--goal', `goal ${id}`, '--done-when', 'done', '--plan-review', 'off', '--home', home,
       '--integration-ref', 'main']);
   }
 
@@ -92,11 +95,12 @@ describe('delegate.py workstream owner commands', () => {
     it('changes only the named keys, records the consent and shows in status', () => {
       init();
       assert.deepEqual(status().policy,
-        { max_parallel: 2, push: 'manual', store_messages: false, agent_does: [] });
+        { max_parallel: 2, push: 'manual', store_messages: false, agent_does: [], ...CHECKS });
       const yes = say('yes, merge on green');
       ok(['policy', 'set', '--agent-does', 'merge_on_green_ci', '--push', 'always', '--message', yes]);
       assert.deepEqual(status().policy, {
         max_parallel: 2, push: 'always', store_messages: false, agent_does: ['merge_on_green_ci'],
+        ...CHECKS,
       });
       const changed = events().find((event) => event.type === 'policy_changed').data;
       assert.deepEqual(changed, {
@@ -107,7 +111,7 @@ describe('delegate.py workstream owner commands', () => {
 
       ok(['policy', 'set', '--no-agent-does', '--max-parallel', '4', '--message', say('undo')]);
       assert.deepEqual(status().policy,
-        { max_parallel: 4, push: 'always', store_messages: false, agent_does: [] });
+        { max_parallel: 4, push: 'always', store_messages: false, agent_does: [], ...CHECKS });
     });
 
     it('store-messages takes effect after the change, not on the message that asked for it', () => {
@@ -255,7 +259,7 @@ describe('delegate.py workstream owner commands', () => {
   });
 
   describe('init --create-home', () => {
-    const args = (id, extra = []) => ['init', id, '--goal', 'g', '--done-when', 'd',
+    const args = (id, extra = []) => ['init', id, '--goal', 'g', '--done-when', 'd', '--plan-review', 'off',
       '--integration-ref', 'main', '--create-home', ...extra];
 
     it('cuts the home worktree beside the repository, from the integration ref', () => {
@@ -288,7 +292,7 @@ describe('delegate.py workstream owner commands', () => {
         assert.match(res.stderr, pattern);
       };
       fails(args('WS', ['--home', repoDir]), /--create-home/);
-      fails(['init', 'WS', '--goal', 'g', '--done-when', 'd', '--home-branch', 'x'], /--home-branch needs --create-home/);
+      fails(['init', 'WS', '--goal', 'g', '--done-when', 'd', '--plan-review', 'off', '--home-branch', 'x'], /--home-branch needs --create-home/);
       fails(args('WS', ['--integration-ref', 'origin/nope']), /integration ref/);
       fails(args('WS', ['--home-branch', 'main']), /already exists/);
       fails(args('WS', ['--home-branch', 'bad..name']), /invalid branch/);

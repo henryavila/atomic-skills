@@ -13,6 +13,8 @@ from delegate_lib.ws_state import (
 CARD_ACTION_TEXT = {
     "interrupted": "inspect the worktree and resume",
     "gate_failed": "the gate failed: fix it and run the pipeline again",
+    "gate_failed_on_base": "the gate already fails on the base with the same tests: do not fix it in this "
+                           "card; repair the base in a card of its own, then run the pipeline again",
     "executor_failed": "the executor failed: inspect the run and run the pipeline again",
     "no_changes": "the executor changed nothing: inspect the card and run the pipeline again",
     "open_majors": "the review left major findings: fix them and run the pipeline again",
@@ -217,6 +219,13 @@ def _draft_action(item):
             "command": "python3 %s workstream card %s --card PATH" % (delegate_path(), item_id)}
 
 
+def _plan_action(items, ws_id):
+    ids = [item.get("id") for item in items]
+    return {"item": ids[0], "actor": "agent", "kind": "review_plan",
+            "text": "review the plan before these cards run: " + ", ".join(ids),
+            "command": "python3 %s workstream plan --workstream %s" % (delegate_path(), ws_id)}
+
+
 def _parallel_candidates(pool, states, definition, ws_id, approval):
     """The actions after the first one, and the approval the ready cards still need.
 
@@ -226,15 +235,18 @@ def _parallel_candidates(pool, states, definition, ws_id, approval):
     items, inside = pool
     slots = free_slots(definition, items, states)
     file_blocked = {entry["item"] for entry in blocked_cards(items, states)}
-    ready = [item for item in inside
+    unreviewed = [item for item in inside
+                  if (states.get(item.get("id")) or {}).get("plan_review") == "waiting"
+                  and (states.get(item.get("id")) or {}).get("state") == "written"]
+    ready = [item for item in inside if item not in unreviewed
              if not (states.get(item.get("id")) or {}).get("blocked")
              and (states.get(item.get("id")) or {}).get("state") == "written"
              and item.get("id") not in file_blocked]
     uncovered = [item for item in ready if not covers(item, approval)]
-    actions = []
+    actions = [_plan_action(unreviewed, ws_id)] if unreviewed else []
     for item in inside:
         info = states.get(item.get("id")) or {}
-        if info.get("blocked"):
+        if item in unreviewed or info.get("blocked"):
             continue
         state = info.get("state")
         if state == "written" and not uncovered:
@@ -244,7 +256,8 @@ def _parallel_candidates(pool, states, definition, ws_id, approval):
             actions.append(_pipeline_action(item, ws_id))
         elif state == "draft":
             actions.append(_draft_action(item))
-    if uncovered:
+    # The operator sees the table once, with the review of the plan in it.
+    if uncovered and not unreviewed:
         return actions, _approve_action(uncovered[0], _needed_profiles(ready))
     return actions, None
 

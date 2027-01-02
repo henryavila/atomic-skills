@@ -118,7 +118,7 @@ describe('delegate.py workstream wait-ci', () => {
   }
 
   function init() {
-    return ok(['init', 'WS', '--goal', 'ship it', '--done-when', 'tests pass',
+    return ok(['init', 'WS', '--goal', 'ship it', '--done-when', 'tests pass', '--plan-review', 'off',
       '--home', repoDir, '--integration-ref', 'main']);
   }
 

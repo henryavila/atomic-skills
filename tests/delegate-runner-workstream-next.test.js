@@ -121,7 +121,7 @@ describe('delegate.py workstream next, state and the closing commands', () => {
 
   function init(id, extra = [], home = repoDir) {
     homes.set(id, home);
-    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass',
+    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass', '--plan-review', 'off',
       '--home', home, '--integration-ref', 'main', ...extra]);
   }
 

@@ -55,6 +55,8 @@ ITEM_TYPES: Dict[str, Dict[str, Any]] = {
 
 # What `edit` may change in a decision; its id, type and history stay.
 DECISION_FIELDS = ("title", "options", "recommendation")
+# What `workstream card` may change in a card before it is delivered.
+CARD_FIELDS = ("files", "deps", "gate")
 # The steps the policy may let the agent do without asking.
 AGENT_DOES = ("merge_on_green_ci", "remove_integrated_worktree")
 DEFINITION_FIELDS = ("goal", "done_when", "integration_ref", "policy")
@@ -92,8 +94,8 @@ def _change_item(items, data):
         return
     for index, item in enumerate(items):
         if item.get("id") == data.get("item"):
-            items[index] = {**item, **{key: changes[key] for key in DECISION_FIELDS
-                                       if key in changes}}
+            fields = CARD_FIELDS if item.get("type") == "card" else DECISION_FIELDS
+            items[index] = {**item, **{key: changes[key] for key in fields if key in changes}}
 
 
 def _change_policy(definition, data):
@@ -169,7 +171,7 @@ def _common_problems(item_id, existing_ids):
     return problems
 
 
-def _dependency_problems(item_id, deps, items):
+def dependency_problems(item_id, deps, items):
     problems = []
     known = {item.get("id") for item in items if item.get("id")}
     for dep in deps:
@@ -245,7 +247,7 @@ def item_problems(a, item_type, items):
     existing_ids = {item.get("id") for item in items if item.get("id")}
     problems = _common_problems(a.id, existing_ids)
     problems.extend(_option_problems(item_type, table, a, provided))
-    problems.extend(_dependency_problems(a.id, parse_deps(a.deps), items))
+    problems.extend(dependency_problems(a.id, parse_deps(a.deps), items))
     if item_type == "wait":
         problems.extend(_until_problems(a, items))
     if item_type == "card":

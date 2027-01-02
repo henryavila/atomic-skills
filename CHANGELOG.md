@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`/atomic-skills:workstream init` and `pr`.** `init` creates a workstream after you confirm its goal, done-when and home. `pr` shows what each pull request waits for and does the push, merge or cleanup you said yes to, with `workstream advance <item> --message <id>`; no permanent policy is needed.
 
+- **The plan of a leva is reviewed before any card runs.** `workstream plan` writes the plan, a reviewer of another family reads it, and the runner refuses a card that review does not cover. The table shows the result, and one yes still approves everything. Workstreams already open keep working as before.
+
+- **The project's quality gate counts inside a workstream.** `init` records its command, `workstream batch gate` runs it on the package's final commit, and a leva does not close without it green (or a green CI on that same commit) or with more debt than when it opened.
+
+- **A gate that was already red is not blamed on the card.** The runner tries a failed gate on the base and ends `gate_failed_on_base` when the same tests fail there.
+
+- **`workstream card` changes the files, dependencies and gate of a card** that was not delivered yet.
+
 ### Changed
 
 - **The `delegate` skill is ten times smaller to load.** It keeps the rules and the loop; the detail moved, unchanged, to reference files the agent reads when it needs them.

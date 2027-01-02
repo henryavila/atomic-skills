@@ -6,6 +6,7 @@ from delegate_lib.ws_cli import (
 )
 from delegate_lib.ws_items import AGENT_DOES, DECISION_FIELDS
 from delegate_lib.ws_next import policy as policy_of
+from delegate_lib.ws_quality import detect, plan_route
 from delegate_lib.ws_render import write_status_file
 from delegate_lib.ws_store import write_event, write_events
 
@@ -25,7 +26,27 @@ def _named_policy(a):
         named["agent_does"] = []
     elif a.agent_does:
         named["agent_does"] = sorted(set(a.agent_does))
+    if a.gate_setup is not None:
+        named["gate_setup"] = a.gate_setup.strip() or None
     return named
+
+
+def _named_checks(a, current, home):
+    """The plan review and quality gate keys; a required plan review always has its route."""
+    named = {}
+    if a.plan_review is not None:
+        named["plan_review"] = a.plan_review
+    if a.plan_review_route or (a.plan_review == "required" and not current.get("plan_review_route")):
+        named["plan_review_route"] = plan_route(a.plan_review_route, home)
+    if a.quality_gate is not None:
+        named["quality_gate"] = detect(home, a.quality_gate)
+    return named
+
+
+def _shown(value):
+    if isinstance(value, dict):
+        return value.get("command") or value.get("state")
+    return ",".join(value) or "none" if isinstance(value, list) else value
 
 
 @writes_open_workstream
@@ -37,7 +58,8 @@ def cmd_policy_set(a, slug, ws_id, home):
     """
     events, _, definition, _, _ = load_workstream(slug, home, ws_id)
     current = policy_of(definition)
-    changes = {key: value for key, value in _named_policy(a).items()
+    named = {**_named_policy(a), **_named_checks(a, current, home)}
+    changes = {key: value for key, value in named.items()
                if key not in current or current[key] != value}
     if not changes:
         usage_error("nothing to change: name a policy key with a value it does not have yet")
@@ -51,8 +73,7 @@ def cmd_policy_set(a, slug, ws_id, home):
         ("triaged", {"ids": [a.message], "to": {"policy": sorted(changes)}}),
     ], write_status_file)
     print("policy changed: " + ", ".join(
-        "%s=%s" % (key, ",".join(value) or "none" if isinstance(value, list) else value)
-        for key, value in sorted(changes.items())))
+        "%s=%s" % (key, _shown(value)) for key, value in sorted(changes.items())))
 
 
 def _named_fields(a):
@@ -92,6 +113,10 @@ def add_owner_parsers(commands):
     does.add_argument("--agent-does", action="append", choices=AGENT_DOES,
                       help="repeatable; the names given replace the whole list")
     does.add_argument("--no-agent-does", action="store_true")
+    change.add_argument("--plan-review", choices=("required", "off"))
+    change.add_argument("--plan-review-route")
+    change.add_argument("--quality-gate", metavar="COMMAND", help="the gate script; `none` records a refusal")
+    change.add_argument("--gate-setup", metavar="COMMAND", help='"" removes it')
     change.add_argument("--message", required=True)
     change.add_argument("--workstream")
     change.set_defaults(f=cmd_policy_set)

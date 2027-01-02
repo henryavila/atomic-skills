@@ -21,7 +21,9 @@ from delegate_lib.ws_items import (
 )
 from delegate_lib.ws_loose import loose_ends
 from delegate_lib.ws_next import next_result
+from delegate_lib.ws_plan import card_sha, last_plan, mark_waiting, plan_summary, required, waiting
 from delegate_lib.ws_pr import read_pr_facts
+from delegate_lib.ws_quality import card_warning, detect, plan_route, regime_line
 from delegate_lib.ws_render import render_next_text, render_status_text, write_status_file
 from delegate_lib.ws_resolve import (
     INVALID_ID, has_close, require_slug, resolve_workstream, valid_id,
@@ -119,6 +121,18 @@ def _init_home(a, slug):
                        lambda home, branch: _check_init_conflicts(slug, home, branch))
 
 
+def _init_policy(a, folder):
+    """The policy `init` records, and `--show` prints before the operator's yes."""
+    policy = {"max_parallel": a.max_parallel, "push": a.push,
+              "store_messages": False, "agent_does": list(a.agent_does or []),
+              "plan_review": a.plan_review, "quality_gate": detect(folder, a.quality_gate)}
+    if a.plan_review == "required":
+        policy["plan_review_route"] = plan_route(a.plan_review_route, folder)
+    if a.gate_setup:
+        policy["gate_setup"] = a.gate_setup
+    return policy
+
+
 def cmd_init(a):
     slug = require_slug()
     if not valid_id(a.id):
@@ -127,7 +141,13 @@ def cmd_init(a):
         usage_error("--max-parallel must be an integer of at least 1")
     if registry_dir(slug, a.id).exists():
         usage_error('workstream "%s" already exists' % a.id)
+    policy = _init_policy(a, _resolve_home(a) if a.home else Path.cwd())
+    if a.show:
+        print(json.dumps({"id": a.id, "goal": a.goal, "done_when": a.done_when,
+                          "integration_ref": a.integration_ref, "policy": policy}, ensure_ascii=False))
+        return
     home = _init_home(a, slug)
+    policy["quality_gate"] = detect(home, a.quality_gate)
     if workstream_folder(home, a.id).exists():
         usage_error('workstream "%s" already exists' % a.id)
     branch = _init_branch(home)
@@ -137,11 +157,11 @@ def cmd_init(a):
         "goal": a.goal,
         "done_when": a.done_when,
         "integration_ref": a.integration_ref,
-        "policy": {"max_parallel": a.max_parallel, "push": a.push,
-                   "store_messages": False, "agent_does": list(a.agent_does or [])},
+        "policy": policy,
     }
     write_event(home, a.id, "workstream_created", data, write_status_file)
     print("workstream %s created in %s" % (a.id, home))
+    print(regime_line(policy["quality_gate"]))
 
 
 def _copy_cards(home, ws_id, a):
@@ -178,6 +198,9 @@ def cmd_add(a, _slug, ws_id, home):
         writes.append(("triaged", {"ids": [str(item["origin"])],
                                    "to": {"item": item["id"]}}))
     write_events(home, ws_id, writes, write_status_file)
+    warning = card_warning(definition, item["id"], item.get("gate"))
+    if warning:
+        print("delegate: " + warning, file=sys.stderr)
     print("item %s added to %s" % (item["id"], ws_id))
 
 
@@ -203,6 +226,7 @@ def load_workstream(slug, home, ws_id, with_pr=False):
     if with_pr:
         states = compute_states(definition, items, events, facts,
                                 read_pr_facts(home, items, states))
+    mark_waiting((events, definition, items), states, workstream_folder(home, ws_id))
     return events, skipped, definition, items, states
 
 
@@ -348,9 +372,19 @@ def cmd_decide(a, slug, ws_id, home):
     print("decision %s answered" % a.decision)
 
 
+def _waived_cards(events, items, states, folder):
+    """The cards of the last plan that still wait, with the hash the operator accepts unreviewed."""
+    planned = (last_plan(events) or {}).get("cards") or {}
+    found = {item["id"]: card_sha(item, folder) for item in items
+             if item["id"] in planned and item["id"] in waiting(items, states)}
+    if not found:
+        usage_error("no card waits for a plan review: run `workstream plan` first")
+    return found
+
+
 @writes_open_workstream
 def cmd_approve(a, slug, ws_id, home):
-    events, _, definition, _, _ = load_workstream(slug, home, ws_id)
+    events, _, definition, items, states = load_workstream(slug, home, ws_id)
     message = consume_message(slug, ws_id, events, a.message)
     route = approval_profiles(a.route)
     review_route = approval_profiles(a.review_route, review=True)
@@ -369,6 +403,8 @@ def cmd_approve(a, slug, ws_id, home):
         "allow_muse": bool(a.allow_muse),
         "message": {"id": a.message, "sha256": message_sha256(message)},
     }
+    if a.waive_plan_review:
+        data["plan_waived"] = _waived_cards(events, items, states, workstream_folder(home, ws_id))
     policy = definition.get("policy") if isinstance(definition.get("policy"), dict) else {}
     if policy.get("store_messages"):
         data["text"] = message_text(message)
@@ -433,30 +469,6 @@ def _close(slug, ws_id, home):
     print("workstream %s closed" % ws_id)
 
 
-@writes_open_workstream
-def cmd_card(a, slug, ws_id, home):
-    events, _, definition, items, states = load_workstream(slug, home, ws_id)
-    item = require_item(items, a.item)
-    if item.get("type") != "card":
-        usage_error('item "%s" is a %s, not a card' % (a.item, item.get("type")))
-    state = (states.get(a.item) or {}).get("state")
-    if state in CLOSED_STATES:
-        usage_error('item "%s" is already closed' % a.item)
-    if not Path(a.card).is_file():
-        usage_error("--card file not found: %s" % a.card)
-    if a.review_card and not Path(a.review_card).is_file():
-        usage_error("--review-card file not found: %s" % a.review_card)
-    cards = workstream_folder(home, ws_id) / "cards"
-    cards.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(a.card, cards / ("%s.md" % a.item))
-    data = {"item": a.item, "card": "%s.md" % a.item}
-    if a.review_card:
-        shutil.copyfile(a.review_card, cards / ("%s.review.md" % a.item))
-        data["review_card"] = "%s.review.md" % a.item
-    write_event(home, ws_id, "card_attached", data, write_status_file)
-    print("card %s attached" % a.item)
-
-
 def status_view(slug, ws_id, home, with_pr=False):
     """Everything `workstream status` shows: events, skipped names, definition, items, states."""
     events, skipped, definition, items, states = load_workstream(
@@ -483,6 +495,8 @@ def cmd_status(a):
     value = {"id": ws_id}
     value.update(definition)
     value["approval"] = approval
+    if required(definition):
+        value["plan_review"] = plan_summary(events, items, states)
     rendered = []
     for item in items:
         copy = dict(item)
@@ -549,6 +563,15 @@ def _add_definition_parsers(commands):
     init.add_argument("--agent-does", action="append",
                       choices=AGENT_DOES,
                       default=[])
+    init.add_argument("--plan-review", choices=("required", "off"), default="required",
+                      help="whether a card runs only after its plan was reviewed")
+    init.add_argument("--plan-review-route", help="reviewers of the plan; default: the configured "
+                                                  "review route of the orchestrator's family")
+    init.add_argument("--quality-gate", metavar="COMMAND",
+                      help="the project's gate script, when it is not scripts/qa.sh; `none` records a refusal")
+    init.add_argument("--gate-setup", metavar="COMMAND",
+                      help="prepares a fresh checkout (npm ci), to try a failed gate on the base")
+    init.add_argument("--show", action="store_true", help="print what init would record, create nothing")
     init.set_defaults(f=cmd_init)
 
     add = commands.add_parser("add")
@@ -616,18 +639,12 @@ def add_workstream_parser(sub):
     close.add_argument("--workstream")
     close.set_defaults(f=cmd_close)
 
-    card = commands.add_parser("card")
-    card.add_argument("item")
-    card.add_argument("--card", required=True)
-    card.add_argument("--review-card")
-    card.add_argument("--workstream")
-    card.set_defaults(f=cmd_card)
-
     nxt = commands.add_parser("next")
     nxt.add_argument("--workstream")
     nxt.add_argument("--json", action="store_true")
     nxt.set_defaults(f=cmd_next)
 
+    add_plan_parsers(commands)
     add_advance_parser(commands)
     add_read_parsers(commands)
     add_owner_parsers(commands)
@@ -641,6 +658,15 @@ def add_read_parsers(commands):
     from delegate_lib.ws_cli_read import add_read_parsers as _register
 
     _register(commands)
+
+
+def add_plan_parsers(commands):
+    """Register `card` and `plan`; imported here because both read this module."""
+    from delegate_lib.ws_card import add_card_parser
+    from delegate_lib.ws_plan_cli import add_plan_parser
+
+    add_card_parser(commands)
+    add_plan_parser(commands)
 
 
 def add_advance_parser(commands):
@@ -690,6 +716,8 @@ def _add_answer_parsers(commands):
     approve.add_argument("--allow-claude-review", action="store_true")
     approve.add_argument("--allow-muse", action="store_true",
                          help="the operator asked for Muse by name after seeing its warning")
+    approve.add_argument("--waive-plan-review", action="store_true",
+                         help="the operator lets the cards of the last plan run without its review")
     approve.add_argument("--workstream")
     approve.set_defaults(f=cmd_approve)
 

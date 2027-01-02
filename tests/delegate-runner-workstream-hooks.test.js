@@ -105,7 +105,7 @@ describe('delegate.py workstream hook and bind', () => {
   }
 
   function init(id, extra = [], home = repoDir) {
-    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass',
+    return ok(['init', id, '--goal', 'ship it', '--done-when', 'tests pass', '--plan-review', 'off',
       '--home', home, '--integration-ref', 'main', ...extra]);
   }
 

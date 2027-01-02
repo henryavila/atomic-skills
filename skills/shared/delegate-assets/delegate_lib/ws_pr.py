@@ -15,7 +15,7 @@ GREEN_CONCLUSIONS = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
 FAILED_STATES = frozenset({"FAILURE", "ERROR"})
 GREEN_STATES = frozenset({"SUCCESS"})
 GH_TIMEOUT_SECONDS = 15
-PR_FIELDS = "number,state,url,mergeable,statusCheckRollup"
+PR_FIELDS = "number,state,url,mergeable,headRefOid,statusCheckRollup"
 
 
 def gh_executable():
@@ -49,6 +49,14 @@ def _checks_fact(checks):
     return "ci_green"
 
 
+def _head_checks(checks):
+    """The checks of the pull request's head; `none` when nothing really passed."""
+    fact = _checks_fact(checks)
+    passed = any(isinstance(check, dict) and "SUCCESS" in (check.get("conclusion"), check.get("state"))
+                 for check in checks or [])
+    return "none" if fact == "ci_green" and not passed else fact
+
+
 def reduce_pull_requests(rows: Any) -> Dict[str, Any]:
     """One reduced fact from the `gh pr list` answer."""
     if not isinstance(rows, list):
@@ -57,6 +65,8 @@ def reduce_pull_requests(rows: Any) -> Dict[str, Any]:
         return {"ci": "no_pr", "url": None, "number": None}
     pull = rows[0] if isinstance(rows[0], dict) else {}
     fact = {"url": pull.get("url"), "number": pull.get("number")}
+    if pull.get("headRefOid"):
+        fact.update(head=pull["headRefOid"], checks=_head_checks(pull.get("statusCheckRollup")))
     state = str(pull.get("state") or "").upper()
     if state == "MERGED":
         fact["ci"] = "merged"

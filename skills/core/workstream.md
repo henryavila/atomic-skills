@@ -90,7 +90,7 @@ Present the panel from those JSON outputs:
 ### `init`
 
 1. Ask for what the operator has not said yet: the goal (one sentence), the done-when (what proves it is finished) and a short id. Propose wording, never invent a goal.
-2. Show the four facts that will be recorded and wait for the operator to confirm them: id, goal, done-when and home. The home is a worktree of its own, `<repo>-delegate/<id>` beside the primary tree on the branch `workstream/<id>`, cut from `origin/main`; when the project integrates elsewhere, show the ref and pass `--integration-ref`.
+2. Read `{{ASSETS_PATH}}/workstream-checks.md`. Show what will be recorded and wait for the operator to confirm it: id, goal, done-when, home, the reviewers of the plan and the project's quality gate (`init ... --show` prints both and creates nothing). The home is a worktree of its own, `<repo>-delegate/<id>` beside the primary tree on the branch `workstream/<id>`, cut from `origin/main`; when the project integrates elsewhere, show the ref and pass `--integration-ref`.
 3. After the confirmation, run:
    ```bash
    python3 {{ASSETS_PATH}}/delegate.py workstream init <id> --goal "<goal>" --done-when "<done-when>" --create-home [--integration-ref <ref>]
@@ -154,39 +154,40 @@ Only for a `decision` that is still open; an answered or dropped one is refused,
 
 ### `policy`
 
-1. Show `policy` from `workstream status --json`: `max_parallel`, `push` (`manual` or `always`), `store_messages` and `agent_does`. Without a request to change it, stop there.
+1. Show `policy` from `workstream status --json`: `max_parallel`, `push` (`manual` or `always`), `store_messages`, `agent_does`, `plan_review` with its route, `quality_gate` and `gate_setup`. Without a request to change it, stop there.
 2. State the exact change and its effect: `push always` lets the agent push and open pull requests, `merge_on_green_ci` lets it merge, `remove_integrated_worktree` lets it delete integrated worktrees and branches, and `store_messages true` commits the operator's words to the repository. Wait for the explicit yes.
 3. Capture that yes as in `decide` (hook id or `workstream say`) and record only the keys that change; `--agent-does` replaces the whole list and `--no-agent-does` empties it:
    ```bash
-   python3 {{ASSETS_PATH}}/delegate.py workstream policy set [--max-parallel <n>] [--push manual|always] [--store-messages true|false] [--agent-does <name>]... [--no-agent-does] --message <id> [--workstream <id>]
+   python3 {{ASSETS_PATH}}/delegate.py workstream policy set [--max-parallel <n>] [--push manual|always] [--store-messages true|false] [--agent-does <name>]... [--no-agent-does] [--plan-review required|off] [--plan-review-route <profiles>] [--quality-gate <command>|none] [--gate-setup <command>] --message <id> [--workstream <id>]
    ```
 
 ### `start`
 
 Only when the operator explicitly asks to start or continue a leva. Read `workstream status --json` and `workstream next --json` first.
 
-**A leva is open** (`batch.open === true`): show its readiness summary (`can_close`, `reasons`, `state_file`, `spent`/budget, verdicts). When `approval` covers the route of every card still to run, go to step 6 with no table and no new yes. When it does not (a card came in with another route), do steps 2 to 6 for those cards without `batch open`.
+**A leva is open** (`batch.open === true`): show its readiness summary (`can_close`, `reasons`, `state_file`, `spent`/budget, verdicts). When `approval` covers the route of every card still to run, go to step 7 with no table and no new yes. When it does not (a card came in with another route), do steps 2 to 7 for those cards without `batch open`.
 
 **No leva is open:**
 
 1. List the cards of the next leva: the items the last leva carried, the ones that wait outside it and what the living state file calls the next leva. A card that is not registered yet, or has no route, is prepared first as `atomic-skills:delegate` says (worktree, `workstream add card`, `workstream card`); preparing launches nothing and needs no yes. With no card at all, say so and stop.
-2. Show the batch table, one row per card. The routes are the ones on the item; the model is that of the first profile of the route, and for the route `orchestrator` it is the model of the session that runs the leva ("Claude"):
+2. Have the plan reviewed before the table, as `{{ASSETS_PATH}}/workstream-checks.md` says: write the plan, run the review it prints, correct the cards once, record the review. It needs no yes.
+3. Show the batch table, one row per card. The routes are the ones on the item; the model is that of the first profile of the route, and for the route `orchestrator` it is the model of the session that runs the leva ("Claude"):
 
    | # | Task | Role | Model | Executor route | Review route | Cheap reviewer |
    |---|---|---|---|---|---|---|
 
-   Below it, show the leva number, the living state file (`batch.state_file` of the last leva, or the path you propose for the first one), the package branch and the budget when there are any, and every warning a profile of the route carries. "Cheap reviewer" is `none` or a named profile; the yes covers it, or a Muse profile, only when the table names it.
-3. Wait for the explicit yes to this table. Asking for `start` is not that yes, and a changed table needs a new one. Then get the message id as in `decide`: the hook's `<m-id>` for that reply, or `workstream say` with its literal text.
-4. Open the leva, with the weekly percentage read from the host's meter (`get_usage`) and one `--item` per card or item of the table that the last leva did not carry:
+   Below it, show the leva number, the living state file (`batch.state_file` of the last leva, or the path you propose for the first one), the package branch and the budget when there are any, every warning a profile of the route carries, and the result of the plan review: what you changed and what stays for the operator. "Cheap reviewer" is `none` or a named profile; the yes covers it, or a Muse profile, only when the table names it.
+4. Wait for the explicit yes to this table. Asking for `start` is not that yes, and a changed table needs a new one. Then get the message id as in `decide`: the hook's `<m-id>` for that reply, or `workstream say` with its literal text.
+5. Open the leva, with the weekly percentage read from the host's meter (`get_usage`) and one `--item` per card or item of the table that the last leva did not carry:
    ```bash
    python3 {{ASSETS_PATH}}/delegate.py workstream batch open <n> --state <living state file> --weekly-pct <n> [--package-branch <branch>] [--budget-tokens <n>] [--budget-weekly-pct <n>] [--item <id>]... [--workstream <id>]
    ```
-5. Approve the route with that same yes. The last approval replaces the earlier one, so name every executor and reviewer profile of every card of the leva, not only the new ones:
+6. Approve the route with that same yes. The last approval replaces the earlier one, so name every executor and reviewer profile of every card of the leva, not only the new ones:
    ```bash
-   python3 {{ASSETS_PATH}}/delegate.py workstream approve --message <id> --route <profiles> --review-route <profiles> [--allow-claude-review] [--allow-muse] [--workstream <id>]
+   python3 {{ASSETS_PATH}}/delegate.py workstream approve --message <id> --route <profiles> --review-route <profiles> [--allow-claude-review] [--allow-muse] [--waive-plan-review] [--workstream <id>]
    ```
    If the runner refuses, show the refusal and stop: no card runs. The leva stays open and the message stays usable; `start` resumes here.
-6. Run `atomic-skills:batch` in this conversation, or tell the operator to run it in a separate orchestrator session. It finds the open leva and its approved route, runs the cards and closes the leva without asking again. Where that skill is not installed (it is Claude Code only), say so before step 3 and open nothing.
+7. Run `atomic-skills:batch` in this conversation, or tell the operator to run it in a separate orchestrator session. It finds the open leva and its approved route, runs the cards and closes the leva without asking again. Where that skill is not installed (it is Claude Code only), say so before step 4 and open nothing.
 
 ### `pr`
 
@@ -238,7 +239,6 @@ Exit 2 means a pending pull request settled: the changed cards are on stderr as 
 
 ## Privacy and Audit Trail
 
-- **Messages** captured by hook (`source: "hook"`) or `workstream say` (`source: "cli"`) keep their text only in local `inbox.jsonl` outside the repository (`$ATOMIC_SKILLS_HOME/delegate/workstreams/<slug>/<id>/inbox.jsonl`) by default (`policy.store_messages: false`), whereas `policy.store_messages: true` commits `text` on `decided`/`approved`/`advanced` events under `.atomic-skills/workstreams/<id>/events/` and exposes `approval.text` in `workstream status --json`; locally, message text is printed only by `workstream inbox` (text/`--json`), `workstream say --json` (the captured message object), and the `Stop` hook block reason (truncated to 80 characters), while `status` and `next` show only untriaged message ids and counts.
-- `policy.store_messages` defaults to `false`: `decide`, `approve` and `advance --message` events commit only the message id and SHA-256 hash (`message` + `message_sha256` on `decided`, nested `message: {id, sha256}` on `approved` and `advanced`) and omit `text` unless `policy.store_messages` is `true` (when `true`, `text` is stored on the event).
+- **Messages** captured by hook or `workstream say` keep their text only in the local `inbox.jsonl`, outside the repository, by default (`policy.store_messages: false`): the events of `decide`, `approve` and `advance --message` commit only the message id and its SHA-256 hash. `policy.store_messages: true` commits the `text` on those events too and shows `approval.text` in `status --json`. Locally, message text is printed only by `workstream inbox`, `workstream say --json` and the `Stop` hook block reason (80 characters); `status` and `next` show ids and counts. `{{ASSETS_PATH}}/delegate-workstream.md` has the fields.
 - **`inbox` items** created with `workstream add inbox --text` commit their `text` in `item_created` and expose it in `status --json` and `inbox --json`, while `status`/`next` plain text and hooks omit item `text`.
 - `workstream say` combined with single-use `--message`, recorded `source`/session/timestamp, and the `<HARD-GATE>` above provides a procedural consent audit trail (the CLI cannot cryptographically prove a human typed `--text`).

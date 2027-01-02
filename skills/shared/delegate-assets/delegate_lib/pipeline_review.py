@@ -20,6 +20,7 @@ from delegate_lib.failures import (
 from delegate_lib.fix_round import (
     FixRoundRequest, StepRequest, fix_round, observed_gate,
 )
+from delegate_lib.gate_base import base_line
 from delegate_lib.gate_host import (
     gate_note_lines, gate_record_fields,
 )
@@ -344,6 +345,8 @@ def pipeline_summary(st, c, head):
         lines.append(st.review_second_line)
     lines.append(pipeline_gate_line(st))
     lines += gate_note_lines(st.gate_result)
+    if st.gate_base:
+        lines.append(base_line(st.gate_base))
     fix_lines = fix_step_lines(st.fix, st.a.gate)
     lines += fix_lines
     lines.append(f"- full step outputs: {details}")
@@ -418,6 +421,8 @@ def pipeline_record(st, c, head, summary_file):
         rec["deviation"] = c["deviation"]
     if st.a.diff_exclude:
         rec["diff_excluded"] = st.a.diff_exclude
+    if st.gate_base:
+        rec["gate_base"] = st.gate_base
     if st.pending_file:
         rec["pending"] = str(st.pending_file)
     if st.fix_file:

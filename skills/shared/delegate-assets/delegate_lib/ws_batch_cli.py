@@ -15,8 +15,10 @@ from delegate_lib.ws_batch import (
     CLOSE_MESSAGE, POINT_KEYS, batch_check, batches, carried_items, open_batch,
     refresh_pr_fact,
 )
+from delegate_lib.ws_batch_gate import add_batch_gate_parser
 from delegate_lib.ws_cli import consume_message, load_workstream, open_events
 from delegate_lib.ws_items import fold_events
+from delegate_lib.ws_quality import opening
 from delegate_lib.ws_render import write_status_file
 from delegate_lib.ws_resolve import require_slug, resolve_workstream, valid_id
 from delegate_lib.ws_state import untriaged_messages
@@ -82,8 +84,10 @@ def _opening(a, home, ws_id, fixed):
         usage_error('batch "%s" is still open; close it first' % current["id"])
     if any(batch["id"] == a.batch for batch in batches(events)):
         usage_error('batch "%s" was already used in this workstream' % a.batch)
-    _, items = fold_events(events)
+    definition, items = fold_events(events)
+    quality = opening(definition, home, a.package_branch)
     return {
+        **({"quality": quality} if quality else {}),
         "batch": a.batch,
         "state_file": a.state,
         "package_branch": a.package_branch,
@@ -162,7 +166,8 @@ def _closing(a, target, batch_id, pr_fact):
                 untriaged_messages(read_inbox(slug, ws_id), events)
                 if not forced or str(message["id"]) != a.message]
     return {"batch": batch_id, "carried": carried_items(batch, loaded, states, a.force),
-            "carried_messages": messages, "forced": forced, **facts}
+            "carried_messages": messages, "forced": forced, **facts,
+            **({"debt": (pr_fact or {}).get("debt")} if batch["quality"] else {})}
 
 
 def cmd_batch_close(a):
@@ -220,6 +225,8 @@ def add_batch_parser(commands):
     usage.add_argument("batch", nargs="?")
     _point_arguments(usage, False)
     usage.set_defaults(f=cmd_batch_usage)
+
+    add_batch_gate_parser(actions)
 
     close = actions.add_parser("close")
     close.add_argument("batch", nargs="?")

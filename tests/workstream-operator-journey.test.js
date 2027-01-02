@@ -122,11 +122,21 @@ describe('the operator journey through /atomic-skills:workstream', () => {
     ok(['pipeline', '--workstream', 'WS', '--item', 'C1'], { FAKE_SEQ_DIR: seq });
   }
 
+  // The review of the plan, as the skill asks before it shows the table.
+  function reviewPlan() {
+    const printed = ws('plan').trim().split('\n').at(-1).split(' ');
+    const words = printed.slice(printed.indexOf('review'));
+    ok(words);
+    ws('plan', '--reviewed', words[words.indexOf('--id') + 1]);
+  }
+
   it('goes from init to close with one yes for the route and one per pull request step', () => {
-    ws('init', 'WS', '--goal', 'ship it', '--done-when', 'tests pass', '--create-home');
+    ws('init', 'WS', '--goal', 'ship it', '--done-when', 'tests pass', '--create-home',
+      '--plan-review-route', 'codex-review');
     prepareCard();
     const refused = runDelegate(['pipeline', '--workstream', 'WS', '--item', 'C1'], env, repoDir);
     assert.notEqual(refused.status, 0, 'no card runs before start');
+    reviewPlan();
 
     const yes = say('yes to the table');
     ws('batch', 'open', '1', '--state', join(home, 'STATE.md'), '--weekly-pct', '10', '--item', 'C1');

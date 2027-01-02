@@ -11,8 +11,10 @@ from delegate_lib.config import MODELS
 from delegate_lib.core import usage_error
 from delegate_lib.ws_approval import latest_approval, normalize_profiles
 from delegate_lib.ws_cli import open_events
+from delegate_lib.ws_items import fold_events
+from delegate_lib.ws_plan import PLAN_FILE
 from delegate_lib.ws_resolve import resolve_workstream
-from delegate_lib.ws_store import repo_slug
+from delegate_lib.ws_store import repo_slug, workstream_folder
 
 APPROVE_HINT = "run `workstream approve --message <id> --route <profiles> --review-route <profiles>` first"
 
@@ -47,6 +49,14 @@ def _refuse_own_consent(a):
                     "Claude reviewer may run" % given[-1])
 
 
+def _plan_route(a, home, ws_id, events):
+    """The reviewers `init` showed for the workstream's own plan; empty for any other review."""
+    if a.kind != "plan" or Path(a.artifact).resolve() != (workstream_folder(home, ws_id) / PLAN_FILE).resolve():
+        return ()
+    policy = fold_events(events)[0].get("policy")
+    return tuple((policy.get("plan_review_route") or ()) if isinstance(policy, dict) else ())
+
+
 def workstream_consent(a, cwd):
     """The consent the latest approval of `--workstream` holds; exit 2 when the
     workstream is unknown or closed."""
@@ -55,7 +65,11 @@ def workstream_consent(a, cwd):
     if not slug:
         usage_error("--workstream needs a --cwd inside a git repository")
     ws_id, home = resolve_workstream(slug, a.workstream)
-    approval = latest_approval(open_events(Path(home), ws_id))
+    events = open_events(Path(home), ws_id)
+    plan_route = _plan_route(a, home, ws_id, events)
+    if plan_route:
+        return Consent(ws_id, plan_route)
+    approval = latest_approval(events)
     if approval is None:
         return Consent(ws_id, reason="workstream %s has no approved route: %s" % (ws_id, APPROVE_HINT))
     return Consent(ws_id, tuple(normalize_profiles(approval.get("review_route"), review=True)),
