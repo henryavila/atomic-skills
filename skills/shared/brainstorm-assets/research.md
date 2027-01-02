@@ -1,6 +1,6 @@
 # brainstorm — Research digest (B0b) lazy asset
 
-Read after B0 Interview is ratified and **before** `atomic-skills:debate --gate`.
+Read after B0 Interview is ratified and **before** the debate of step B1.
 Multi-phase DESIGN always produces a repo research digest. **No web research.**
 
 ## Output path
@@ -58,5 +58,5 @@ is acceptable (see `process-receipt.md`).
 
 ## After research
 
-Proceed to B1 — always `atomic-skills:debate --gate` with Interview forks as
+Proceed to B1 — always the debate with `--gate` and Interview forks as
 agenda. Exempt lanes (ad-hoc / single-task / `adopt`) do not require this digest.

@@ -20,7 +20,7 @@ Present after Phase 3 (audit stop) or after final reaudit.
 | 1 | … | … | … |
 
 **Suggestion:** run `atomic-skills:review-code` on the fix diff for blind correctness;
-run full suite / smoke before release. Prefer composition: fix / parallel-dispatch →
+run full suite / smoke before release. Prefer composition: fix / delegate →
 re-run `audit-delivery --mode=reaudit --out=…`.
 ```
 

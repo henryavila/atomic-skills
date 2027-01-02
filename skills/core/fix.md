@@ -84,7 +84,11 @@ Present the Test List to the user:
 > ...
 > Minimum 3, typical 5-8. Proceed?
 
-Wait for user approval.
+Wait for user approval. When the bug is already a card of an open leva with its route approved, that yes exists: show the list and go on.
+
+**Who writes the fix.** Phases 1 and 2, the Test List and the regression test of 3b are yours in every case. The code of 3c follows the user's setup:
+- **No delegation in the user's or the project's instructions, or you hold a task card:** write it yourself, here.
+- **Delegation in force:** run `python3 {{ASSETS_PATH}}/delegate.py route --role fix` and follow `atomic-skills:delegate`. With the executor `orchestrator`, you write and commit the code and the pipeline runs the gate and the review. With any other executor, write a `fix` card with the root cause (file, line, mechanism), the code of the regression test, its failing output and the Test List; the executor commits that test and does 3c to 3f, and you do Phase 4. Do not commit the failing test before the pipeline starts: the base would be red by your own hand, and a failed gate would be blamed on it. Outside a workstream, show the Test List and the batch table together: one yes covers both.
 
 **3b. Write the regression test:**
 - The exact case from the bug report — must FAIL in the current state
@@ -134,6 +138,10 @@ This is **distinct** from the two other caps: the **5-hypothesis cap** (Phase 2)
 - Run `git diff` — review the changes
 - Confirm the fix is minimal (does not touch unrelated code)
 - Run the full test suite one last time
+- Repeat the steps of the symptom from Phase 1 and look at the result.
+
+  **Done means the user sees it.** Before you call work done, look at the result where the user meets it: the open screen, the answer of the command they type, the file they receive, the version they install. A change with no such surface is checked at the output its caller reads. A green test, an exit 0, a merged pull request or a log line is an indirect sign: report it as what it is, never as the result. If you cannot look, say what nobody has seen yet and who can look.
+
 - **Completion check** (all three must be true):
   1. Test List is empty (all items implemented)
   2. Every input partition has at least one test
@@ -206,3 +214,4 @@ Report:
 - Test List completion: [all items done / N remaining]
 - Mental mutation: [N conditions checked, N tests added]
 - Full suite: [passed/failed]
+- Seen by: [what you looked at where the user meets it, or what nobody has seen yet]

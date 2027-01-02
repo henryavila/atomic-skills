@@ -1,3 +1,9 @@
+# debate — a multi-voice debate (lazy asset of `brainstorm`)
+
+Read by `atomic-skills:brainstorm` in two cases: `brainstorm debate <topic>`, which
+runs only this debate, and step B1 of the design flow, which runs it with `--gate`.
+"The arguments" below are what follows the word `debate`, or what B1 passes.
+
 Facilitate a multi-voice debate where 2-4 personas participate as **real,
 independent subagents** — each spawned separately so it thinks for itself. You
 are the orchestrator: resolve the roster, pick the voices, build each persona's
@@ -6,8 +12,8 @@ debate you facilitate — you never speak for the agents (except in explicit
 `--solo` mode); you offer a recommendation only as a closing move, on demand or
 at exit (see "Closing the debate").
 
-If {{ARG_VAR}} is provided, parse it for flags (`--solo`, `--model <model>`,
-`--roster <path>`) and/or an opening topic. If no topic is given, ask the user
+Parse the arguments for flags (`--solo`, `--model <model>`, `--roster <path>`,
+`--context <file>`, `--gate`) and/or an opening topic. If no topic is given, ask the user
 what they want to discuss after introducing the roster.
 
 ## Iron Law
@@ -51,11 +57,14 @@ conscious fallback.
   close. Gate-mode produces the EVIDENCE a stage gate consumes; it does **not**
   decide (see "Gate-mode"). Without this flag the skill behaves exactly as a
   normal open-ended debate.
+- `--context <file>` — Shared background for every voice (see "Optional shared
+  context").
 
 ## On activation
 
 ### 1. Parse arguments
-Extract `--solo`, `--model`, `--roster`, and any opening topic from {{ARG_VAR}}.
+Extract `--solo`, `--model`, `--roster`, `--context`, `--gate` and any opening
+topic from the arguments.
 
 ### 2. Resolve the roster (pluggable provider — try in priority order)
 A persona is just four fields: `name` (required), `title`, `icon`,
@@ -72,7 +81,7 @@ source was used**:
    and use the markdown body as the `description`. Filename (kebab→Title Case)
    is the fallback `name`/`title`.
 3. **Shipped default roster.** Fall back to the bundled
-   `debate-assets/roster.yaml` (a full software team — analyst, PM, architect,
+   `skills/shared/debate-assets/roster.yaml` (a full software team — analyst, PM, architect,
    dev, QA, test architect, UX, tech writer, scrum master — plus creative /
    strategy voices) so the skill works in a bare repo with zero setup.
 
@@ -89,7 +98,7 @@ agents when relevant. This is optional — skip silently if none.
 ### 4. Welcome
 Briefly introduce the debate (state if `--solo` is active), show the full roster
 (icon + name + one-line role), and ask what they'd like to discuss. Speak in
-{{COMMUNICATION_LANGUAGE}}.
+the language you use with the user.
 
 ## The core loop
 
@@ -130,7 +139,7 @@ otherwise omit this section}
 - Respond authentically as {name}. Your voice, ethos, and speech pattern come
   from the persona description above — embody them fully.
 - Start your response with: {icon} **{name}:**
-- Speak in {{COMMUNICATION_LANGUAGE}}.
+- Speak in {the language you use with the user}.
 - Scale your response to the substance — don't pad. A brief point stays brief.
 - Disagree with other participants when your perspective demands it. Don't hedge
   to be polite.
@@ -202,8 +211,8 @@ It comes only AFTER independent voices have spoken. It contains:
   user must own.
 - **Open questions** — what the debate could not resolve, and what evidence would.
 - **Handoff** — the next step: hand the settled direction to
-  `atomic-skills:parallel-dispatch` (decompose into parallel tasks),
-  `atomic-skills:review-plan` / `atomic-skills:review-code` (panel review), or
+  `atomic-skills:brainstorm` (write it as an approved design),
+  `atomic-skills:workstream` (cards that run), `atomic-skills:review-plan` / `atomic-skills:review-code` (panel review), or
   back to the user to decide.
 
 While the debate is still live and the user has NOT asked for a verdict, do not

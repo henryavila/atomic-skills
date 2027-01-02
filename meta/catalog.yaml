@@ -27,7 +27,7 @@ core:
   fix:
     name: fix
     title: 'Fix — Root Cause + TDD'
-    description: 'Root cause diagnosis + TDD fix. Use when you find a bug or unexpected behavior.'
+    description: 'Use when something is broken: a bug, an error, a failing test or unexpected behavior. Finds the root cause, writes a test that fails for it, then fixes the code; the code follows the delegate route when one is configured.'
     value_pitch: >
       AI agents love to jump to fixes — patch the first plausible line,
       declare victory, ship the regression. `fix` forces the detective path
@@ -73,7 +73,7 @@ core:
   save-and-push:
     name: save-and-push
     title: 'Save & Push — Commit + Memory + Push'
-    description: 'Review conversation, save learnings to memory, commit and push work.'
+    description: 'Use when a piece of work is finished or the session is ending. Saves what was learned to memory, commits in logical groups and pushes the branch.'
     value_pitch: >
       Ending a session sloppily means a leaked `.env`, one giant unrelated
       blob commit, and learnings lost to context death. `save-and-push`
@@ -119,7 +119,7 @@ core:
   release:
     name: release
     title: 'Release — Chooser + GH Release + npm stage'
-    description: 'Cut a GitHub Release with a deterministic semver chooser (plan/apply/ship). Optional npm uses stage-only Trusted Publisher Action + human 2FA — never invent the bump or npm publish directly.'
+    description: 'Use when it is time to cut a version or a GitHub Release. A deterministic chooser picks the semver bump (plan/apply/ship); npm, when used, goes through a stage-only Trusted Publisher Action plus human 2FA. Never invent the bump or run npm publish directly.'
     value_pitch: >
       Agents invent semver (feature as patch) and run `npm publish` from the
       laptop. `release` refuses to guess: `scripts/release` classifies the
@@ -175,7 +175,7 @@ core:
   review-plan:
     name: review-plan
     title: 'Review Plan — Adversarial, by Another Model Family'
-    description: 'Adversarial review of an implementation plan by reviewers of another model family, through the delegate runner, optionally against its source artifacts (PRD, specs, designs) and initiatives; you verify the findings and edit the plan once with the accepted ones. --mode=ground-truth checks the plan against the code instead.'
+    description: 'Use before implementing a plan, to have another model family look for gaps in it. Runs through the delegate runner, optionally against the source artifacts (PRD, specs, designs) and initiatives; you verify the findings and edit the plan once with the accepted ones. --mode=ground-truth checks the plan against the code instead.'
     value_pitch: >
       A plan reviewed by its own author inherits every blind spot that wrote
       it — the gaps read as completeness from the inside. `review-plan` hands
@@ -258,7 +258,7 @@ core:
   review-code:
     name: review-code
     title: 'Review Code — Adversarial, by Another Model Family'
-    description: 'Adversarial review of code changes given a git ref (branch, commit, or range), a scope keyword (wip | branch | all), or no argument (interactive scope picker over uncommitted work and branch commits). Reviewers of another model family read the diff through the delegate runner; you verify the findings, and confirmed majors become one fix.'
+    description: 'Use when code is written and needs a review: uncommitted work, a branch, a commit or a range (wip | branch | all, or no argument to pick). Reviewers of another model family read the diff through the delegate runner; you verify the findings, and confirmed majors become one fix.'
     value_pitch: >
       Reviewing your own diff in the same context that wrote it inherits
       every blind spot and rationalization. `review-code` hands the diff to a
@@ -332,7 +332,7 @@ core:
   prompt:
     name: prompt
     title: 'Prompt — Generate Optimized Prompt'
-    description: 'Generate an optimized, self-contained prompt from a task description. Use when you need a precise prompt with exact file paths and guardrails.'
+    description: 'Use when another agent or session will do a task and needs a precise prompt. Reads the codebase and writes a self-contained brief with exact file paths, guardrails and acceptance criteria.'
     value_pitch: >
       Hand an agent a vague task and you get a vague result — it guesses
       paths, invents constraints, and drifts from what you meant. `prompt`
@@ -351,14 +351,14 @@ core:
       - 'You will hand off the work to a different session'
     when_not_to_use:
       - 'You will execute the task in this same session'
-      - 'You need a multi-phase plan (use project)'
-      - 'You want to dispatch many tasks (use parallel-dispatch)'
+      - 'What to build is still open (use brainstorm)'
+      - 'You have a list of code tasks to run (use delegate or workstream)'
     examples:
       - command: '/atomic-skills:prompt "refactor auth middleware to use new session API"'
         description: 'Generate a precise prompt with file paths and guards'
       - command: '/atomic-skills:prompt'
         description: 'Skill asks for task interactively'
-    related: [parallel-dispatch, fix]
+    related: [delegate, fix]
     tags: [meta, generation, planning]
     ide_compatibility: [claude-code, antigravity, cursor, codex]
     requires_args: false
@@ -379,7 +379,7 @@ core:
   hunt:
     name: hunt
     title: 'Hunt — Adversarial Tests'
-    description: 'Write adversarial tests for existing code to find hidden bugs. Use when code lacks tests or you suspect untested edge cases. Requires a bounded scope — one class or function per run.'
+    description: 'Use when existing code lacks tests or you suspect untested edge cases. Writes adversarial tests from the spec to find hidden bugs, one class or function per run.'
     value_pitch: >
       Asking an agent to "add tests" produces happy-path tests that mirror
       the code — they confirm bugs instead of catching them. `hunt` writes
@@ -425,114 +425,15 @@ core:
     iron_law: 'NO HUNT WITHOUT BOUNDED SCOPE.'
     schema_version: '0.2'
 
-  parallel-dispatch:
-    name: parallel-dispatch
-    title: 'Parallel Dispatch — Independent Tasks'
-    description: "Dispatch a user-provided list of independent tasks to N parallel sessions with verified scope isolation and a batch id for tracking. Validates parallelism benefit (Q1-Q4 HARD-GATE) before exploring; proves scope disjointness via pairwise grep before generating prompts. Use when the user brings a consolidated task list — this skill does NOT invent tasks."
-    value_pitch: >
-      Fire off parallel agents that happen to touch the same files and you
-      get merge conflicts, clobbered work, and runs you throw away.
-      `parallel-dispatch` refuses to launch until it has *proven* the task
-      scopes are disjoint — pairwise grep across every pair, verified
-      isolation rather than hopeful isolation — then dispatches the batch
-      under one tracking id. You walk away; N agents work in true parallel
-      and their results merge clean.
-    purpose: >
-      Validate that a finalized task list is genuinely parallelizable, prove
-      scope disjointness mechanically, and dispatch it to N isolated sessions
-      under one batch id — so independent work runs concurrently without
-      collisions. This skill dispatches your list; it does not invent tasks.
-    when_to_use:
-      - 'You have a finalized list of independent tasks'
-      - 'Tasks have concrete file-path scopes'
-      - 'You will be away while agents run'
-    when_not_to_use:
-      - 'Work fits in the current session'
-      - 'The list is still exploratory'
-      - 'Tasks have hard sequential dependencies'
-    examples:
-      - command: '/atomic-skills:parallel-dispatch task-list.md'
-        description: 'Dispatch validated task list'
-    related: [parallel-dispatch-audit, prompt]
-    tags: [parallelism, dispatch, workflow]
-    ide_compatibility: [claude-code]
-    requires_args: true
-    mutates_repo: true
-    network_required: false
-    argument_hint: '<task-list.md|inline tasks>'
-    one_liner: 'Dispatch a task list to N parallel sessions with verified isolation'
-    emoji: '🚀'
-    version_added: '1.6.0'
-    args:
-      - name: task-list
-        kind: positional
-        required: true
-        description: 'Path to the markdown file containing the finalized task list.'
-    output_artifacts:
-      - '.atomic-skills/dispatches/<batch-id>.md'
-    dependencies: [git]
-    iron_law: 'NO LAUNCH WITHOUT MECHANICAL SCOPE ISOLATION.'
-    schema_version: '0.2'
-
-  parallel-dispatch-audit:
-    name: parallel-dispatch-audit
-    title: 'Parallel Dispatch — Audit'
-    description: "Audit the output of a parallel-dispatch batch. Reads the plan file, verifies each agent's deliverables on disk against the user's original request, applies cosmetic fixes, and produces a report with pending decisions. HARD-GATEs on active batch (<2min commits) and read-only mode (≥5 issues). Use after parallel-dispatch agents complete."
-    value_pitch: >
-      A green commit can sit on top of an empty file, and a still-running
-      agent looks identical to a failed one. `parallel-dispatch-audit` opens
-      each deliverable on disk and reads the content against the original
-      plan — commit messages don't count as proof. It applies cosmetic fixes
-      only when the batch is clean; the moment it finds five or more issues
-      (or scope drift, a missing deliverable, a destructive op) it flips to
-      read-only and escalates with evidence, because piecemeal fixes would
-      hide that the plan itself was wrong.
-    purpose: >
-      Independently verify what a parallel-dispatch batch actually produced —
-      reading each deliverable on disk against the original request, applying
-      only cosmetic fixes, and flipping to read-only escalation with evidence
-      the moment the work diverges (≥5 issues, scope drift, or a missing
-      deliverable).
-    when_to_use:
-      - 'A parallel-dispatch batch has completed'
-      - 'You need objective verification of agent outputs'
-    when_not_to_use:
-      - 'Agents are still running (commits less than 2 min old)'
-      - 'You want to refactor what agents wrote (out of scope)'
-      - 'System residual / intent-vs-delivered delivery audit (use audit-delivery — hard on phase-done; plan-end intentVsDelivered is separate)'
-    examples:
-      - command: '/atomic-skills:parallel-dispatch-audit onboard-ci'
-        description: 'Audit batch by slug'
-    related: [parallel-dispatch, audit-delivery]
-    tags: [parallelism, audit, review, quality]
-    ide_compatibility: [claude-code]
-    requires_args: false
-    mutates_repo: true
-    network_required: false
-    argument_hint: '[batch-slug]'
-    one_liner: 'Verify each batch deliverable on disk; fix or escalate with evidence'
-    emoji: '👁️'
-    version_added: '1.6.0'
-    args:
-      - name: slug
-        kind: positional
-        required: false
-        description: 'Batch slug to audit. Defaults to the most recent dispatch.'
-    output_artifacts:
-      - '.atomic-skills/dispatches/<slug>.md (annotated with audit results)'
-    dependencies: [git]
-    iron_law: 'NO CONCLUSION WITHOUT EVIDENCE FROM DISK.'
-    schema_version: '0.2'
-
   brainstorm:
     name: brainstorm
     title: 'Brainstorm — Divergent DESIGN front-half'
-    description: 'Turn an open idea into a committed, critic-approved design.md — Interview, research-digest, always debate --gate, user ratify, write, critic. Use before writing a multi-phase plan when the WHAT/WHY and chosen approach are not yet decided.'
+    description: 'Use when what to build or how is still open, or to hear opposing views ("debate this"). Runs an interview, research, a debate between independent voices and a critic, and ends in an approved design.md; `brainstorm debate <topic>` runs only the debate.'
     value_pitch: >
       The failure this prevents is premature convergence — locking onto the
       first workable approach and writing it up as "the design". `brainstorm`
       widens before it narrows: it runs a user **Interview**, a repo
-      **research-digest**, always invokes `atomic-skills:debate --gate`, lets
+      **research-digest**, always runs its debate step, lets
       the user ratify, writes a sectioned `design.md`, and gates it with
       `lint-design` plus a fresh independent critic — never panel consensus.
       `lint-design` always requires **Context**, **Non-goals**, **Interview**,
@@ -545,7 +446,7 @@ core:
       design.md — diverging across real alternatives before converging — so
       the plan that follows is built on a deliberate decision, not the first
       approach that happened to work. Multi-phase always runs B0 Interview →
-      B0b research-digest → B1 `debate --gate` → B2 user ratify → B3 write +
+      B0b research-digest → B1 debate → B2 user ratify → B3 write +
       `lint-design` → B4 critic → B5 handoff (no skip ladder; assets under
       `brainstorm-assets/`). Section lint requires Context, Non-goals,
       Interview, Decisions, and Chosen approach on every design (Blast radius
@@ -554,31 +455,49 @@ core:
       - 'Starting a multi-phase plan whose approach is not yet decided'
       - 'You need a committed design.md before decomposing into tasks'
       - 'You want Interview + research + debate recorded before PLAN'
+      - 'You only want opposing views on an open question (brainstorm debate)'
     when_not_to_use:
       - 'An ad-hoc or single-task change (triage exempts it from DESIGN)'
       - 'The design is already committed and critic-approved'
-      - 'You only need divergent perspectives, not a committed artifact (use debate)'
       - 'Retroactive capture of a pre-lifecycle plan (`project adopt` — no DESIGN gate)'
     examples:
       - command: '/atomic-skills:brainstorm "self-host the project lifecycle"'
         description: 'Run the DESIGN front-half and land a critic-approved design.md'
       - command: '/atomic-skills:brainstorm'
         description: 'Skill asks for the problem, goal, project-id, and slug interactively'
-    related: [debate, review-plan]
+      - command: '/atomic-skills:brainstorm debate "split the monolith now or after launch?"'
+        description: 'Only the debate: independent voices, presented unblended, no design.md'
+    related: [review-plan, workstream]
     tags: [design, brainstorming, lifecycle, core]
     ide_compatibility: [claude-code, antigravity, cursor, codex]
     requires_args: false
     mutates_repo: true
     network_required: false
-    one_liner: 'Interview, research, debate --gate, then critic-gated design.md'
+    one_liner: 'Interview, research, debate, then a critic-gated design.md; or only the debate'
     emoji: '💡'
     version_added: '2.2.0'
-    argument_hint: '[goal]'
+    argument_hint: '[goal] | debate [topic] [--solo] [--model <m>] [--roster <path>] [--context <file>]'
     args:
       - name: goal
         kind: positional
         required: false
-        description: 'The problem/goal to design. If omitted, the skill asks interactively.'
+        description: 'The problem/goal to design. If omitted, the skill asks interactively. When its first word is debate, only the debate runs, on the topic that follows.'
+      - name: '--solo'
+        kind: flag
+        required: false
+        description: 'Debate only: one model plays every voice, for hosts without subagents.'
+      - name: '--model'
+        kind: option
+        required: false
+        description: 'Debate only: run every voice on this model.'
+      - name: '--roster'
+        kind: option
+        required: false
+        description: 'Debate only: roster file or directory of persona files instead of auto-detection.'
+      - name: '--context'
+        kind: option
+        required: false
+        description: 'Debate only: shared background file for every voice.'
     dependencies: [git]
     iron_law: 'NO PLAN WITHOUT AN APPROVED DESIGN.'
     schema_version: '0.2'
@@ -586,7 +505,7 @@ core:
   design-brief:
     name: design-brief
     title: 'Design Brief — DS + screens prompts, contamination-free'
-    description: 'From a real app (code + product intent), generate the Design System + screens prompts for a design agent (e.g. claude.ai/design) — silence on visual form, but interaction behaviour and philosophy specified with concrete values mined from the code. Use to hand a faithful brief to the design agent without contaminating the visual decision.'
+    description: 'Use when a design agent (e.g. claude.ai/design) will redesign a real app and needs the prompts. Writes the Design System and screens prompts from the code and the product intent: silent on visual form, exact on behaviour and philosophy.'
     value_pitch: >
       The failure this prevents is the inverse of over-design: it is
       under-specification. "Don't dictate the visuals" is a layer-1-only rule;
@@ -635,79 +554,10 @@ core:
     iron_law: 'NEVER SILENCE BEHAVIOUR OR PHILOSOPHY — SILENCE IS FOR VISUAL FORM ONLY.'
     schema_version: '0.2'
 
-  debate:
-    name: debate
-    title: 'Debate — Multi-Agent Roundtable'
-    description: 'Facilitate a multi-voice debate where 2-4 personas argue as real, independent subagents — each spawned separately so it thinks for itself, presented unblended. Use for design debates, brainstorming, adversarial panels, or any time you want genuinely divergent perspectives instead of one model''s averaged take.'
-    value_pitch: >
-      Ask one model for "the architect''s view and the QA view" and both
-      collapse toward the same voice — convergent, performative, useless for
-      finding blind spots. `debate` spawns each persona as its own subagent
-      so they genuinely disagree, and presents every response unabridged instead
-      of digesting them into your summary. The roster is pluggable (inline list,
-      `.claude/agents/*.md`, `personas/*.md`, or a shipped default), so it runs
-      in any repo. It''s the divergent, human-in-the-loop step that produces the
-      consolidated direction `parallel-dispatch` consumes.
-    purpose: >
-      Run a multi-persona roundtable as independent subagents for divergent
-      thinking — design debates, brainstorming, adversarial review panels — with
-      the human steering each round.
-    when_to_use:
-      - 'You want genuinely divergent perspectives on an open question'
-      - 'Debating a design, architecture, or product trade-off'
-      - 'Brainstorming or widening the option space before deciding'
-      - 'Running an adversarial review panel (dev + architect + QA cross-talk)'
-    when_not_to_use:
-      - 'You have a finalized, disjoint task list (use parallel-dispatch)'
-      - 'You need a single converged answer or committed artifacts'
-      - 'A one-shot factual question with no perspectives to weigh'
-    examples:
-      - command: '/atomic-skills:debate "should we split the monolith now or after launch?"'
-        description: 'Debate an open decision using the auto-detected roster'
-      - command: '/atomic-skills:debate --solo "review this API design"'
-        description: 'Single-LLM role-play fallback when subagents are unavailable'
-      - command: '/atomic-skills:debate --roster personas/security-panel.yaml'
-        description: 'Convene a specific named panel from a roster file'
-    related: [parallel-dispatch, review-plan, review-code]
-    tags: [brainstorming, multi-agent, roundtable, divergent, core]
-    ide_compatibility: [claude-code, antigravity, cursor, codex]
-    requires_args: false
-    mutates_repo: false
-    network_required: false
-    argument_hint: '[topic] [--solo] [--model <m>] [--roster <path>] [--context <file>] [--gate [agenda]]'
-    one_liner: 'Roundtable of independent subagent personas for divergent thinking'
-    emoji: '🎭'
-    version_added: '2.1.0'
-    args:
-      - name: topic
-        kind: positional
-        required: false
-        description: 'Opening topic for the roundtable. If omitted, the skill asks after showing the roster.'
-      - name: '--solo'
-        kind: flag
-        required: false
-        description: 'Role-play all personas in one response instead of spawning subagents (fallback when the spawn tool is unavailable).'
-      - name: '--model'
-        kind: option
-        required: false
-        description: 'Force all subagents onto a specific model.'
-        default: 'model matched to each round''s depth'
-      - name: '--roster'
-        kind: option
-        required: false
-        description: 'Explicit roster file (YAML list or directory of persona files) instead of auto-detection.'
-      - name: '--gate'
-        kind: flag
-        required: false
-        description: 'Gate-mode: bounded agenda + mandatory contrarian every round + a machine-readable Synthesis verdict block handed to a critic. Produces evidence for a stage gate; never decides.'
-    dependencies: []
-    iron_law: 'NO SYNTHESIS WITHOUT INDEPENDENT VOICES.'
-    schema_version: '0.2'
-
   verify-claim:
     name: verify-claim
     title: 'Verify Claim — Completion-Evidence Gate'
-    description: 'Turn a claim of completion (done / passes / fixed) into a verified fact from a fresh run, or a binary FAIL. Use before marking a task done, when an agent or a cheap/foreign executor reports success, or to gate any "it works" claim on the observed result instead of the narrative.'
+    description: 'Use before saying something is done, passes or is fixed, or when an agent reports success. Runs the verifier again and answers PASS or FAIL from what it observed, where the user would see it.'
     value_pitch: >
       A self-graded "it works" is worthless precisely when it matters most —
       the producer is the party least able to see its own blind spot.
@@ -757,7 +607,7 @@ core:
   init-memory:
     name: init-memory
     title: 'Init Memory — Persistent Context'
-    description: 'Initialize persistent memory structure for cross-session context.'
+    description: 'Use when a project has no memory for the next sessions, or it is scattered. Creates one indexed memory directory and connects it to the IDE.'
     value_pitch: >
       Memory often already exists but is scattered across `.memory/`,
       `docs/memory/`, and Claude's auto-memory dir — duplicated,
@@ -795,16 +645,7 @@ core:
   audit-delivery:
     name: audit-delivery
     title: 'Audit Delivery — Intent vs Delivered'
-    description: >-
-      Adversarial audit that product decisions and original problems were
-      actually delivered end-to-end (not just present in a diff). Default mode
-      is read-only (audit): builds a decision/problem matrix from handoff/plan/docs,
-      fans out specialized read-only auditors, writes a findings report under
-      .atomic-skills/reviews/ (product tree stays RO unless optional audit-and-fix).
-      Prefer composition: audit → fix/parallel-dispatch → re-run reaudit.
-      Optional advanced --mode=audit-and-fix keeps an in-skill fix loop.
-      Complements review-code (blind diff) and verify-claim (binary verifier).
-      Status SSOT: RESOLVED|PARTIAL|NO|N/A; verdict CLOSED|PARTIAL|OPEN; reaudit REGRESSION.
+    description: 'Use to answer "what is missing?" ("o que falta?") after a plan or feature is said to be delivered. Compares each decision and original problem with the running system, end to end, and hunts for what the old version left behind. Read-only by default: audit, then fix/delegate, then reaudit; --mode=audit-and-fix is optional. Not a diff review (review-code) nor a single check (verify-claim).'
     value_pitch: >
       A green suite and a blessed diff still leave half-migrated systems:
       MCP/skills teaching the old lifecycle, client band-aids rewriting
@@ -812,7 +653,7 @@ core:
       `audit-delivery` is the intent-vs-delivered gate `review-code` cannot
       be — it requires an Intent Package, fans out specialized auditors
       (including a monorepo residual hunt), and refuses CLOSED without
-      residual proof. Default is read-only; compose with fix/parallel-dispatch
+      residual proof. Default is read-only; compose with fix/delegate
       and re-run reaudit rather than treating audit-and-fix as the primary path.
       Hard on every phase-done via implement deliveryAuditGate (never skippable).
     purpose: >
@@ -832,17 +673,16 @@ core:
       - 'No decisions/problems written yet (write handoff first)'
       - 'Plan premises vs tree before implement (use review-plan ground-truth)'
       - 'Plan-end lifecycle inventory only — intentVsDelivered matched|partial|missing|extra at finalize (not a substitute for this skill on phase-done)'
-      - 'Parallel-dispatch WP / fan-out hygiene only (use parallel-dispatch-audit)'
     examples:
       - command: '/atomic-skills:audit-delivery docs/plans/HANDOFF-note-pipeline-state-machine.md'
         description: 'Default read-only full-depth audit against a handoff Intent Package'
       - command: '/atomic-skills:audit-delivery --mode=reaudit --out=.atomic-skills/reviews/audit-delivery-x.md'
-        description: 'Re-run after fix/parallel-dispatch — re-check ledger (read-only product tree)'
+        description: 'Re-run after fix/delegate — re-check ledger (read-only product tree)'
       - command: '/atomic-skills:audit-delivery docs/plans/HANDOFF-x.md --depth=light'
         description: 'Light depth: matrix + residual greps; still forbids CLOSED on CRITICAL / residual opt-out / load-bearing NO'
       - command: '/atomic-skills:audit-delivery docs/plans/HANDOFF-x.md --mode=audit-and-fix'
         description: 'Optional advanced: in-skill fix WPs + reaudit (prefer composition + re-run)'
-    related: [review-code, verify-claim, review-plan, parallel-dispatch, parallel-dispatch-audit, fix]
+    related: [review-code, verify-claim, review-plan, delegate, fix]
     tags: [review, quality, delivery, adversarial, core]
     ide_compatibility: [claude-code, antigravity, cursor, codex]
     requires_args: false
@@ -889,7 +729,7 @@ core:
   delegate:
     name: delegate
     title: 'Delegate — External Executors, the Orchestrator Only Creates and Validates'
-    description: 'Delegate implementation, fixes and mechanical work to an external executor (Hy4 flash via OpenCode is the default executor, Flash the second executor and SubQ Savant 1.4 Free the free automatic reserve; the reviewer that pairs with the author comes first, Flash for Hy4 flash work and Hy4 flash for Flash work, then Savant, Codex and Antigravity, with a cheap reviewer of the orchestrator''s family as the last reserve) while the orchestrating agent only writes the task card and validates the result with the host gate and a cross-family review. Confirms task, role, model and executor with the user before each batch and logs every run for later audit. Use whenever work could be done by an executor instead of the orchestrator''s own model.'
+    description: 'Use when code has to be implemented, fixed or mechanically changed and an external executor can do it. A bug opens fix first. The orchestrator writes the task card, runs the host gate and has another model family review; Hy4 flash is the default executor, Flash the second executor and SubQ Savant 1.4 Free the free automatic reserve, unless the configured route says otherwise. The user confirms the table before each batch, and every run is logged.'
     purpose: 'Run work on external executors with a user-confirmed model choice, a host-run gate, a cross-family review and an append-only audit log, keeping the orchestrator usage to creating cards and validating results.'
     when_to_use:
       - 'Work that an external executor can do: implementing a card, fixing review findings, mechanical sweeps'
@@ -904,7 +744,7 @@ core:
         description: 'Show the batch table, wait for the yes, then run each card on Hy4 flash with a Flash review'
       - command: '/atomic-skills:delegate "fix the review findings on the billing branch"'
         description: 'Write a fix card, run it on the executor that wrote the code, gate and record'
-    related: [verify-claim, review-code, parallel-dispatch, prompt]
+    related: [verify-claim, review-code, fix, prompt]
     tags: [orchestration, delegation, executors, core]
     ide_compatibility: [claude-code, antigravity, cursor, codex]
     requires_args: false
@@ -926,7 +766,7 @@ core:
   progress:
     name: progress
     title: 'Progress — One Derived Percentage per Project'
-    description: 'Turn each project''s committed milestone map, merge history and delegate telemetry into a macro progress view without anyone marking tasks done. The collector derives integrated work from merge subjects and running work from the delegate runner; only milestones, sizes, dependencies and human validation live in the map. Use when the operator needs portfolio status, a panel feed, or a reliable percentage for one project.'
+    description: 'Use when the operator asks how far a project or the whole portfolio is, or needs a panel feed. Derives one percentage per project from the committed milestone map, merge history and delegate runs; nobody marks tasks done by hand.'
     purpose: 'Derive deterministic milestone and project percentages from a committed map, git merge history and delegate runs, and publish panel data that never depends on a hand-typed count.'
     when_to_use:
       - 'You need the percentage or milestone breakdown of one project or the whole portfolio'
@@ -962,7 +802,7 @@ core:
   quality-gate:
     name: quality-gate
     title: 'Quality Gate — One Gate, a Debt Ratchet, and Strong Confirmed From Outside'
-    description: 'Audit, install and close a code-quality regime in any repository: a matrix of nine dimensions per stack, one gate script called by every hook and by CI, and a per-item debt ratchet that only goes down. The skill sets objectives and layers; the agent picks the tools for each stack. Use to find out what is really enforced, to set the regime up, or to confirm it with a blind re-audit.'
+    description: 'Use to find out which quality rules a repository really enforces, to install a gate, or to confirm it from outside. Nine dimensions per stack, one gate script for every hook and CI, and a per-item debt ratchet that only goes down; the agent picks the tools for each stack.'
     purpose: 'Give a repository a quality regime that agents cannot talk their way around: every rule declared, enforced by one gate, followed with zero debt, and confirmed by auditors with no context of the work.'
     when_to_use:
       - 'You want to know which quality rules are enforced and which are only configured'
@@ -972,7 +812,7 @@ core:
     when_not_to_use:
       - 'Reviewing one change (use review-code)'
       - 'Fixing one bug (use fix)'
-      - 'Paying the debt itself (use delegate or parallel-dispatch; this skill only measures and blocks)'
+      - 'Paying the debt itself (use delegate; this skill only measures and blocks)'
     examples:
       - command: '/atomic-skills:quality-gate audit'
         description: 'Read-only: tool inventory and the stack by dimension matrix, with evidence'
@@ -980,7 +820,7 @@ core:
         description: 'Agree on ceilings, write the gate script, copy the ratchet, freeze the debt, wire the layers'
       - command: '/atomic-skills:quality-gate reaudit'
         description: 'Check that every cell is strong, then repeat the first audit with auditors that saw none of the work'
-    related: [audit-delivery, review-code, delegate, parallel-dispatch, fix]
+    related: [audit-delivery, review-code, delegate, fix]
     tags: [quality, enforcement, ci, core]
     ide_compatibility: [claude-code, antigravity, cursor, codex]
     requires_args: false
@@ -1000,7 +840,7 @@ core:
   batch:
     name: batch
     title: 'Batch — One Leva at a Time, Opened on a Yes and Closed on Evidence'
-    description: 'Run one leva (batch) of delegate cards inside a workstream that lasts, already approved in /atomic-skills:workstream start: read the front''s living state and run its cards without asking again; at the end, check that every card has a verdict, the package PR is open or merged and nothing runs in the background, record the end, close the leva and stop with LEVA <n> FECHADA. Agora: /clear. Use to run or resume an open leva, typically after /clear; /atomic-skills:workstream start opens and approves one.'
+    description: 'Use to run or resume the open leva (batch) of a workstream, typically after /clear. Runs the delegate cards approved in /atomic-skills:workstream start without asking again, checks that every card has a verdict, the package PR is open or merged and nothing runs in the background, then closes and stops with LEVA <n> FECHADA. Agora: /clear.'
     purpose: 'Bound the orchestrator''s work to one closed set of cards, opened on the owner''s yes and closed only on checked evidence, so a fresh session can take the next one from the living state.'
     when_to_use:
       - 'Running the leva that /atomic-skills:workstream start opened and approved'
@@ -1038,7 +878,7 @@ core:
   workstream:
     name: workstream
     title: 'Workstream — Operator Control Surface'
-    description: 'Operator control surface over the delegate workstream CLI: the only place where the operator is asked. Creates the workstream, shows the panel and operator queue, records decisions, triage and demands, approves a leva and its route with one yes, answers each pull request (push, merge, cleanup) and closes.'
+    description: 'Use when the operator has to decide, approve, triage or see what waits for them in a delegate workstream. The only place the operator is asked: creates the workstream, shows the panel and queue, records decisions and demands, approves a leva and its route with one yes, answers each pull request (push, merge, cleanup) and closes.'
     value_pitch: >
       Without a dedicated operator surface, decisions, untriaged inbox prompts,
       and new demands stay buried inside orchestrator prose or require raw CLI
@@ -1094,7 +934,7 @@ core:
   integrator:
     name: integrator
     title: 'Integrator — One Integration PR per Repository, Gated and Queued'
-    description: 'Take every pull request after its implementer opens it: merge the ready ones into one integration branch, resolve conflicts by the delivery notes, regenerate generated files, fix what the gate or the CI refuses, review edits with another model family, and label one draft integration PR for the CI queue. Repository specifics come from .ci-queue/integrador.md; the state lives only in GitHub, so any session can run the next round.'
+    description: 'Use when pull requests marked ready have to be merged together in a repository that has .ci-queue/integrador.md. Merges them into one integration branch, resolves conflicts by the delivery notes, regenerates generated files, fixes what the gate or the CI refuses, has another model family review the edits and labels one draft integration PR for the CI queue. The state lives only in GitHub, so any session can run the next round.'
     value_pitch: >
       Pull requests that leave the CI queue with a conflict sit for hours with
       no owner, and every loose PR burns its own CI run. `integrator` gives

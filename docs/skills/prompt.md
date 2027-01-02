@@ -19,8 +19,8 @@ Turn a one-line task into a self-contained, codebase-grounded prompt — real fi
 
 **When NOT to use:**
 - You will execute the task in this same session
-- You need a multi-phase plan (use project)
-- You want to dispatch many tasks (use parallel-dispatch)
+- What to build is still open (use brainstorm)
+- You have a list of code tasks to run (use delegate or workstream)
 
 ## Reference
 
@@ -36,7 +36,7 @@ Turn a one-line task into a self-contained, codebase-grounded prompt — real fi
 
 ## Metadata
 
-**Related:** `parallel-dispatch`, `fix`
+**Related:** `delegate`, `fix`
 
 **Tags:** `meta`, `generation`, `planning`
 

@@ -36,7 +36,7 @@ Create the directory if needed. One receipt per plan design. Do not invent a
 | Field | Meaning |
 |-------|---------|
 | `interviewAccepted` | `true` only after B0 Interview ratify with a full spine (not bare ok/yes). |
-| `debateGate` | Multi-phase always ran `atomic-skills:debate --gate`; record synthesis readiness / single-approach flag. |
+| `debateGate` | Multi-phase always ran the debate of step B1 with `--gate`; record synthesis readiness / single-approach flag. |
 | `researchDigest` | Relative path to a non-weak `research-digest.md`. |
 | `criticVerdict` | Binary collapse from the critic (`Approved` / Issues-Found path). |
 | `userApproved` | Explicit user approval of the design (not panel consensus). |

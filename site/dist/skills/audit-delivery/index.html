@@ -39,7 +39,7 @@
 
     <section class="section card prose">
       <h2>Why it exists</h2>
-      <p>A green suite and a blessed diff still leave half-migrated systems: MCP/skills teaching the old lifecycle, client band-aids rewriting server status, recovery that never heals the new residual state. `audit-delivery` is the intent-vs-delivered gate `review-code` cannot be — it requires an Intent Package, fans out specialized auditors (including a monorepo residual hunt), and refuses CLOSED without residual proof. Default is read-only; compose with fix/parallel-dispatch and re-run reaudit rather than treating audit-and-fix as the primary path. Hard on every phase-done via implement deliveryAuditGate (never skippable).</p>
+      <p>A green suite and a blessed diff still leave half-migrated systems: MCP/skills teaching the old lifecycle, client band-aids rewriting server status, recovery that never heals the new residual state. `audit-delivery` is the intent-vs-delivered gate `review-code` cannot be — it requires an Intent Package, fans out specialized auditors (including a monorepo residual hunt), and refuses CLOSED without residual proof. Default is read-only; compose with fix/delegate and re-run reaudit rather than treating audit-and-fix as the primary path. Hard on every phase-done via implement deliveryAuditGate (never skippable).</p>
     </section>
 
     <section class="section">
@@ -61,7 +61,6 @@
 <li>No decisions/problems written yet (write handoff first)</li>
 <li>Plan premises vs tree before implement (use review-plan ground-truth)</li>
 <li>Plan-end lifecycle inventory only — intentVsDelivered matched|partial|missing|extra at finalize (not a substitute for this skill on phase-done)</li>
-<li>Parallel-dispatch WP / fan-out hygiene only (use parallel-dispatch-audit)</li>
 </ul>
     </section>
 
@@ -69,7 +68,7 @@
       <h2>Examples</h2>
       <ul class="list-stack">
 <li><div class="cmd">/atomic-skills:audit-delivery docs/plans/HANDOFF-note-pipeline-state-machine.md</div><div class="desc">Default read-only full-depth audit against a handoff Intent Package</div></li>
-<li><div class="cmd">/atomic-skills:audit-delivery --mode=reaudit --out=.atomic-skills/reviews/audit-delivery-x.md</div><div class="desc">Re-run after fix/parallel-dispatch — re-check ledger (read-only product tree)</div></li>
+<li><div class="cmd">/atomic-skills:audit-delivery --mode=reaudit --out=.atomic-skills/reviews/audit-delivery-x.md</div><div class="desc">Re-run after fix/delegate — re-check ledger (read-only product tree)</div></li>
 <li><div class="cmd">/atomic-skills:audit-delivery docs/plans/HANDOFF-x.md --depth=light</div><div class="desc">Light depth: matrix + residual greps; still forbids CLOSED on CRITICAL / residual opt-out / load-bearing NO</div></li>
 <li><div class="cmd">/atomic-skills:audit-delivery docs/plans/HANDOFF-x.md --mode=audit-and-fix</div><div class="desc">Optional advanced: in-skill fix WPs + reaudit (prefer composition + re-run)</div></li>
 </ul>

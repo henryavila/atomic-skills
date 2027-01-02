@@ -19,6 +19,10 @@ A self-graded claim is worthless precisely when it matters most — the producer
 
 "Cheap model never self-certifies" is the same rule pointed at a foreign executor. A Haiku/Sonnet/Codex run can self-**check** (run the verifier before returning), but the only paths to done are: the verifier passes on re-execution, OR a stronger model reviews and approves. The executor's own "I'm confident this is correct" certifies nothing.
 
+**Done means the user sees it.** Before you call work done, look at the result where the user meets it: the open screen, the answer of the command they type, the file they receive, the version they install. A change with no such surface is checked at the output its caller reads. A green test, an exit 0, a merged pull request or a log line is an indirect sign: report it as what it is, never as the result. If you cannot look, say what nobody has seen yet and who can look.
+
+So the verifier of a claim exercises that surface. When it does not, a PASS covers only what it ran: say so beside the verdict, and keep the part the user would see open.
+
 ## The gate function
 
 Run these five steps; the verdict comes out of step 4, never out of step 1.
@@ -76,6 +80,8 @@ Silent application is forbidden; the checkpoint ships with the verdict.
 - "The diff is empty but the task is obviously trivial, mark it done." → A claim of done over an empty/out-of-scope diff is FAIL at step 2, before any test.
 - "It's manual/judgement, I'll just press y." → Human-judgement claims route to the manual-acceptance gate with a pasted observation — not a bare y here.
 - "Exit 0 — if zero tests ran that's the framework's problem, and CI will catch it anyway." → The 0-count IS the result you must read, not a framework footnote; deferring to CI ships the false-green downstream; and hours already spent are not evidence. PASS needs exit 0 AND a non-zero tests-collected count, derived here, now.
+
+- "The deploy job is green, so the page is fixed." → The job is an indirect sign. Open the page, or say that nobody has.
 
 If you thought any of the above: STOP. Go back to the gate function and run the verifier.
 

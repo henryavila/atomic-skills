@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>💡 Brainstorm — Divergent DESIGN front-half · Atomic Skills</title>
-<meta name="description" content="Interview, research, debate --gate, then critic-gated design.md">
+<meta name="description" content="Interview, research, debate, then a critic-gated design.md; or only the debate">
 <link rel="stylesheet" href="../../assets/ds.css">
 <script>(function(){var K="as-color-scheme";function read(){try{var v=localStorage.getItem(K);return v==='light'||v==='dark'?v:'system'}catch(e){return'system'}}function apply(mode){var r=document.documentElement;if(mode==='light'||mode==='dark')r.setAttribute('data-theme',mode);else r.removeAttribute('data-theme');document.querySelectorAll('[data-theme-set]').forEach(function(b){b.setAttribute('aria-checked',String(b.getAttribute('data-theme-set')===mode))})}apply(read());document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-theme-set]');if(!b)return;var mode=b.getAttribute('data-theme-set');try{localStorage.setItem(K,mode)}catch(err){}apply(mode)});document.addEventListener('DOMContentLoaded',function(){apply(read())})})();</script>
 </head>
@@ -33,13 +33,13 @@
         <span class="badge badge-module">core</span>
       </div>
       <h1>💡 Brainstorm — Divergent DESIGN front-half</h1>
-      <p class="lede">Interview, research, debate --gate, then critic-gated design.md</p>
+      <p class="lede">Interview, research, debate, then a critic-gated design.md; or only the debate</p>
       <div class="iron-law">NO PLAN WITHOUT AN APPROVED DESIGN.</div>
     </section>
 
     <section class="section card prose">
       <h2>Why it exists</h2>
-      <p>The failure this prevents is premature convergence — locking onto the first workable approach and writing it up as &quot;the design&quot;. `brainstorm` widens before it narrows: it runs a user **Interview**, a repo **research-digest**, always invokes `atomic-skills:debate --gate`, lets the user ratify, writes a sectioned `design.md`, and gates it with `lint-design` plus a fresh independent critic — never panel consensus. `lint-design` always requires **Context**, **Non-goals**, **Interview**, **Decisions**, and **Chosen approach** (real content, not empty/TODO); **Blast radius** is required only for migrations. Detail lives in `skills/shared/brainstorm-assets/`. PLAN refuses to start without that approved, lint-clean design.</p>
+      <p>The failure this prevents is premature convergence — locking onto the first workable approach and writing it up as &quot;the design&quot;. `brainstorm` widens before it narrows: it runs a user **Interview**, a repo **research-digest**, always runs its debate step, lets the user ratify, writes a sectioned `design.md`, and gates it with `lint-design` plus a fresh independent critic — never panel consensus. `lint-design` always requires **Context**, **Non-goals**, **Interview**, **Decisions**, and **Chosen approach** (real content, not empty/TODO); **Blast radius** is required only for migrations. Detail lives in `skills/shared/brainstorm-assets/`. PLAN refuses to start without that approved, lint-clean design.</p>
     </section>
 
     <section class="section">
@@ -48,6 +48,7 @@
 <li>Starting a multi-phase plan whose approach is not yet decided</li>
 <li>You need a committed design.md before decomposing into tasks</li>
 <li>You want Interview + research + debate recorded before PLAN</li>
+<li>You only want opposing views on an open question (brainstorm debate)</li>
 </ul>
     </section>
 
@@ -56,7 +57,6 @@
       <ul class="plain">
 <li>An ad-hoc or single-task change (triage exempts it from DESIGN)</li>
 <li>The design is already committed and critic-approved</li>
-<li>You only need divergent perspectives, not a committed artifact (use debate)</li>
 <li>Retroactive capture of a pre-lifecycle plan (`project adopt` — no DESIGN gate)</li>
 </ul>
     </section>
@@ -66,6 +66,7 @@
       <ul class="list-stack">
 <li><div class="cmd">/atomic-skills:brainstorm &quot;self-host the project lifecycle&quot;</div><div class="desc">Run the DESIGN front-half and land a critic-approved design.md</div></li>
 <li><div class="cmd">/atomic-skills:brainstorm</div><div class="desc">Skill asks for the problem, goal, project-id, and slug interactively</div></li>
+<li><div class="cmd">/atomic-skills:brainstorm debate &quot;split the monolith now or after launch?&quot;</div><div class="desc">Only the debate: independent voices, presented unblended, no design.md</div></li>
 </ul>
     </section>
   </main>

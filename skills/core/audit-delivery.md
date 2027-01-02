@@ -39,7 +39,7 @@ This skill is the **intent-vs-delivered** counterpart to `review-code` (blind di
 - {{READ_TOOL}} `{{ASSETS_PATH}}/checklists/residual.md` — residual axis checklist
 - {{READ_TOOL}} `{{ASSETS_PATH}}/checklists/prosecution.md` — optional prosecution axis (NO-only; cannot emit RESOLVED)
 - {{READ_TOOL}} `{{ASSETS_PATH}}/critic-merge.md` — full-depth Gap List → product downgrade-only → fresh critic
-- {{READ_TOOL}} `{{ASSETS_PATH}}/fix-composition-recipe.md` — partition → fix/parallel-dispatch → re-run + plateau
+- {{READ_TOOL}} `{{ASSETS_PATH}}/fix-composition-recipe.md` — partition → fix/delegate → re-run + plateau
 
 ## Mode table
 
@@ -55,7 +55,7 @@ This skill is the **intent-vs-delivered** counterpart to `review-code` (blind di
 
 ```text
 1. atomic-skills:audit-delivery <intent>          # read-only report + ledger
-2. fix / parallel-dispatch (or manual WPs)        # close CRITICAL/HIGH outside auditor
+2. fix / delegate (or manual WPs)                 # close CRITICAL/HIGH outside auditor
 3. re-run: audit-delivery --mode=reaudit --out=…  # dual ledger + residual-blind
 4. optional: review-code on the fix range         # blind patch correctness
 ```
@@ -80,7 +80,7 @@ Prove **what was promised is present in the running system** (code + ops surface
 | Review a **diff** without product criteria | `atomic-skills:review-code` |
 | One claim + one deterministic command | `atomic-skills:verify-claim` |
 | Plan premises vs code | `atomic-skills:review-plan --mode=ground-truth` |
-| Parallel-dispatch WP / fan-out hygiene | `atomic-skills:parallel-dispatch-audit` |
+| Whether each card of a leva was delivered | `atomic-skills:batch close` |
 | No decisions / handoff yet | `atomic-skills:brainstorm` or write the handoff first |
 
 ```text
@@ -172,7 +172,7 @@ If `--mode=audit` or `--no-fix`: **STOP**. Prefer composition → re-run reaudit
 Enter only when mode is `audit-and-fix`, `--no-fix` absent, and ledger has ≥1 CRITICAL/HIGH (or operator asks for MEDIUM). If already CLOSED: no invented fix work.
 </HARD-GATE>
 
-Partition disjoint WPs (parallel-dispatch discipline — do not re-implement parallel-dispatch). Spawn fix agents with exclusive paths + SSOT vocabulary; parent does not edit product files while agents run. Verify each "done" via **diff** + scoped tests ({{BASH_TOOL}}); mark FIXED / STILL OPEN / REGRESSED.
+Partition disjoint WPs (no file in two WPs; search each pair's paths for the other's names). Spawn fix agents with exclusive paths + SSOT vocabulary; parent does not edit product files while agents run. Verify each "done" via **diff** + scoped tests ({{BASH_TOOL}}); mark FIXED / STILL OPEN / REGRESSED.
 
 ## Phase 5 — Reaudit
 

@@ -142,7 +142,7 @@ core:
   fix:
     name: fix
     title: 'Fix'
-    description: 'Existing skill.'
+    description: 'Use when something is broken and nobody knows why.'
     purpose: 'Existing skill.'
     when_to_use:
       - 'A bug'

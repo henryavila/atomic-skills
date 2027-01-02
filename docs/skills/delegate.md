@@ -36,7 +36,7 @@ Run work on external executors with a user-confirmed model choice, a host-run ga
 
 **Dependencies:** `git`, `python3`
 
-**Related:** `verify-claim`, `review-code`, `parallel-dispatch`, `prompt`
+**Related:** `verify-claim`, `review-code`, `fix`, `prompt`
 
 **Tags:** `orchestration`, `delegation`, `executors`, `core`
 

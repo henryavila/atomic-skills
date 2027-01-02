@@ -6,7 +6,7 @@ Repositório de skills otimizados para AI IDEs. Originalmente `hca-` commands, e
 
 A skill de ciclo de plano (`project` / `atomic-skills:project`), a skill `implement` e o aiDeck (dashboard, `bin/aideck.mjs`, consumer, `@henryavila/aideck`) foram removidos. Não reintroduzir, não rotear trabalho por elas, e não tratar `find-missing-flow`, `NO IMPLEMENT WITHOUT VALIDATED FLOW` ou o dashboard como produto vigente.
 
-Continuam: `review-code`, `review-plan`, `audit-delivery`, `parallel-dispatch-audit`, `verify-claim`, `fix`, `hunt`, `brainstorm`, `debate`, `design-brief`, `prompt`, `parallel-dispatch`, `release`, `save-and-push`, `init-memory`.
+Decisão de 2026-12-29: `parallel-dispatch` e `parallel-dispatch-audit` também saíram (o `workstream` e o `batch` fazem o trabalho) e `debate` virou `brainstorm debate <tema>`. Não reintroduzir. A lista das skills que existem é `meta/catalog.yaml`.
 
 Os handoffs e notas abaixo que falam de automate, project flow ou dashboard são arquivo histórico deste repo. Não são instrução de retomada.
 

@@ -10,6 +10,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { extractIronLawFromBody, normalizeIronLaw } from './extract-iron-law.js';
+import { validateTrigger } from './validate-trigger.js';
 
 export const ACCEPTED_SCHEMA_VERSIONS = new Set(['0.2']);
 export const ACCEPTED_CATALOG_VERSIONS = new Set(['0.2', '0.3']);
@@ -658,6 +659,7 @@ function validationFlags(data, options) {
     requireIronLawField:
       options.requireIronLawField === true || catalogNeedsProduct,
     requireProduct: options.requireProduct === true || catalogNeedsProduct,
+    requireTrigger: options.requireTrigger === true || catalogNeedsProduct,
     // Default cross-check on when product SSOT catalog is in use (v0.3+).
     crossCheckIronLaw:
       options.crossCheckIronLaw !== undefined
@@ -666,7 +668,7 @@ function validationFlags(data, options) {
   };
 }
 
-function validateSkillEntries(skills, knownNames, requireIronLawField, report) {
+function validateSkillEntries(skills, knownNames, { requireIronLawField, requireTrigger }, report) {
   const perSkillFailures = new Map(); // location -> { location, issues[] }
 
   for (const skill of skills) {
@@ -684,6 +686,7 @@ function validateSkillEntries(skills, knownNames, requireIronLawField, report) {
     ) {
       issues.push('missing required field: iron_law');
     }
+    if (requireTrigger) validateTrigger(skill.entry, issues);
     if (skill.entry?.schema_version) {
       report.versionsSeen.add(skill.entry.schema_version);
     }
@@ -730,10 +733,11 @@ function finalizeReport(report, perSkillFailures) {
  *   - skillsDir: where to look for skill bodies (defaults to disabling cross-checks)
  *   - requireIronLaw: forwarded to runCrossChecks (body `## Iron Law` section)
  *   - requireIronLawField: require non-empty catalog `iron_law` on every skill
+ *   - requireTrigger: the description says when to use the skill up front
  *   - requireProduct: require + validate top-level `product` block
  *   - crossCheckIronLaw: catalog iron_law must match body first line (D2)
  *   - When root `version` is in CATALOG_VERSIONS_REQUIRING_PRODUCT (0.3),
- *     iron_law field + product block are required automatically.
+ *     iron_law field, trigger and product block are required automatically.
  */
 export function validateCatalog(data, options = {}) {
   const report = createValidationReport();
@@ -756,7 +760,7 @@ export function validateCatalog(data, options = {}) {
   const perSkillFailures = validateSkillEntries(
     skills,
     knownNames,
-    flags.requireIronLawField,
+    flags,
     report
   );
 

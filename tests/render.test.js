@@ -1,7 +1,5 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { renderTemplate, renderForIDE } from '../src/render.js';
 
 describe('renderTemplate', () => {
@@ -93,17 +91,6 @@ describe('renderTemplate', () => {
 
     const resultGrok = renderTemplate(input, {}, 'grok');
     assert.strictEqual(resultGrok, 'Common\nGrok only\n');
-  });
-
-  it('renders ide.grok conditionals from hot skill bodies', () => {
-    const parallel = readFileSync(join(process.cwd(), 'skills/core/parallel-dispatch.md'), 'utf8');
-
-    assert.match(parallel, /\{\{#if ide\.grok\}\}/);
-
-    const parGrok = renderTemplate(parallel, {}, 'grok');
-    const parClaude = renderTemplate(parallel, {}, 'claude-code');
-    assert.match(parGrok, /spawn_subagent/);
-    assert.doesNotMatch(parClaude, /spawn_subagent/);
   });
 
   it('substitutes ASSETS_PATH for claude-code IDE', () => {

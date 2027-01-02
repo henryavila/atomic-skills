@@ -18,9 +18,8 @@
 //   review-code.md             < 20000  — F3/T3.1
 //   review-plan.md             < 24000  — F3/T3.2
 //   hunt.md                    < 14000  — F3/T3.3
-//   debate.md                  < 15000  — F3/T3.4
+//   debate-assets/debate.md    < 15000  — F3/T3.4 (an asset of brainstorm since skills-effectiveness batch 4)
 //   init-memory.md             <  7800  — F3/T3.5
-//   parallel-dispatch.md       < 13000  — F2/T2.4
 //   delegate.md                < 20000  — skills-effectiveness batch 2
 //   workstream.md              < 24000  — skills-effectiveness batch 2
 //   batch.md                   <  8000  — skills-effectiveness batch 2
@@ -57,8 +56,7 @@ const BUDGETS = [
   // (2026-12-25: the review envelope moved to delegate.py review; ceilings unchanged).
   ['core/review-plan.md', 31000, 'F3/T3.2 (raised 24000→25000 2026-07-16 multi-provider; 25000→25500 2026-07-17 model flags; 25500→25600 2026-07-21 claude third provider; 25600→31000 2026-07-29: ground-truth mode + multi-provider resident surface)'],
   ['core/hunt.md', 14000, 'F3/T3.3'],
-  ['core/debate.md', 15000, 'F3/T3.4'],
-  ['core/parallel-dispatch.md', 13000, 'F2/T2.4'],
+  ['shared/debate-assets/debate.md', 15000, 'F3/T3.4'],
   ['core/init-memory.md', 7800, 'F3/T3.5'],
   // The delegate skill and the two that drive it. New text goes to an asset
   // (skills/shared/delegate-assets/delegate-*.md), not to a higher ceiling.
