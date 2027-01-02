@@ -654,10 +654,12 @@ def add_workstream_parser(sub):
 
 
 def add_read_parsers(commands):
-    """Register `list`, `inbox` and `say`; imported here to keep ws_cli.py under its line ceiling."""
+    """Register the reads and `say`; imported here because both modules read this one."""
     from delegate_lib.ws_cli_read import add_read_parsers as _register
+    from delegate_lib.ws_show import add_show_parser
 
     _register(commands)
+    add_show_parser(commands)
 
 
 def add_plan_parsers(commands):

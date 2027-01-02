@@ -8,7 +8,7 @@ import socket
 import subprocess
 
 from delegate_lib.config import (
-    AGY_DENIED_RE, CLAUDE_LIMIT_RE, CLAUDE_LOGIN_RE, CLAUDE_REVIEW, LIMIT_RE,
+    AGY_DENIED_RE, CLAUDE_LIMIT_RE, CLAUDE_LOGIN_RE, CLAUDE_REVIEW, LIMIT_RE, MODEL_UNAVAILABLE_RE,
 )
 from delegate_lib.core import (
     find_optional, usage_error,
@@ -25,7 +25,7 @@ def has_provider_limit(stdout, stderr):
             tail = path.read_text(errors="replace")[-4000:]
         except OSError:
             continue
-        if LIMIT_RE.search(tail):
+        if LIMIT_RE.search(tail) or MODEL_UNAVAILABLE_RE.search(tail):
             return True
     return False
 
@@ -190,6 +190,8 @@ def review_severity_fields(review_output):
               "review_ran": review["ran"]}
     if review["ran_none"]:
         fields["review_ran_none"] = review["ran_none"]
+    if review["statuses"]:
+        fields["finding_statuses"] = review["statuses"]
     if review["findings_mismatch"]:
         fields["findings_claimed"] = review["findings_claimed"]
     return fields

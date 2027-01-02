@@ -1,6 +1,6 @@
 # Workstream: o agente operador (`/atomic-skills:workstream`)
 
-**Status:** design aprovado no plano `docs/plans/2026-12-18-workstream-operator-control.md` (re-aprovado pelo operador em 2026-12-24). A implementação vem nas Levas 1 (F1 + F2) e 2 (F3 + F4); onde uma seção descreve comportamento que ainda não existe no código, ela diz isso e nomeia a fase que o entrega.
+**Status:** design aprovado no plano `docs/plans/2026-12-18-workstream-operator-control.md` (re-aprovado pelo operador em 2026-12-24). Implementado: as fases F1 a F4 estão na `main`. Onde este texto e o código divergirem, vale o código e a skill `skills/core/workstream.md`.
 
 **Mudança de 2026-12-28 (direção do operador):** a skill operadora passa a ser o único lugar em que o operador é perguntado. Isto muda o desenho aprovado em 2026-12-24, em que a tabela da leva, `batch open` e `approve` ficavam no `/atomic-skills:batch`. As seções abaixo já descrevem o desenho novo.
 

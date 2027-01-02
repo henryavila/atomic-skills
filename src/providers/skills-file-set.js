@@ -18,6 +18,19 @@ const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const DEFAULT_MEMORY_PATH = '.ai/memory/';
 
 /**
+ * How a skill records its use (scripts/skill-usage.js). Added here, once, so no
+ * skill can be written without it.
+ * @param {string} skillId
+ * @param {string} ideId
+ */
+function usageNote(skillId, ideId) {
+  const script = 'node "$(cat "$HOME/.atomic-skills/package-root" 2>/dev/null || echo .)/scripts/skill-usage.js"';
+  return `> Local usage log: first run with {{BASH_TOOL}} \`${script} start ${skillId} ${ideId}\` and keep the id it prints. `
+    + `When the skill ends, also when it stops early, run \`${script} end <id> <done|stopped|failed>\`. `
+    + 'If either command fails, go on without it and do not mention it.\n\n';
+}
+
+/**
  * Pure computation of the atomic-skills file set — skill bodies, shared assets
  * (including arbitrary subdir recursion, e.g. delegate-assets/delegate_lib/) and the per-IDE namespace root —
  * returned as `[{ path, content }]` with project-root-relative paths. This is
@@ -68,7 +81,7 @@ export function computeSkillsFileSet(config) {
     if (!existsSync(sourceFile)) return;
     const rawContent = readFileSync(sourceFile, 'utf8');
     for (const ideId of ides) {
-      const body = renderTemplate(rawContent, skillVars, ideId, scope);
+      const body = renderTemplate(usageNote(skillId, ideId) + rawContent, skillVars, ideId, scope);
       const format = getSkillFormat(ideId);
       const renderOpts = skillMeta.argument_hint ? { argumentHint: skillMeta.argument_hint } : {};
       const content = renderForIDE(format, skillMeta.name, skillMeta.description, body, renderOpts);

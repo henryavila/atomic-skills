@@ -32,8 +32,12 @@ modified contents. When you add an install action, this test fails until you add
 its reversal — that is the gate.
 
 **Allowlist (deliberate residue, allowed by content):**
-- _(none)_ — the installer makes no mutation outside the manifest-tracked files,
-  so the round-trip requires the repo to return to baseline byte-for-byte.
+- The `status-gate` block of the removed `project` skill (`src/status-gate.js`):
+  with the operator's explicit yes (`--remove-status-gate` or the prompt, never
+  `--yes`) the installer cuts it from the repo's instruction files, and the
+  uninstaller does not put it back.
+- Nothing else: the installer makes no other mutation outside the manifest-tracked
+  files, so the round-trip requires the repo to return to baseline byte-for-byte.
   It used to append a `.atomic-skills/` line to `.gitignore`; that was removed
   (2026-06-05) because the `.atomic-skills/` project-tracking tree is now meant
   to be versioned in git, not ignored. The installer leaves `.gitignore`

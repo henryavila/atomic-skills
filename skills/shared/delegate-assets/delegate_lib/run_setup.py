@@ -256,6 +256,8 @@ def _prepare_run_paths(task, role, options, identity, prompt):
         "attempt": prompt.attempt,
         **({"pipeline_step": options.pipeline_step} if options.pipeline_step is not None else {}),
         "user_confirmed": bool(options.confirmed),
+        # The start of a run that never launched is when it was asked for.
+        "started": now().isoformat(timespec="microseconds"), "launched": False,
         "duration_s": 0, "exit_code": None, "timed_out": False,
         "card": str(Path(options.card).resolve()), "prompt": str(prompt_path),
         "stdout": str(stdout), "stderr": str(stderr), "access": policy["access"],

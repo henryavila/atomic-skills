@@ -32,6 +32,7 @@ from delegate_lib.model_policy import (
     check_agy_claude, check_claude_review, check_executor_route, check_model_allowed,
     check_one_cheap_reviewer, claude_last,
 )
+from delegate_lib.fix_cards import refuse_repeated_fix
 from delegate_lib.fix_state import refuse_open_fix
 from delegate_lib.orchestrator import (
     committed_work, moved_head, profile_family, require_review_route,
@@ -87,6 +88,10 @@ def pipeline_verdict(v):
         rec["gate_flaky"] = True
     rec = {key: value for key, value in rec.items() if value is not None}
     rec["machine"] = host or local_machine()
+    fixed = {key: "fixed" for key, (word, _) in ((fix or {}).get("verdicts") or {}).items()
+             if word == "fixed"}
+    if fixed:
+        rec["finding_results"] = fixed
     rec.update(ATTRIBUTION)
     return rec
 
@@ -131,6 +136,8 @@ class PipelineState:
     auto_committed: bool = False
     pending_file: object = None
     executor_error_after_commit: bool = False
+    # `timeout` or `stalled` when the run was stopped with commits of its own.
+    executor_stopped_after_commit: object = None
     gate_exit: object = None
     gate_duration_s: int = 0
     gate_timed_out: bool = False
@@ -293,6 +300,7 @@ def build_pipeline_state(a):
     route, review_route, family = pipeline_route_pair(a)
     check_pipeline_routes(a, role, route, review_route, family)
     refuse_open_fix(project, task_id)
+    refuse_repeated_fix(task_id, project, getattr(a, "operator_reason", None))
     base_commit = pipeline_base(a, cwd, route)
     # The route as the operator gave it, before the reorder by quota.
     route_warnings = short_review_routes([profile_family(p, family) for p in route], review_route)
@@ -417,6 +425,32 @@ def executor_exhausted_error(attempts, skipped_cooling=(), skipped_not_offered=(
     return error
 
 
+def _own_commits(st):
+    """How many commits the executor made itself: the checkpoint is the runner's."""
+    count = git(st.cwd, "rev-list", "--count", f"{st.base_commit}..HEAD")
+    checkpoint = (st.executor_rec.get("checkpoint") or {}).get("commit")
+    return int(count or 0) - bool(checkpoint)
+
+
+def judge_ended_executor(st):
+    """Whether the work of an executor that did not end well goes to the gate.
+
+    An executor CLI can exit non-zero after the work is committed (a cancelled
+    input request at the very end), and a long run can hit its limit with most
+    of it committed. With commits of its own and a clean tree, the gate and the
+    reviewer judge them; otherwise the pipeline ends here.
+    """
+    failure = st.executor_rec["failure"]
+    if failure == "none":
+        return
+    if failure not in ("error", "timeout", "stalled") or tree_snapshot(st.cwd)[1] or _own_commits(st) < 1:
+        st.outcome = "executor_failed"
+    elif failure == "error":
+        st.executor_error_after_commit = True
+    else:
+        st.executor_stopped_after_commit = failure
+
+
 def run_pipeline_executor(st):
     """Try the executor route until one runs; record why none did."""
     check_paused()
@@ -442,17 +476,7 @@ def run_pipeline_executor(st):
                                           "cli_incompatible"):
             continue
         st.executor_profile = profile
-        if st.executor_rec["failure"] == "error":
-            # An executor CLI can exit non-zero after the work is committed
-            # (a cancelled input request at the very end, for one). With new
-            # commits and a clean tree the gate and the reviewer judge it.
-            snapshot = tree_snapshot(st.cwd)
-            if snapshot[0] != st.base_commit and not snapshot[1]:
-                st.executor_error_after_commit = True
-            else:
-                st.outcome = "executor_failed"
-        elif st.executor_rec["failure"] != "none":
-            st.outcome = "executor_failed"
+        judge_ended_executor(st)
         break
     else:
         st.outcome = "no_executor"

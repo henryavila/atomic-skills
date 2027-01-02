@@ -136,7 +136,7 @@ from delegate_lib.prompts import (
     read_severity_rubric, fenced, read_attachment, diff_exclude_arg, compose_prompt,
 )
 from delegate_lib.records import (
-    EXCEPTION_KINDS, cmd_exception, cmd_record, cmd_report, cmd_usage,
+    EXCEPTION_KINDS, cmd_exception, cmd_record, cmd_report, cmd_usage, finding_result_arg,
 )
 from delegate_lib.remote_protocol import (
     RemoteError, remote_runner_cmd, remote_cli, remote_doctor, remote_checks,
@@ -160,6 +160,7 @@ from delegate_lib.remote_run import (
 from delegate_lib.review_routes import (
     pending_files, first_reviewer_back, canonical_route,
 )
+from delegate_lib.route_review import cmd_any_route
 from delegate_lib.route_config import (
     add_config_parser,
 )
@@ -275,7 +276,25 @@ def add_run_parser(sub):
                         "quality; Meta trains on the data); without it a Muse run is refused")
     r.add_argument("--author-family", choices=FAMILIES,
                    help="family of the model that wrote the code; required for a review")
+    add_operator_reason(r)
     r.set_defaults(f=cmd_run)
+
+
+def add_operator_reason(parser):
+    parser.add_argument("--operator-reason", metavar="WHY",
+                        help="why the operator wants another correction of a card that already had one; "
+                             "required when --id is a -FIX of a card already corrected")
+
+
+def add_pipeline_consent(pipe):
+    """The flags that carry something the operator said yes to."""
+    pipe.add_argument("--allow-claude-review", action="store_true",
+                      help="the operator said yes to the cheap reviewer for this task")
+    pipe.add_argument("--cheap-review-grant", metavar="SCOPE", help="the operator's yes to the cheap reviewer, recorded once for this session or batch "
+                        "with `cheap-review allow --scope <name>`; stands for --allow-claude-review")
+    pipe.add_argument("--allow-muse", action="store_true", help="the operator asked for Muse by name after seeing its warning (low measured "
+                        "quality; Meta trains on the data); without it a Muse run is refused")
+    add_operator_reason(pipe)
 
 
 def add_pipeline_parser(sub):
@@ -353,12 +372,7 @@ def add_pipeline_parser(sub):
     pipe.add_argument("--milestone", type=milestone_arg,
                       help="id of the project milestone this pipeline works for, recorded as "
                            "`milestone` on its record and on every run it launches")
-    pipe.add_argument("--allow-claude-review", action="store_true",
-                      help="the operator said yes to the cheap reviewer for this task")
-    pipe.add_argument("--cheap-review-grant", metavar="SCOPE", help="the operator's yes to the cheap reviewer, recorded once for this session or batch "
-                        "with `cheap-review allow --scope <name>`; stands for --allow-claude-review")
-    pipe.add_argument("--allow-muse", action="store_true", help="the operator asked for Muse by name after seeing its warning (low measured "
-                        "quality; Meta trains on the data); without it a Muse run is refused")
+    add_pipeline_consent(pipe)
     pipe.set_defaults(f=cmd_pipeline_entry)
 
 
@@ -400,6 +414,9 @@ def add_record_parser(sub):
     v.add_argument("--majors-false", type=int,
                    help="how many major findings of --review-by were false positives; "
                         "`report` gives the hit rate per reviewer")
+    v.add_argument("--finding", action="append", default=[], type=finding_result_arg, metavar="ID=RESULT",
+                   help="what became of one finding of --review-by: F01=confirmed, F02=false or "
+                        "F03=fixed (repeatable)")
     v.add_argument("--rework", choices=["none", "small", "large"], default="none")
     v.add_argument("--deviation"); v.add_argument("--note")
     v.set_defaults(f=cmd_record)
@@ -477,7 +494,10 @@ def launches(a):
 
 def add_route_parser(sub):
     p_route = sub.add_parser("route")
-    p_route.add_argument("--role", required=True, choices=sorted(EXECUTOR_ROUTES))
+    p_route.add_argument("--role", required=True, choices=sorted([*EXECUTOR_ROUTES, "review"]),
+                         help="the role of the card; review prints only who reviews each family's work")
+    p_route.add_argument("--author-family", choices=FAMILIES,
+                         help="with --role review: only the route for the work of this family")
     p_route.add_argument("--open-design", action="store_true",
                          help="the card leaves a design decision open, or touches concurrency, "
                               "security or a migration (implies --risk high)")
@@ -496,7 +516,7 @@ def add_route_parser(sub):
                               "orchestrator_family fills it when the flag is absent, else anthropic; "
                               "it decides the cheap reviewer")
     p_route.add_argument("--json", action="store_true")
-    p_route.set_defaults(f=cmd_route)
+    p_route.set_defaults(f=cmd_any_route)
 
 
 def add_profiles_parser(sub):

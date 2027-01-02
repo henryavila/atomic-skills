@@ -22,6 +22,7 @@ try {
       repair: { type: 'boolean', default: false },
       'force-incomplete': { type: 'boolean', default: false },
       'force-adopt': { type: 'boolean', default: false },
+      'remove-status-gate': { type: 'boolean', default: false },
     },
   }));
 } catch (err) {
@@ -36,7 +37,7 @@ if (values.help || !command) {
   ⚛ Atomic Skills — Stop rewriting prompts.
 
   Usage:
-    npx @henryavila/atomic-skills install    [--yes] [--project] [--ide <ids>|detected] [--all-detected] [--lang <code>] [--repair] [--force-adopt] [--global-instructions|--no-global-instructions] [--workstream-hooks|--no-workstream-hooks]
+    npx @henryavila/atomic-skills install    [--yes] [--project] [--ide <ids>|detected] [--all-detected] [--lang <code>] [--repair] [--force-adopt] [--global-instructions|--no-global-instructions] [--workstream-hooks|--no-workstream-hooks] [--remove-status-gate]
     npx @henryavila/atomic-skills detect     [--project] [--json]
     npx @henryavila/atomic-skills status     [--project]
     npx @henryavila/atomic-skills uninstall  [--yes] [--project] [--force-incomplete]
@@ -48,6 +49,8 @@ if (values.help || !command) {
     --no-global-instructions Remove previously installed global delegation instructions
     --workstream-hooks Register the workstream hooks for Claude Code (opt-in)
     --no-workstream-hooks Remove previously installed workstream hooks
+    --remove-status-gate (install) Cut the block of the removed \`project\` skill from this
+                      repo's instruction files (without it the installer only warns)
     --project         Skip scope picker and install to the current repo's Git root
     --ide <ids>       Comma-separated: claude-code,cursor,antigravity,codex,opencode,github-copilot,grok
                       Use --ide detected or --all-detected to refresh from installed IDEs
@@ -96,6 +99,7 @@ if (values.help || !command) {
       allDetected: useDetected,
       repair: values.repair,
       forceAdopt: values['force-adopt'],
+      removeStatusGate: values['remove-status-gate'],
     });
   } catch (err) {
     if (err.code !== 'GLOBAL_INSTRUCTIONS_BLOCKED') throw err;

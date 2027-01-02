@@ -32,6 +32,7 @@ import {
   reconcileAutoUpdateSessionStartSurfaces,
   resolveDesiredAutoUpdateCommands,
 } from './runtime-layers/auto-update.js';
+import { reviewStatusGates } from './status-gate.js';
 import { reconcileWorkstreamHooksSurface } from './runtime-layers/workstream-hooks.js';
 import { verifyInstall, decisionsByState } from './status-verify.js';
 import {
@@ -481,6 +482,16 @@ function executeInstall(context, language, ides, globalInstructions) {
   return result;
 }
 
+/**
+ * Notice the leftover block of the removed `project` skill in the current repo.
+ * `--yes` accepts the install defaults; it is not a yes to edit the project's own files.
+ */
+async function reviewProjectStatusGates(context, lang, confirm) {
+  const { projectTarget, options } = context;
+  if (!projectTarget.ok) return;
+  await reviewStatusGates({ root: projectTarget.path, lang, remove: options.removeStatusGate === true, confirm });
+}
+
 /** Non-interactive (`--yes`) install: clean legacy orphans, install, report. */
 async function runNonInteractiveInstall(context) {
   const { basePath, language, ides, pkgVersion, safeOrphans, unsafeOrphans } = context;
@@ -501,6 +512,7 @@ async function runNonInteractiveInstall(context) {
   console.log(`◇ ${msg(language).installingMsg(pkgVersion)}`);
   const result = executeInstall(context, language, ides, context.options.globalInstructions);
   showNonInteractiveResult(result, ides, language);
+  await reviewProjectStatusGates(context, language);
   // --yes is the operator's yes: with a terminal, sudo asks for the password there.
   await ensureClaudeSandboxDeps({ lang: language });
 }
@@ -620,6 +632,12 @@ async function runInteractiveInstall(context) {
   if (global.cancelled) return;
   const result = executeInstall(context, config.lang, config.ides, global.value);
   showPostInstall(result, config.ides, config.lang, context.isFirstInstall, context.scope);
+  await reviewProjectStatusGates(context, config.lang, async () => {
+    const answer = await p.confirm({
+      message: config.lang === 'pt' ? 'Remover esse bloco agora?' : 'Remove that block now?', initialValue: false,
+    });
+    return answer === true;
+  });
   await ensureClaudeSandboxDeps({
     lang: config.lang,
     confirm: async (state) => {
@@ -687,9 +705,5 @@ export async function install(projectDir, options = {}) {
     safeOrphans, unsafeOrphans, isFirstInstall, isUpdate,
   };
 
-  if (settings.yes) {
-    await runNonInteractiveInstall(context);
-    return;
-  }
-  await runInteractiveInstall(context);
+  await (settings.yes ? runNonInteractiveInstall(context) : runInteractiveInstall(context));
 }

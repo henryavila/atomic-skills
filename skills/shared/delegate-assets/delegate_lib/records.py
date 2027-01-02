@@ -1,13 +1,16 @@
+import argparse
 import json
 import os
 import sys
 
+from delegate_lib.claude_output import USAGE_TOKENS
 from delegate_lib.config import (
     LOG,
 )
 from delegate_lib.core import (
     append, now, repo_identity, usage_error,
 )
+from delegate_lib.severity_data import FINDING_ID_RE
 
 
 def check_major_judgement(a):
@@ -24,8 +27,22 @@ def check_major_judgement(a):
                     f"than --findings-major {a.findings_major}")
 
 
+FINDING_RESULTS = ("confirmed", "false", "fixed")
+
+
+def finding_result_arg(text):
+    """One `--finding F01=confirmed`; the words are closed so the log can be counted."""
+    fid, _, word = text.partition("=")
+    if not FINDING_ID_RE.fullmatch(fid) or word not in FINDING_RESULTS:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not <finding id>=<{'|'.join(FINDING_RESULTS)}>, e.g. F01=confirmed")
+    return fid, word
+
+
 def cmd_record(a):
     check_major_judgement(a)
+    if a.finding and not a.review_by:
+        usage_error("--finding needs --review-by: the result belongs to the reviewer that reported it")
     rec = {"kind": "verdict", "id": a.id, "at": now().isoformat(timespec="seconds"),
            "repo": repo_identity(getattr(a, "cwd", None) or os.getcwd()),
            "gate_host": a.gate_host, "gate_executor_claim": a.gate_claim,
@@ -34,6 +51,7 @@ def cmd_record(a):
            "findings_medium": a.findings_medium, "findings_minor": a.findings_minor,
            "majors_confirmed": getattr(a, "majors_confirmed", None),
            "majors_false": getattr(a, "majors_false", None),
+           "finding_results": dict(a.finding) or None,
            "orchestrator_rework": a.rework, "deviation": a.deviation, "note": a.note}
     append({k: v for k, v in rec.items() if v is not None})
     print("recorded", a.id)
@@ -101,6 +119,45 @@ def claude_usage_line(runs):
             f"cost ${total['total_cost_usd']:.2f}")
 
 
+def token_lines(runs):
+    """The tokens each executor and model reported, and how many runs reported none."""
+    spent: dict[tuple, list] = {}
+    for rec in (r for rs in runs.values() for r in rs if r.get("launched") is not False):
+        row = spent.setdefault((rec.get("executor") or "", rec.get("model") or ""), [0, 0, 0])
+        usage = rec.get("usage") if isinstance(rec.get("usage"), dict) else {}
+        total = usage.get("total_tokens") or sum(usage.get(key) or 0 for key in USAGE_TOKENS)
+        row[0] += total
+        row[1] += bool(total)
+        row[2] += 1
+    return [f"- tokens | {ex} | {model}: {total} in {told} of {runs_} runs"
+            for (ex, model), (total, told, runs_) in sorted(spent.items()) if told]
+
+
+def finding_result_lines(verdicts):
+    """What became of the findings of each reviewer; the last word of each finding counts."""
+    counts: dict[str, dict] = {}
+    for records in verdicts.values():
+        last = {}
+        for rec in records:
+            for fid, word in (rec.get("finding_results") or {}).items():
+                last[fid] = (rec.get("review_by") or "unknown", word)
+        for reviewer, word in last.values():
+            row = counts.setdefault(reviewer, dict.fromkeys(FINDING_RESULTS, 0))
+            row[word] = row.get(word, 0) + 1
+    return [f"- findings | {reviewer}: " + "; ".join(f"{word} {n}" for word, n in row.items())
+            for reviewer, row in sorted(counts.items())]
+
+
+def gate_cause_line(pipelines):
+    """Why the gates failed, counted by cause."""
+    causes: dict[str, int] = {}
+    for rec in (r for rs in pipelines.values() for r in rs):
+        for failed in (rec.get("gate_failure"), (rec.get("fix_round") or {}).get("gate_failure")):
+            if failed:
+                causes[failed["cause"]] = causes.get(failed["cause"], 0) + 1
+    return "- gate failures: " + ", ".join(f"{k} {v}" for k, v in sorted(causes.items())) if causes else None
+
+
 # Where `report` files each kind of record: the key it groups by, or None for a list.
 REPORT_GROUPS = {
     "run": lambda r: r.get("id", ""),
@@ -135,7 +192,9 @@ def print_report_tail(found):
     print_hit_rates(found["verdict"])
     for r in found["exception"]:
         print(f"- exception | {r.get('id')} | {r.get('exception')} | {r.get('repo') or '-'}: {r.get('reason')}")
-    for line in batch_usage_lines(found["usage"]) + [claude_usage_line(found["run"])]:
+    for line in (finding_result_lines(found["verdict"]) + [gate_cause_line(found["pipeline"])]
+                 + batch_usage_lines(found["usage"]) + [claude_usage_line(found["run"])]
+                 + token_lines(found["run"])):
         if line:
             print(line)
 
